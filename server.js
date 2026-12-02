@@ -851,10 +851,14 @@ function removeUser(id) {
 // ---------- sending things ----------
 const gzOk = req => /\bgzip\b/.test(req?.headers?.['accept-encoding'] || '');
 const compressible = type => /json|text|javascript|xml|svg|manifest/.test(type);
+// Split it and Home it, when they're set (SPLIT_IT_URL, HOME_IT_URL): the "Your apps" button (links.js)
+const links = require('./links')('budget');
 const SECURITY = {
-  'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'SAMEORIGIN',
+  'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
+  // Home it's bedroom screen may show Budget it inside itself; nobody else may
+  ...(links.frameAncestors ? {} : { 'X-Frame-Options': 'SAMEORIGIN' }),
   // cdn.plaid.com and *.plaid.com: the Plaid Link window, where people sign in to their bank.
-  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plaid.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://*.plaid.com; frame-src https://cdn.plaid.com https://*.plaid.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self' https://accounts.google.com"
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plaid.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://*.plaid.com; frame-src https://cdn.plaid.com https://*.plaid.com; frame-ancestors 'self'" + (links.frameAncestors ? ' ' + links.frameAncestors : '') + "; base-uri 'self'; form-action 'self' https://accounts.google.com"
 };
 function out(res, code, headers, body) {
   const req = res.req, h = { ...SECURITY, ...headers };
@@ -967,6 +971,18 @@ async function handle(req, res) {
   if (PUBLIC_FILES.has(p)) return file(res, p.slice(1), null, /^\/(sw|qr)\.js$|webmanifest$/.test(p) ? 'no-cache' : 'public, max-age=86400');
   if (/^\/art\/[a-z0-9-]+\.(webp|png)$/.test(p)) return file(res, p.slice(1), null, 'public, max-age=604800');
   if (p === '/budget.js' || p === '/sample.js' || p === '/ops.js') return file(res, p.slice(1), null, 'no-cache', __dirname);
+  // Opening Budget it from Home it already signed in (links.js). Home it holds a linked-apps key (mcp-key NAME --apps)
+  // and asks for a one-time address; that address signs this browser in once, within a minute.
+  if (p === '/api/handoff' && m === 'POST') {
+    const who = mcp.appsKeyOwner(req); if (!who) return send(res, 401, { error: 'That needs a linked-apps key.' });
+    return send(res, 200, { path: '/handoff?t=' + links.ticket(who) });
+  }
+  if (p === '/handoff' && m === 'GET') {
+    const who = links.redeem(url.searchParams.get('t'));
+    if (!who || !users.users[who]) { res.writeHead(302, { Location: uid ? '/' : '/login' }); return res.end(); }
+    if (who !== uid) accounts.startSession(req, res, who);
+    res.writeHead(302, { Location: '/' }); return res.end();
+  }
   if (p === '/login' && m === 'GET') return file(res, 'login.html');
   if (p === '/api/login' && m === 'POST') {
     const { name, password } = await readBody(req);
@@ -995,6 +1011,22 @@ async function handle(req, res) {
   // The page itself picks the connection up again; nothing from the address is kept on the laptop.
   if (p === '/plaid/return' && m === 'GET') { res.writeHead(302, { Location: '/?bank=back' + (url.search ? '&' + url.search.slice(1) : ''), 'Cache-Control': 'no-store' }); return res.end(); }
   if (p === '/api/state' && m === 'GET') return send(res, 200, viewFor(uid));
+  // The "Your apps" button: where Split it and Home it are, and opening one of them (links.js).
+  // Split it opens already signed in when it's linked with a key for your other apps (`node server.js link-split NAME`).
+  if (p === '/apps.js' && m === 'GET') return file(res, 'apps.js', null, 'no-cache');
+  if (p === '/api/apps' && m === 'GET') return send(res, 200, links.view());
+  if (p === '/api/apps/open' && m === 'POST') {
+    const a = links.byId(String((await readBody(req)).id || '')); if (!a) return send(res, 404, { error: 'That app isn’t set up here.' });
+    const c = a.id === 'split' && db.splitit?.[uid];
+    if (c && !(await splitItOk(c.url))) {
+      try {
+        const r = await fetch(c.url + '/api/handoff', { redirect: 'error', method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + plaid.open(c.key) }, body: '{}', signal: AbortSignal.timeout(5000) });
+        const j = r.ok ? await r.json() : null;
+        if (j && /^\/handoff\?t=[\w-]+$/.test(j.path || '')) return send(res, 200, { url: a.url + j.path });
+      } catch {}
+    }
+    return send(res, 200, { url: a.url });
+  }
 
   // ---------- the owner's page: people, backups, health. Never anyone's budget. ----------
   if (p.startsWith('/api/admin/')) {
@@ -1301,7 +1333,7 @@ async function cli([cmd, ...rest]) {
     try { const r = restoreBackup(buf, pass); flushDb(); return console.log(`Restored ${r.people} budget${r.people === 1 ? '' : 's'}, ${r.banks} bank connection${r.banks === 1 ? '' : 's'} and ${r.receipts} receipt photo${r.receipts === 1 ? '' : 's'}. What was there before is in data/backups (before-restore-...).`); }
     catch (e) { return console.log(e.message); }
   }
-  if (!['add-user', 'set-password', 'remove-user', 'code-off', 'sample'].includes(cmd)) return console.log('Commands: add-user NAME, set-password NAME, remove-user NAME, code-off NAME, list-users, sample NAME, backup FILE, restore FILE, mcp-key NAME [--read-only], mcp-revoke NAME');
+  if (!['add-user', 'set-password', 'remove-user', 'code-off', 'sample', 'link-split', 'unlink-split'].includes(cmd)) return console.log('Commands: add-user NAME, set-password NAME, remove-user NAME, code-off NAME, list-users, sample NAME, backup FILE, restore FILE, mcp-key NAME [--read-only], mcp-revoke NAME, link-split NAME, unlink-split NAME');
   if (!name) return console.log(`Usage: node server.js ${cmd} NAME`);
   const found = findUser(name), job = { cmd, name };
   if (cmd === 'add-user' && found) return console.log(`${name} already exists. Use set-password to change it.`);
@@ -1310,6 +1342,11 @@ async function cli([cmd, ...rest]) {
     if (onlyOwner(found[0])) return console.log(`${found[1].name} is the owner. Make someone else the owner first, or remove the others.`);
     const ok = await ask(`Remove ${found[1].name}? This deletes their budget and disconnects their banks. Type yes: `);
     if (ok.trim().toLowerCase() !== 'yes') return console.log('Nothing changed.');
+  }
+  if (cmd === 'link-split') {
+    if (!SPLIT_IT_URL) return console.log(`Linking needs to know where Split it is: ${NEED_SETTING}.`);
+    job.key = (await ask(`Split it key for ${found[1].name} (from "node server.js mcp-key ${found[1].name} --apps" in Split it): `)).trim();
+    if (!/^[A-Za-z0-9_\-.]{20,200}$/.test(job.key)) return console.log('That doesn’t look like a Split it key. Nothing saved.');
   }
   if (cmd === 'add-user' || cmd === 'set-password') {
     job.password = await ask(`Password for ${name} (8+ characters): `);
@@ -1322,7 +1359,7 @@ async function cli([cmd, ...rest]) {
   console.log(r.text + (answer ? ' The app is running but didn’t answer, so restart it to pick this up.' : ''));
 }
 // What those commands do. Used here when the app is stopped, and by the running app when it is asked (see /api/local/cli).
-function localCommand({ cmd, name, password }) {
+function localCommand({ cmd, name, password, key }) {
   if (cmd === 'ping') { flushDb(); return { text: 'running' }; }   // and the last few changes are on disk, for a backup taken while it runs
   const found = findUser(name || '');
   if (cmd === 'add-user') {
@@ -1346,6 +1383,14 @@ function localCommand({ cmd, name, password }) {
     removeUser(id);
     return { text: `Removed ${u.name}. Their budget is deleted and their banks are disconnected.` };
   }
+  // Split it for this person, the same as Settings, Split it, Connect (used by `apps link NAME` in Home it's all-apps folder)
+  if (cmd === 'link-split') {
+    if (!SPLIT_IT_URL) return { text: `Linking needs to know where Split it is: ${NEED_SETTING}.` };
+    if (!/^[A-Za-z0-9_\-.]{20,200}$/.test(String(key || ''))) return { text: 'That doesn’t look like a Split it key. Nothing saved.' };
+    db.splitit = db.splitit || {}; db.splitit[id] = { url: SPLIT_IT_URL, key: plaid.seal(String(key)) }; saveDb(); changed([id]);
+    return { text: `Split it is linked for ${u.name}. Charges can be sent there, and Your apps opens it signed in.` };
+  }
+  if (cmd === 'unlink-split') { if (db.splitit) delete db.splitit[id]; saveDb(); changed([id]); return { text: `Split it is no longer linked for ${u.name}.` }; }
   if (cmd === 'code-off') return { text: accounts.codeOff(id) ? `Sign-in code turned off for ${u.name}. They can sign in with just their password and turn it on again.` : `${u.name} didn’t have a sign-in code on.` };
   if (cmd === 'sample') {
     const s = stateOf(id);

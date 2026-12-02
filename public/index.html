@@ -349,6 +349,7 @@ nav.tabs .brand,.addlbl,nav.tabs .railonly{display:none}
 <script src="budget.js"></script>
 <script src="ops.js"></script>
 <script src="sample.js"></script>
+<script src="apps.js" defer></script>
 <script>
 'use strict';
 const B = window.Budget;
@@ -726,7 +727,7 @@ function home() {
   const md = mood(), g = S.guide === 'hancock' ? 'hancock' : 'luffy', T = B.totals(S, CUR), pct = T.limit ? Math.min(100, T.spent / T.limit * 100) : 0, pace = B.dayOf(TODAY) / B.daysIn(CUR) * 100;
   const daysLeft = B.daysIn(CUR) - B.dayOf(TODAY) + 1, nw = B.worth(S);
   const nf = fresh().length, chev = svg('back', 'ico chev');
-  const head = `<header class="top"><h1>Hi ${esc(VIEW.me.name.split(' ')[0])}</h1><span style="display:flex;gap:8px"><button class="icon-btn" type="button" data-act="private" aria-label="${PRIVATE ? 'Show amounts' : 'Hide amounts'}" aria-pressed="${!!PRIVATE}">${svg(PRIVATE ? 'eyeoff' : 'eye')}</button><button class="icon-btn" type="button" data-act="settings" aria-label="Settings"><span class="av">${esc(VIEW.me.name[0] || '?')}</span></button></span></header>`;
+  const head = `<header class="top"><h1>Hi ${esc(VIEW.me.name.split(' ')[0])}</h1><span style="display:flex;gap:8px"><button class="icon-btn" type="button" data-apps style="display:none" aria-label="Your apps" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg></button><button class="icon-btn" type="button" data-act="private" aria-label="${PRIVATE ? 'Show amounts' : 'Hide amounts'}" aria-pressed="${!!PRIVATE}">${svg(PRIVATE ? 'eyeoff' : 'eye')}</button><button class="icon-btn" type="button" data-act="settings" aria-label="Settings"><span class="av">${esc(VIEW.me.name[0] || '?')}</span></button></span></header>`;
   const guide = S.guide === 'none' ? '' : `<button class="hart m-${md.m}" type="button" data-act="poke" aria-label="Talk to ${GNAME[g]}"><img src="${ART[g][md.m]}" alt=""></button><p class="speech" aria-live="polite">${esc(md.line)}</p>`;
   const hero = T.limit
     ? `<section class="hero${S.guide === 'none' ? ' plain' : ''}" aria-label="This month"><div class="htext"><p class="lbl">${monName(CUR, 1)} · left to spend</p>${bigC(T.left)}
