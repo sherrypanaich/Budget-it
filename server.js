@@ -23,7 +23,7 @@ const dns = require('dns');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const STARTED = Date.now();
 
 // Optional settings file next to this one: KEY=value per line (see budget-it.env.example).
@@ -38,6 +38,8 @@ try {
 const B = require('./budget');
 const sample = require('./sample');
 const push = require('./push');
+// Phone notifications only go to public https addresses (push.js). PUSH_ALLOW names others to allow, split by commas.
+const PUSH_ALLOW = (process.env.PUSH_ALLOW || '').split(',').map(x => { try { return new URL(x.trim()).origin; } catch { return ''; } }).filter(Boolean);
 const { sessionKey, sessionGet, sessionDrop, migrateSessions, slideSession } = require('./accounts');   // sign-in tokens are kept hashed
 const PORT = +process.env.PORT || 8090;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -822,8 +824,14 @@ const TRUSTED_PROXY = (process.env.TRUSTED_PROXY || '').trim();
 const PROXIES = subnets(TRUSTED_PROXY.toLowerCase() === 'none' ? [] : PRIVATE_NETS.concat(TRUSTED_PROXY.split(',').map(x => x.trim()).filter(x => {
   const [a, n] = x.split('/'), ok = !!net.isIP(a) && (n === undefined || (/^\d{1,3}$/.test(n) && +n <= (net.isIP(a) === 6 ? 128 : 32))); if (x && !ok) console.error(`TRUSTED_PROXY: ${x} isn’t an address, so it’s ignored.`); return ok; })));
 // Also never called on the laptop's behalf (Split it): link-local (cloud metadata), shared and "this network" addresses too.
-const INTERNAL = subnets(PRIVATE_NETS.concat(['0.0.0.0/8', '169.254.0.0/16', '100.64.0.0/10', '192.0.0.0/24', '198.18.0.0/15', '224.0.0.0/3', '::/128', '::ffff:0:0/96', '64:ff9b::/96', 'fec0::/10', 'ff00::/8']));
+// (No rule for ::ffff:0:0/96, the IPv4 addresses written the IPv6 way: Node checks those against the IPv4 rules here
+// by itself, and a rule for the whole range also matches every plain IPv4 address, which made all of them "internal".)
+const INTERNAL = subnets(PRIVATE_NETS.concat(['0.0.0.0/8', '169.254.0.0/16', '100.64.0.0/10', '192.0.0.0/24', '198.18.0.0/15', '224.0.0.0/3', '::/128', '64:ff9b::/96', 'fec0::/10', 'ff00::/8']));
 const internalIp = a => inList(INTERNAL, a);
+// HANDOFF_FROM=local: the one-time sign-in another app can ask for (/api/handoff) is only given to an app asking from
+// this computer or the home network, so a linked-apps key that leaked is no use from anywhere else. Leave it unset
+// when your other apps reach this one through its public address.
+const HANDOFF_LOCAL = /^local$/i.test((process.env.HANDOFF_FROM || '').trim());
 const clientIp = req => {
   const peer = bareIp(req.socket.remoteAddress);
   if (!inList(PROXIES, peer)) return peer;
@@ -906,6 +914,8 @@ const SECURITY = {
 };
 function out(res, code, headers, body) {
   const req = res.req, h = { ...SECURITY, ...headers };
+  // Reached over https: the browser keeps to https for this address from now on, for half a year
+  if (req && secure(req)) h['Strict-Transport-Security'] = 'max-age=15552000';
   let buf = Buffer.isBuffer(body) ? body : Buffer.from(body == null ? '' : String(body));
   if (buf.length > 800 && compressible(h['Content-Type'] || '') && gzOk(req)) { buf = zlib.gzipSync(buf, { level: buf.length > 5e5 ? 4 : 6 }); h['Content-Encoding'] = 'gzip'; h.Vary = 'Accept-Encoding'; }   // level 4 for a big budget's state: half the time, 8% more bytes
   h['Content-Length'] = buf.length;
@@ -938,7 +948,8 @@ function file(res, name, type, cache, dir) {
 const PUBLIC_FILES = new Set(['/manifest.webmanifest', '/sw.js', '/qr.js', '/icon.svg', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png', '/apple-touch-icon.png']);
 
 // ---------- the assistant connector and accounts ----------
-const mcp = require('./mcp')({ DATA_DIR, users: () => users, findUser, checkLogin, tooManyTries, noteMiss, secure, B, sessionUid, clientIp, clientKey,
+// (a handed-over sign-in can't approve an assistant with one tap: the page asks for the name and password instead)
+const mcp = require('./mcp')({ DATA_DIR, users: () => users, findUser, checkLogin, tooManyTries, noteMiss, secure, B, sessionUid: req => (accounts.handedOver(req) ? null : sessionUid(req)), clientIp, clientKey,
   stateOf, applyOp, today, nameFor, plaidSync: uid => syncAll(uid), version: VERSION,
   needsCode: uid => accounts.needsCode(uid), checkCode: (uid, code) => accounts.checkCode(uid, code) });
 // Friends (made by invite links, @tag requests and friend links) live in db.friends, keyed the way accounts.js
@@ -1029,13 +1040,16 @@ async function handle(req, res) {
   // Opening Budget it from Home it already signed in (links.js). Home it holds a linked-apps key (mcp-key NAME --apps)
   // and asks for a one-time address; that address signs this browser in once, within a minute.
   if (p === '/api/handoff' && m === 'POST') {
+    // HANDOFF_FROM=local: only an app asking from this computer or the home network gets one, whatever key it holds
+    if (HANDOFF_LOCAL && !internalIp(clientIp(req))) return send(res, 403, { error: 'This Budget it only hands a sign-in to apps on its own computer or home network.' });
     const who = mcp.appsKeyOwner(req); if (!who) return send(res, 401, { error: 'That needs a linked-apps key.' });
     return send(res, 200, { path: '/handoff?t=' + links.ticket(who) });
   }
   if (p === '/handoff' && m === 'GET') {
     const who = links.redeem(url.searchParams.get('t'));
     if (!who || !users.users[who]) { res.writeHead(302, { Location: uid ? '/' : '/login' }); return res.end(); }
-    if (who !== uid) accounts.startSession(req, res, who);
+    // A handed-over sign-in lasts a day and can't change how people get in or use the owner's tools (accounts.js)
+    if (who !== uid) accounts.startSession(req, res, who, { handoff: true });
     res.writeHead(302, { Location: '/' }); return res.end();
   }
   if (p === '/login' && m === 'GET') return file(res, 'login.html');
@@ -1061,6 +1075,9 @@ async function handle(req, res) {
   }
   const me = users.users[uid];
   if (!me.lastSeen || Date.now() - me.lastSeen > 3600e3) { me.lastSeen = Date.now(); saveUsers(); }
+  // A sign-in handed over by another app can use Budget it, but not run it, delete the account or hand out keys (accounts.js)
+  if ((p.startsWith('/api/admin/') || p === '/api/me/delete' || (p.startsWith('/api/assistants/') && m !== 'GET')) && accounts.handedOver(req))
+    return send(res, 403, { error: accounts.handedMsg, need: 'signin' });
   if (p === '/' || p === '/index.html') return file(res, 'index.html', null, 'private, no-cache');
   // Where a bank's own app or site sends people back after they approve the connection (needs PLAID_REDIRECT_URI).
   // The page itself picks the connection up again; nothing from the address is kept on the laptop.
@@ -1333,7 +1350,7 @@ async function handle(req, res) {
   if (p === '/api/push/key') return send(res, 200, { key: pushKeys.publicKey });
   if (p === '/api/push/subscribe' && m === 'POST') {
     const sub = await readBody(req);
-    if (!sub || typeof sub.endpoint !== 'string' || !/^https:\/\//.test(sub.endpoint) || !sub.keys?.p256dh || !sub.keys?.auth) return send(res, 400, { error: 'bad subscription' });
+    if (!sub || typeof sub.endpoint !== 'string' || !push.okEndpoint(sub.endpoint, PUSH_ALLOW) || typeof sub.keys?.p256dh !== 'string' || typeof sub.keys?.auth !== 'string' || sub.keys.p256dh.length > 200 || sub.keys.auth.length > 100) return send(res, 400, { error: 'bad subscription' });
     // quiet: the page (or the phone, when it renews a subscription) making sure the laptop still has this one. It's added
     // back if the laptop lost it, but never taken from someone else who turned notifications on on this phone since.
     const owner = Object.keys(pushes.subs).find(id => pushes.subs[id].some(s => s.endpoint === sub.endpoint));
