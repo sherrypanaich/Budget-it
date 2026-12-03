@@ -98,7 +98,7 @@ test('dates, months and amounts the way people say them', async () => {
   await fails('add_to_goal', { goal: '', amount: 5 }, /No goal called that/);
   await fails('add_to_goal', { goal: 'car', amount: 0 }, /can’t be 0/);
   assert.match(await ok('add_to_goal', { goal: 'car', amount: '250' }), /Added 250\.00 CAD to "Car"/);
-  await fails('set_budget', { category: 'income', amount: 10 }, /Budgets are for spending categories\. One of: .*health \(Health\)\.$/);
+  await fails('set_budget', { category: 'income', amount: 10 }, /Budgets are for spending categories\. One of: .*fees \(Fees & interest\)\.$/);
   assert.match(await ok('set_budget', { category: 'Fun', amount: '150' }), /150\.00 CAD a month/);
   await fails('set_category', { id: 'nope', category: 'fun' }, /No transaction has the id "nope"/);
   await fails('payoff_plan', { months: 0, apr: 20 }, /months has to be a whole number/);
@@ -117,12 +117,12 @@ test('another home currency never shows as dollars', async () => {
 });
 
 test('the category lists are the person’s own, and nobody else’s data comes back', async () => {
-  await sherry.op('cat.add', { name: 'Pets' });
+  await sherry.op('cat.add', { name: 'Kids' });
   const list = (await rpc(key, 'tools/list')).tools;
-  assert.match(list.find(t => t.name === 'set_category').inputSchema.properties.category.description, /\(Pets\)/);
+  assert.match(list.find(t => t.name === 'set_category').inputSchema.properties.category.description, /\(Kids\)/);
   assert.ok(!/income|transfer/.test(list.find(t => t.name === 'set_budget').inputSchema.properties.category.description), 'budgets only take spending categories');
-  assert.ok(!/Pets/.test((await rpc(mikaKey, 'tools/list')).tools.find(t => t.name === 'set_category').inputSchema.properties.category.description));
-  assert.match(await ok('add_cash_purchase', { amount: 9, what: 'Vet', category: 'pets' }), /in Pets/);
+  assert.ok(!/Kids/.test((await rpc(mikaKey, 'tools/list')).tools.find(t => t.name === 'set_category').inputSchema.properties.category.description));
+  assert.match(await ok('add_cash_purchase', { amount: 9, what: 'Swim class', category: 'kids' }), /in Kids/);
   // Mika's own spending and accounts stay hers, shared with Sherry or not
   await mika.op('account.add', { name: 'Mika joint', type: 'Chequing', bal: 999 });
   const acct = (await mika.state()).accounts.find(a => a.name === 'Mika joint');

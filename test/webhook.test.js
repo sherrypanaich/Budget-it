@@ -29,7 +29,7 @@ function sign(body, { key = plaidKey.privateKey, kid = 'kid-1', iat = Math.floor
   return head + '.' + claims + '.' + sig;
 }
 
-let newTxns = false;
+let newTxns = false, keyDown = false;
 const fakePlaid = http.createServer((req, res) => {
   let body = ''; req.on('data', c => body += c); req.on('end', () => {
     const j = JSON.parse(body || '{}'); calls.push({ path: req.url, body: j });
@@ -43,8 +43,13 @@ const fakePlaid = http.createServer((req, res) => {
         : newTxns && j.cursor === 'c1' ? [{ transaction_id: 't2', account_id: 'chk', amount: 42, name: 'Groceries', merchant_name: 'Groceries', date: day, pending: false }] : [];
       return send(200, { added, modified: [], removed: [], next_cursor: !j.cursor ? 'c1' : newTxns ? 'c2' : j.cursor, has_more: false });
     }
-    if (req.url === '/webhook_verification_key/get') return j.key_id === 'kid-1' ? send(200, { key: { ...jwk, kid: 'kid-1', alg: 'ES256', use: 'sig', created_at: 1, expired_at: null } })
-      : send(400, { error_code: 'INVALID_WEBHOOK_VERIFICATION_KEY_ID', error_message: 'no such key' });
+    if (req.url === '/webhook_verification_key/get') {
+      if (keyDown) return send(500, { error_code: 'INTERNAL_SERVER_ERROR', error_message: 'try again' });
+      // kid-2 is Plaid's next key; kid-old is one it retired an hour ago
+      if (j.key_id === 'kid-1' || j.key_id === 'kid-2') return send(200, { key: { ...jwk, kid: j.key_id, alg: 'ES256', use: 'sig', created_at: 1, expired_at: null } });
+      if (j.key_id === 'kid-old') return send(200, { key: { ...jwk, kid: 'kid-old', alg: 'ES256', use: 'sig', created_at: 1, expired_at: Math.floor(Date.now() / 1000) - 3600 } });
+      return send(400, { error_code: 'INVALID_WEBHOOK_VERIFICATION_KEY_ID', error_message: 'no such key' });
+    }
     if (req.url === '/transactions/recurring/get') return send(200, { outflow_streams: [], inflow_streams: [] });
     send(200, {});
   });
@@ -144,4 +149,20 @@ test('a sign-in warning shows Reconnect and stays until it is fixed', async () =
   assert.equal(await err(), 'login', 'a normal update doesn’t hide the warning');
   assert.equal(await hook({ webhook_type: 'ITEM', webhook_code: 'LOGIN_REPAIRED', item_id: 'item-one' }), 200);
   assert.ok(!(await err()));
+});
+
+test('Plaid having a bad minute while its key is looked up doesn’t block its messages for good', async () => {
+  const msg = { webhook_type: 'TRANSACTIONS', webhook_code: 'SYNC_UPDATES_AVAILABLE', item_id: 'item-nobody' };
+  keyDown = true;
+  const first = await hook(msg, { kid: 'kid-2' }).finally(() => { keyDown = false; });
+  assert.ok(first >= 500, `Plaid is told to send it again, not that it was refused (${first})`);
+  assert.equal(await hook(msg, { kid: 'kid-2' }), 200, 'the same key works once Plaid answers');
+});
+
+test('a message signed with a key Plaid has retired is refused', async () => {
+  const msg = { webhook_type: 'TRANSACTIONS', webhook_code: 'SYNC_UPDATES_AVAILABLE', item_id: 'item-one' };
+  const before = calls.length;
+  assert.equal(await hook(msg, { kid: 'kid-old' }), 401);
+  assert.equal(await hook(msg, { kid: 'kid-old' }), 401, 'and stays refused');
+  assert.equal(calls.slice(before).filter(c => c.path === '/webhook_verification_key/get').length, 1, 'without asking Plaid about it every time');
 });

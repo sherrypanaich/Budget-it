@@ -17,11 +17,13 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
 })()));
 
 // If the laptop can't be reached and nothing is saved yet, show a friendly page instead of a browser error.
-const OFFLINE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Budget it</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#F5F1E8;color:#14112A;font:16px system-ui,sans-serif;text-align:center;padding:24px">
-<div><div style="font-size:2.2rem;font-weight:800">Can’t reach Budget it</div>
+const OFFLINE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
+<title>Budget it</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f3ede4;color:#201a13;font:17px/24px system-ui,sans-serif;text-align:center;padding:24px}
+h1{margin:0;font:600 28px/32px system-ui,sans-serif;letter-spacing:-.02em}p{color:#5f5547}button{font:600 17px/22px system-ui,sans-serif;min-height:56px;padding:0 24px;border:0;border-radius:16px;background:#f7a823;color:#2a1a02}
+@media (prefers-color-scheme:dark){body{background:#12100e;color:#f6f0e7}p{color:#b8ada0}button{background:#ffb545}}</style>
+<body><div><h1>Can’t reach Budget it</h1>
 <p>Check your internet, or the laptop at home might be off or asleep.</p>
-<button onclick="location.reload()" style="font:inherit;font-weight:700;padding:12px 20px;border:2.5px solid #14112A;border-radius:12px;background:#FFD23F;box-shadow:3px 3px 0 #14112A">Try again</button></div>`;
+<button onclick="location.reload()">Try again</button></div>`;
 
 const cacheable = r => r && r.ok && !r.redirected && r.type === 'basic';
 const fromCache = r => { if (!r) return r; const h = new Headers(r.headers); h.set('X-From-Cache', '1'); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h }); };

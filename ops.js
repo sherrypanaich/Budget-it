@@ -48,6 +48,9 @@
         return `Changed ${n} transaction${n === 1 ? '' : 's'}`;
       },
       'txn.receipt'(s, a) { const t = find(s, a.id); if (a.receipt) t.receipt = text(a.receipt, 2e6); else delete t.receipt; return a.receipt ? 'Receipt added' : 'Receipt removed'; },
+      // Moved to Split it to divide later: waiting there in "To split" until someone splits it
+      'txn.inbox'(s, a) { const t = find(s, a.id); t.sentTo = 'Split it, to split'; t.inbox = text(a.ref || t.id, 60); return ''; },
+      'txn.inboxDone'(s, a) { const t = find(s, a.id); delete t.inbox; if (a.to) t.sentTo = text(a.to, 60); else delete t.sentTo; return ''; },
       'txn.sent'(s, a) { const t = find(s, a.id); t.sentTo = text(a.to, 60); if (a.ref) t.sentRef = text(a.ref, 60); return ''; },
       // Sent to Split it with "count only my share": the part housemates owe back becomes its own line that isn't spending.
       'txn.share'(s, a) {
@@ -55,7 +58,7 @@
         if (t.a >= 0 || t.split || !(amt > 0 && amt < -t.a)) return '';
         t.a = B.round2(t.a + amt); t.split = true; t.fresh = false;
         delete t.orig; delete t.norate;
-        const { receipt, pair, sentTo, sentRef, plaidId, ...rest } = t;
+        const { receipt, pair, sentTo, sentRef, inbox, changed, plaidId, ...rest } = t;
         s.txns.push({ ...rest, id: t.id + '-2', a: -amt, c: 'transfer', splitOf: t.id, set: true, owed: text(a.to, 60) || true, note: 'Owed back by housemates' + (a.to ? ' (' + text(a.to, 60) + ')' : '') });
         return `Only your share ($${(-t.a).toFixed(2)}) counts in your budget`;
       },
@@ -63,12 +66,16 @@
         const t = find(s, a.id);
         const amt = num(a.amount);
         if (t.a >= 0 || t.split) bad('Only one-off spending can be split.');
+        // Waiting in Split it for its whole amount: once it's divided there, your share is worked out from that amount.
+        // Split here first and that sum no longer fits, so nothing would be taken off and all of it would keep counting.
+        if (t.inbox) bad('This charge is waiting in Split it to be divided. Divide it there first, or remove it from To split.');
         if (!(amt > 0 && amt < -t.a)) bad(`Enter an amount between $0 and $${(-t.a).toFixed(2)}.`);
         okCat(a.c) || bad('Pick the second category.');
         t.a = B.round2(t.a + amt); t.split = true; t.fresh = false;
         delete t.orig; delete t.norate;   // split parts are in home money from here on
-        // The second part is its own line: it doesn't take the receipt, the transfer match or the Split it mark with it.
-        const { receipt, pair, sentTo, sentRef, plaidId, ...rest } = t;
+        // The second part is its own line: it doesn't take the receipt, the transfer match, the Split it marks or a
+        // "the bank changed this" note with it.
+        const { receipt, pair, sentTo, sentRef, inbox, changed, plaidId, ...rest } = t;
         s.txns.push({ ...rest, id: t.id + '-2', a: -amt, c: a.c, splitOf: t.id, set: true });
         return `Moved $${amt.toFixed(2)} to ${B.catName(a.c)}`;
       },
@@ -116,7 +123,8 @@
         if (B.CATS.some(c => c.name.toLowerCase() === name.toLowerCase())) bad('There’s already a category with that name.');
         s.cats = s.cats || []; if (s.cats.length >= 20) bad('That’s the most categories you can add.');
         const id = 'x' + rid('').slice(-6).replace(/[^a-z0-9]/gi, '');
-        s.cats.push({ id, name, icon: ICONS.includes(a.icon) ? a.icon : 'star', color: /^--c[1-8]$/.test(a.color || '') ? a.color : '--c5' });
+        const parent = a.parent && B.CATS.some(c => c.id === a.parent && !c.parent && !B.NOT_SPENDING.includes(c.id)) ? a.parent : undefined;
+        s.cats.push({ id, name, icon: ICONS.includes(a.icon) ? a.icon : 'star', color: /^--c[1-8]$/.test(a.color || '') ? a.color : '--c5', ...(parent ? { parent } : {}) });
         B.useCats(s); return `Added ${name}`;
       },
       'cat.update'(s, a) {
@@ -132,7 +140,7 @@
         s.rules.forEach(r => { if (r.cat === c.id) r.cat = to; });
         (s.myBills || []).forEach(b => { if (b.c === c.id) b.c = to; });
         delete s.budgets[c.id]; if (s.rollover) delete s.rollover[c.id]; if (s.carry) delete s.carry[c.id];
-        s.cats = s.cats.filter(x => x !== c); B.useCats(s);
+        s.cats = s.cats.filter(x => x !== c); s.cats.forEach(x => { if (x.parent === c.id) delete x.parent; }); B.useCats(s);
         return `Removed ${c.name}.${n ? ` ${n} transaction${n === 1 ? '' : 's'} moved to ${B.catName(to)}.` : ''}`;
       },
       'bill.add'(s, a) {
@@ -329,7 +337,7 @@
         const last = B.prevYm(B.ymOf(today()));
         let n = 0;
         for (const c of B.CAT_IDS) {
-          if (B.NOT_SPENDING.includes(c) || s.budgets[c]) continue;
+          if (B.NOT_SPENDING.includes(c) || s.budgets[c] || B.parentOf(c)) continue;   // main categories: smaller ones are inside them
           const v = B.spent(s, c, last);
           if (v > 0) { s.budgets[c] = Math.ceil(v / 10) * 10; n++; }
         }

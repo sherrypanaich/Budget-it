@@ -23,7 +23,7 @@ const dns = require('dns');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 const STARTED = Date.now();
 
 // Optional settings file next to this one: KEY=value per line (see budget-it.env.example).
@@ -190,7 +190,7 @@ function viewFor(uid) {
 const ownSample = d => { const x = sample(d); for (const a of x.accounts) a.shared = []; return x; };
 const { OPS, num, text, bad } = require('./ops')(B, { today: () => today(), rid, sample: ownSample });
 function applyOp(uid, op, args = {}, inside) {
-  if ((op === 'txn.receipt' || op === 'txn.sent' || op === 'txn.share') && !inside) bad('Unknown change: ' + op);
+  if ((op === 'txn.receipt' || op === 'txn.sent' || op === 'txn.share' || op === 'txn.inbox' || op === 'txn.inboxDone') && !inside) bad('Unknown change: ' + op);
   if (op === 'undo') {
     const st = undo.get(uid) || []; const prev = st.pop();
     if (!prev) bad('Nothing to undo.');
@@ -241,6 +241,23 @@ function carryOn(s, it, a, id, type) {
 // What a bank charge was for in full, in the money it was in: a split one adds its parts back.
 const fullAmount = (s, t) => t.orig ? t.orig.a : B.round2(t.a + s.txns.reduce((n, u) => u.splitOf === t.id ? n + u.a : n, 0));
 const edited = t => !!(t.set || t.note || t.tags || t.split || t.sentTo || t.hidden || t.receipt);
+// The day from which a bank's charges count as new: two weeks before it was connected.
+const freshSince = it => it.at ? B.ymd(new Date(it.at - 14 * 864e5)) : it.cursor ? '' : B.ymd(new Date(Date.now() - 14 * 864e5));
+// Before 1.4 the older history of a new bank landed in "New from your bank" too, when it arrived on a later update than
+// the first: hundreds of charges from up to two years back, each waiting to be checked. Those stop waiting. Charges
+// from since the bank was connected are left alone, however long they have waited. Done once per database (a backup
+// from before 1.4 that is restored gets it too).
+function settleOldHistory() {
+  if (db.historySettled) return 0;
+  db.historySettled = Date.now(); saveDb();
+  let n = 0;
+  for (const [itemId, it] of Object.entries(db.items)) {
+    const s = db.people[it.uid]; if (!s || !it.at) continue;
+    const from = freshSince(it), mine = new Set((s.accounts || []).filter(a => a.item === itemId).map(a => a.id));
+    for (const t of s.txns || []) if (t.fresh && t.plaidId && mine.has(t.acct) && t.date < from) { t.fresh = false; n++; }
+  }
+  return n;
+}
 async function syncItem(itemId) {
   const it = db.items[itemId]; if (!it) return { added: 0 };
   const s = stateOf(it.uid), token = plaid.open(it.token);
@@ -273,6 +290,7 @@ async function syncItem(itemId) {
       } catch (e) { if (e.code === 'NETWORK' || plaid.needsLogin(e.code)) throw e; }
     }
     if (gone()) return { added: 0 };
+    B.useCats(s);
     const before = B.budgetStatus(s, B.ymOf(today()), today());
     const r = await plaid.sync(token, it.cursor);
     if (gone()) return { added: 0 };
@@ -288,8 +306,11 @@ async function syncItem(itemId) {
       if (hit) list.splice(list.indexOf(hit), 1);
       return hit;
     };
-    // A new bank brings up to two years at once: only the last two weeks wait in "New from your bank"
-    const freshFrom = it.cursor ? '' : B.ymd(new Date(Date.now() - 14 * 864e5));
+    B.useCats(s);   // while Plaid was answering, someone else's request may have switched the category list to theirs
+    // A new bank brings up to two years, and not in one go: the first update holds about a month and the older history
+    // follows on a later one. Only charges from the two weeks before the bank was connected, or newer, wait in
+    // "New from your bank". (A bank from before connections had a date keeps the old rule: its first update's last two weeks.)
+    const freshFrom = freshSince(it);
     let added = 0;
     for (const p of [...r.added, ...r.modified]) {
       let old = byPlaid.get(p.transaction_id) || (p.pending_transaction_id && byPlaid.get(p.pending_transaction_id));
@@ -325,8 +346,11 @@ async function syncItem(itemId) {
     // Undo holds copies of the budget from before this: going back to one would lose what the bank just sent for good
     if (r.added.length || r.modified.length || drop.size) undo.delete(it.uid);
     // Bills Plaid found, kept per bank and put together for the person
-    try { it.bills = B.plaidBills(await plaid.recurring(token)); } catch (e) { if (e.code === 'NETWORK') throw e; }
+    // (Never fails the update: the charges above are already in, and stopping here would bring them in again next time
+    // without matching transfers or telling anyone. The bills are asked for again on the next update.)
+    try { it.bills = B.plaidBills(await plaid.recurring(token)); } catch {}
     if (gone()) return { added };
+    B.useCats(s);
     s.plaidBills = Object.values(db.items).filter(x => x.uid === it.uid).flatMap(x => x.bills || []);
     it.cursor = r.cursor; it.syncedAt = Date.now();
     // a bank that warned its sign-in runs out soon (webhook) still updates until then, but keeps asking for Reconnect
@@ -336,8 +360,8 @@ async function syncItem(itemId) {
     saveDb();
     if (added) B.matchTransfers(s);
     saveDb();
-    await nudge(it.uid, before);
-    await headsUp(it.uid);
+    // The update itself worked: a notification that can't be sent is no reason to show the bank as broken
+    try { await nudge(it.uid, before); await headsUp(it.uid); } catch (e) { console.error(`Notifications after a bank update (${it.inst}):`, e.message); }
     return { added };
   } catch (e) {
     it.error = plaid.needsLogin(e.code) ? 'login' : e.message;
@@ -395,6 +419,17 @@ async function syncAll(uid) {
   }
   return { added, errors, banks };
 }
+// Banks whose last update is older than SYNC_HOURS (the app was off, or restarted before their turn). Ones waiting
+// for a sign-in are left for Reconnect.
+const START_SYNC = Math.max(0, +process.env.PLAID_START_SYNC_MS || 30e3);   // only the tests change it
+async function syncOverdue() {
+  const due = Object.entries(db.items).filter(([, it]) => it.error !== 'login' && Date.now() - (it.syncedAt || 0) > SYNC_HOURS * 3600e3);
+  for (const [id, it] of due) {
+    if (db.items[id] !== it) continue;
+    try { await syncItem(id); changed(householdOf(it.uid)); } catch (e) { console.error(`Bank sync (${it.inst}):`, e.message); changed([it.uid]); }
+  }
+  return due.length;
+}
 async function removeItem(uid, itemId) {
   const it = db.items[itemId]; if (!it || it.uid !== uid) bad('That bank isn’t connected.');
   try { await plaid.remove(plaid.open(it.token)); } catch (e) { if (e.code !== 'ITEM_NOT_FOUND' && e.code !== 'INVALID_ACCESS_TOKEN') throw e; }
@@ -403,7 +438,11 @@ async function removeItem(uid, itemId) {
   const s = stateOf(uid), ids = new Set(s.accounts.filter(a => a.item === itemId).map(a => a.id));
   for (const a of s.accounts) if (ids.has(a.id)) { a.disconnected = true; a.disconnectedOn = today(); delete a.carry; }
   // A pending charge would never post now. The ones nobody touched go, so a reconnect can't double them.
-  s.txns = s.txns.filter(t => !(ids.has(t.acct) && t.pending && !edited(t)));
+  const drop = new Set(s.txns.filter(t => ids.has(t.acct) && t.pending && !edited(t)).map(t => t.id));
+  s.txns = s.txns.filter(t => !drop.has(t.id));
+  // The other side of a transfer one of them matched stops being one (as when the bank takes a pending charge back)
+  B.useCats(s);
+  for (const t of s.txns) if (t.pair && drop.has(t.pair)) { delete t.pair; if (!t.set) t.c = B.pickCat(s, t.m, t.a > 0 ? 'income' : null); }
   delete db.items[itemId];
   s.plaidBills = Object.values(db.items).filter(x => x.uid === uid).flatMap(x => x.bills || []);
   undo.delete(uid);   // an Undo from before would bring back accounts that look connected to a bank that isn't
@@ -466,6 +505,52 @@ function myShareFrom(msg, result, sent) {
   const i = names.indexOf('you');
   return names.length === amounts.length ? (i < 0 ? 0 : amounts[i]) : null;
 }
+// "Count only my share": the part others owe back stops counting as my spending. -> what to tell the person
+function countMyShare(uid, id, amt, share, to) {
+  const t = stateOf(uid).txns.find(x => x.id === id); if (!t) return '';
+  const back = share == null ? null : B.round2(amt - share);
+  if (back == null) return '. Split it didn’t say what your share is, so the whole amount still counts in your budget';
+  if (back > 0 && back < -t.a && !t.split) { const r = applyOp(uid, 'txn.share', { id, amount: back, to }, true); return r.msg ? '. ' + r.msg : ''; }
+  if (back > 0 && back >= -t.a && !t.split) { applyOp(uid, 'txn.update', { id, c: 'transfer' }); return '. None of it is yours, so it no longer counts as spending'; }
+  return '';
+}
+// Move a charge to Split it's "To split" list, to divide between friends there later
+async function moveToSplitIt(uid, id) {
+  const s = stateOf(uid), t = s.txns.find(x => x.id === id && !x.other); if (!t) bad('That transaction isn’t there any more.');
+  if (t.a >= 0) bad('Only money you spent can be split.');
+  if (t.split || s.txns.some(x => x.splitOf === t.id && x.owed)) bad('This charge is already split.');
+  if (t.inbox) return { msg: 'It’s already waiting in Split it to be divided' };
+  const amt = B.round2(-t.a), cur = B.homeCur(s);
+  const { result } = await splitItCall(uid, 'inbox_add', { title: text(B.baseName(t.m), 60), amount: amt, currency: cur, date: t.date, ref: t.id, note: 'From Budget it', from: 'Budget it' });
+  const sc = result?.structuredContent || {};
+  applyOp(uid, 'txn.inbox', { id: t.id, ref: typeof sc.ref === 'string' && sc.ref ? sc.ref : t.id }, true);
+  undo.delete(uid);   // it waits in Split it now: an Undo here would only forget that, and leave it there
+  changed([uid]);
+  return { msg: `Moved to Split it. Divide it there under To split, and only your share will count here` };
+}
+// What happened to charges waiting in Split it: once split, only my share counts; once removed there, it's mine again
+const inboxChecked = new Map();   // uid -> last check, so opening the app often doesn't call Split it every time
+async function checkSplitInbox(uid, force) {
+  if (!db.splitit?.[uid]) return 0;
+  const waiting = stateOf(uid).txns.filter(x => x.inbox && !x.other); if (!waiting.length) return 0;
+  if (!force && Date.now() - (inboxChecked.get(uid) || 0) < 60e3) return 0;
+  inboxChecked.set(uid, Date.now());
+  const { result } = await splitItCall(uid, 'inbox_status', { refs: waiting.map(x => x.inbox) });
+  const items = Array.isArray(result?.structuredContent?.items) ? result.structuredContent.items : [];
+  let n = 0;
+  for (const it of items) {
+    const t = stateOf(uid).txns.find(x => x.inbox && x.inbox === it?.ref); if (!t) continue;
+    if (it.state === 'removed') { applyOp(uid, 'txn.inboxDone', { id: t.id }, true); n++; continue; }
+    if (it.state !== 'split') continue;
+    const amt = B.round2(-t.a), to = text(it.group || it.friend || 'Split it', 60);
+    const tot = it.totalCents, mine = it.yourShareCents;
+    const share = Number.isInteger(mine) && mine >= 0 ? (Number.isInteger(tot) && tot > 0 && tot !== Math.round(amt * 100) ? B.round2(amt * mine / tot) : B.round2(mine / 100)) : null;
+    applyOp(uid, 'txn.inboxDone', { id: t.id, to }, true);
+    countMyShare(uid, t.id, amt, share, to); n++;
+  }
+  if (n) { undo.delete(uid); changed([uid]); }   // Split it has divided or dropped them: Undo can't take that back
+  return n;
+}
 // The group names in Split it's list_groups answer, one a line. Split it 2.2 puts each name in quotes
 // ("House": you, Mo...), so a name with a colon survives; older ones write House: you, Mo...
 const splitGroupsFrom = txt => String(txt || '').split('\n').map(l => {
@@ -492,7 +577,7 @@ async function nudge(uid, before) {
   const s = stateOf(uid), ym = B.ymOf(today()), after = B.budgetStatus(s, ym, today());
   s.nudged = s.nudged || {};
   for (const b of after) {
-    if (b.cat === 'home') continue;
+    if (B.isHome(b.cat)) continue;
     const was = before.find(x => x.cat === b.cat)?.state || 'ok';
     const lvl = b.state === 'over' && was !== 'over' ? 'over' : b.state === 'near' && was === 'ok' ? 'near' : null;
     const key = `${ym}:${b.cat}:${lvl}`;
@@ -739,7 +824,7 @@ function restoreBackup(buf, pass) {
   if (nextUsers) { const now = users.sessions || {}; users = nextUsers; users.sessions = {}; users.sessionsHashed = true;
     for (const [t, x] of Object.entries(now)) if (users.users[x.uid]) users.sessions[t] = x;
     saveUsers(); }
-  migrateShares(); flushDb();   // a backup from before 1.1 can share an account with "everyone": that's the people who are here now
+  migrateShares(); settleOldHistory(); flushDb();   // a backup from before 1.1 can share an account with "everyone": that's the people who are here now
   if (nextPush) { pushes = nextPush; pushes.subs = pushes.subs || {}; savePushes(); }
   if (files['push-keys.json']) { try { const k = JSON.parse(files['push-keys.json'].toString('utf8')); if (k.publicKey && k.privateJwk) { fs.writeFileSync(PUSH_KEYS_FILE, files['push-keys.json'], { mode: 0o600 }); pushKeys = push.loadKeys(PUSH_KEYS_FILE); } } catch {} }
   if (files['oauth.json']) fs.writeFileSync(path.join(DATA_DIR, 'oauth.json'), files['oauth.json'], { mode: 0o600 });
@@ -950,7 +1035,7 @@ const PUBLIC_FILES = new Set(['/manifest.webmanifest', '/sw.js', '/qr.js', '/ico
 // ---------- the assistant connector and accounts ----------
 // (a handed-over sign-in can't approve an assistant with one tap: the page asks for the name and password instead)
 const mcp = require('./mcp')({ DATA_DIR, users: () => users, findUser, checkLogin, tooManyTries, noteMiss, secure, B, sessionUid: req => (accounts.handedOver(req) ? null : sessionUid(req)), clientIp, clientKey,
-  stateOf, applyOp, today, nameFor, plaidSync: uid => syncAll(uid), version: VERSION,
+  stateOf, applyOp, today, nameFor, plaidSync: uid => syncAll(uid), version: VERSION, moveToSplitIt, checkSplitInbox, splitItLinked: uid => !!db.splitit?.[uid],
   needsCode: uid => accounts.needsCode(uid), checkCode: (uid, code) => accounts.checkCode(uid, code) });
 // Friends (made by invite links, @tag requests and friend links) live in db.friends, keyed the way accounts.js
 // names them: data/users/<uid>/root/friends/<friend uid>. Budget it has no other docs.
@@ -1082,7 +1167,7 @@ async function handle(req, res) {
   // Where a bank's own app or site sends people back after they approve the connection (needs PLAID_REDIRECT_URI).
   // The page itself picks the connection up again; nothing from the address is kept on the laptop.
   if (p === '/plaid/return' && m === 'GET') { res.writeHead(302, { Location: '/?bank=back' + (url.search ? '&' + url.search.slice(1) : ''), 'Cache-Control': 'no-store' }); return res.end(); }
-  if (p === '/api/state' && m === 'GET') return send(res, 200, viewFor(uid));
+  if (p === '/api/state' && m === 'GET') { checkSplitInbox(uid).catch(() => {}); return send(res, 200, viewFor(uid)); }
   // The "Your apps" button: where Split it and Home it are, and opening one of them (links.js).
   // Split it opens already signed in when it's linked with a key for your other apps (`node server.js link-split NAME`).
   if (p === '/apps.js' && m === 'GET') return file(res, 'apps.js', null, 'no-cache');
@@ -1238,6 +1323,15 @@ async function handle(req, res) {
     const groups = Array.isArray(named) ? named.map(g => String(g?.name || '').trim()).filter(Boolean) : splitGroupsFrom(r.text);
     return send(res, 200, { groups });
   }
+  if (p === '/api/splitit/inbox' && m === 'POST') {
+    const { id } = await readBody(req);
+    const r = await moveToSplitIt(uid, String(id || ''));
+    return send(res, 200, { ok: true, msg: r.msg, ...viewFor(uid) });
+  }
+  if (p === '/api/splitit/inbox/check' && m === 'POST') {
+    const n = await checkSplitInbox(uid, true);
+    return send(res, 200, { ok: true, n, ...viewFor(uid) });
+  }
   if (p === '/api/splitit/send' && m === 'POST') {
     const { id, group, amount, title, mine } = await readBody(req);
     const s = stateOf(uid), t = s.txns.find(x => x.id === id && !x.other); if (!t) return send(res, 404, { error: 'That transaction isn’t there any more.' });
@@ -1247,7 +1341,7 @@ async function handle(req, res) {
     // The amount is in Budget it's home money: say which, so a trip group paying in euros (or a Split it kept in
     // other money) doesn't have to guess. No card fee on top: the bank charge already has any fee in it.
     const cur = B.homeCur(s), to = text(group, 60);
-    const { text: msg, result: said } = await splitItCall(uid, 'add_expense', { title: text(title || B.baseName(t.m), 60), amount: amt, currency: cur, card_fee_percent: 0, group: to, category: SPLIT_CATS[t.c] || 'other', date: t.date, note: 'From Budget it' });
+    const { text: msg, result: said } = await splitItCall(uid, 'add_expense', { title: text(title || B.baseName(t.m), 60), amount: amt, currency: cur, card_fee_percent: 0, group: to, category: SPLIT_CATS[B.topOf(t.c)] || 'other', date: t.date, note: 'From Budget it' });
     const sc = said?.structuredContent || {}, ref = typeof sc.id === 'string' && sc.id ? sc.id.slice(0, 60) : undefined;
     // Split it adds the same title, amount, date and group only once in 2 minutes and answers duplicate: true with
     // the first one. When another charge here is that first one, this charge isn't in Split it: count nothing for it.
@@ -1255,13 +1349,8 @@ async function handle(req, res) {
     if (other) return send(res, 409, { error: `Split it already has this from “${text(other.m, 60)}” a moment ago, so it wasn’t added again. To add a second one, change the title a little.` });
     applyOp(uid, 'txn.sent', { id, to, ref }, true);
     // "Count only my share": the part housemates owe back stops counting as my spending
-    let extra = '';
-    if (mine) {
-      const share = myShareFrom(msg, said, { amount: amt, cur }), back = share == null ? null : B.round2(amt - share);
-      if (back == null) extra = '. Split it didn’t say what your share is, so the whole amount still counts in your budget';
-      else if (back > 0 && back < -t.a && !t.split) { const r = applyOp(uid, 'txn.share', { id, amount: back, to }, true); extra = r.msg ? '. ' + r.msg : ''; }
-      else if (back > 0 && back >= -t.a && !t.split) { applyOp(uid, 'txn.update', { id, c: 'transfer' }); extra = '. None of it is yours, so it no longer counts as spending'; }
-    }
+    const extra = mine ? countMyShare(uid, id, amt, myShareFrom(msg, said, { amount: amt, cur }), to) : '';
+    undo.delete(uid);   // the expense is in Split it now: an Undo here would only forget that it was sent
     changed([uid]);
     // A second tap (or a retry after a slow answer) finds it already there: Split it didn't add it twice, and neither does the budget
     const said1 = sc.duplicate === true ? `It’s already in Split it (${to}), so it wasn’t added twice` : msg.split(' paid by')[0].replace(/[.,]$/, '');
@@ -1512,6 +1601,7 @@ if (require.main === module) {
     try { claimLock(); } catch (e) { console.error('Couldn’t write data/server.lock, so laptop commands can’t reach the running app:', e.message); }
     process.on('exit', dropLock);
     migrateShares();
+    { const n = settleOldHistory(); if (n) console.log(`${n} older charge${n === 1 ? '' : 's'} from before a bank was connected no longer wait${n === 1 ? 's' : ''} in “New from your bank”.`); }
     if (!plaid.configured) console.log('Plaid isn’t set up, so banks can’t connect yet. Add PLAID_CLIENT_ID and PLAID_SECRET to budget-it.env (see README). CSV import and cash still work.');
     safetyCopy('start');
     const safely = (what, fn) => () => { try { fn(); } catch (e) { console.error(what + ':', e.message); } };
@@ -1520,10 +1610,14 @@ if (require.main === module) {
     // Once a day in the log too, when the disk is nearly full (the owner's page shows it all the time)
     let diskLogged = 0;
     setInterval(safely('Disk check', () => { const w = diskWarning(); if (w && Date.now() - diskLogged > 864e5) { diskLogged = Date.now(); console.error(w); } }), 10 * 60e3);
+    setInterval(() => { for (const uid of Object.keys(db.splitit || {})) checkSplitInbox(uid).catch(e => console.error('Split it to-split check:', e.message)); }, 10 * 60e3);
     setInterval(() => billReminders().catch(e => console.error('Bill reminders:', e.message)), 15 * 60e3);
     setInterval(() => weeklyCheckIn().catch(e => console.error('Weekly check-in:', e.message)), 15 * 60e3);
     if (plaid.configured && plaid.webhook) pointBanksAtWebhook().catch(e => console.error('Bank webhook:', e.message));
     if (plaid.configured) setInterval(() => syncAll().then(r => r.errors.length && console.error('Bank sync:', r.errors.join(' '))).catch(e => console.error('Bank sync:', e.message)), SYNC_HOURS * 3600e3);
+    // The timer above starts over with every restart, so an update or a laptop that was off could push the next bank
+    // update a whole SYNC_HOURS out, again and again. Banks that are already overdue are updated shortly after the start.
+    if (plaid.configured) setTimeout(() => syncOverdue().catch(e => console.error('Bank sync:', e.message)), START_SYNC).unref?.();
     http.createServer((req, res) => handle(req, res).catch(e => {   // the log gets the path only, never a ?key=
       if (!e.status) console.error(e);
       if (!res.headersSent) { if (DISK_CODES.has(e.code)) { noteDisk(e, String(req.url).split('?')[0]); return send(res, 507, { error: diskMsg(e) }); }
