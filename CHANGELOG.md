@@ -2,12 +2,15 @@
 
 ## v1.4.0 · Draft
 
-**Let your assistant check your charges, and split charges later.** Instead of going through new bank charges yourself, ask your AI assistant (Muse, Claude) to do it. And move a charge to Split it now, to divide between friends there later.
+**Let your assistant check your charges, more categories, and split charges later.** Instead of going through new bank charges yourself, ask your AI assistant (Muse, Claude) to do it. And move a charge to Split it now, to divide between friends there later.
 
 ### New
 - **Move to Split it, divide later.** On a charge, tap Move to Split it: it waits in Split it under To split until you divide it between friends or a group. Then only your share counts in your budget, and if you remove it there it's all yours again. Your assistant can do it too (`move_to_split_it`). Needs the matching Split it update.
 - `review_charges` checks many new charges in one go, each with its own decision: keep or change the category, make a rule for that place, add a note or #tags, or hide it from totals.
 - `split_charge` moves part of a charge into a second category.
+- **More categories, and smaller ones inside them.** New main categories: Personal care, Travel, Pets, Gifts & giving, Education, and Fees & interest. Inside the main ones: Coffee, Takeout & delivery and Bars (Dining out); Gas, Transit, Taxi & rideshare, Parking and Car care (Transport); Rent or mortgage, Utilities, Phone & internet, Insurance and Household (Home & bills); Clothes, Electronics and Online orders (Shopping); Streaming & apps, Movies & events and Hobbies (Fun); Pharmacy, Doctor & dental and Fitness (Health). Spending in a smaller one also counts in the main one, so a budget can be on Dining out as a whole or just on Coffee. Pick a main category and its smaller ones appear under it. You can add your own inside a main one too.
+- Bank charges land in the smaller categories where the bank says what they are (coffee shops, gas, rent, phone, streaming...), and your old charges stay where they are.
+- Your assistant can add categories (`add_category`), and its spending summary shows the smaller ones under each main one.
 
 ### Improved
 - `new_charges` says why each category was picked (your rule, same as last time there, or only a guess) and what that place usually costs, flags possible double charges, unusually big charges and new subscriptions, and also answers as data.
