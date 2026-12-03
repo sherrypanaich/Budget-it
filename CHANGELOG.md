@@ -5,7 +5,7 @@
 **A calmer Budget it, and your bank live.** Budget it takes on the Budget iT design from the Home iT family, new transactions arrive within minutes, and you hear about bills days ahead.
 
 ### New
-- A new logo from the Budget iT design: three budget bars with one lit amber, on the home-screen icon, the sign-in pages and the side bar.
+- A new logo from the Home iT family: the same house as Home iT and Split it, part full, with the amber showing what is left. It's on the home-screen icon, the sign-in pages and the side bar.
 - **A new look.** Budget it takes on the Budget iT design, part of the Home iT family it shares with Split it and Home it: Day and Night colours that follow your phone, Bricolage Grotesque and DM Sans, Phosphor icons, cards with a hairline instead of thick outlines and solid shadows. Amber marks the one thing to do, blue is money in or on track, rose is something that needs you. Settings, Look picks Day or Night yourself.
 - Home opens with **safe to spend until payday** (what's in chequing, less what's spoken for), then Needs you, your three busiest budgets, the bills coming up and your recent spending. Before a payday is known, it shows what's left in this month's budgets.
 - Add a purchase says what it leaves in that category's budget ("$112 left for groceries after this", or "will be over by $18") before you save it.
