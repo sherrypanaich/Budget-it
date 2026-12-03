@@ -99,7 +99,7 @@ Keep these keys on the laptop. Don't paste them into a chat, an email or GitHub.
 
 **Then your real banks.** New Plaid accounts in Canada and the US start on Plaid's free Trial plan, which works with real banks.
 
-1. In the Plaid dashboard, copy the **Production** secret from **Developers > Keys**. If the dashboard asks you to finish your profile or answer a few questions first, do that.
+1. In the Plaid dashboard, copy the **Production** secret from **Developers > Keys**. The Trial plan needs no business, security questionnaire or sales call: you sign up, verify who you are and accept Plaid's agreement. Most sign-ups are approved right away; some get a manual check that takes 2 or 3 business days.
 2. In `budget-it.env`, put it in `PLAID_SECRET` and set `PLAID_ENV=production`. Restart.
 3. Connect your banks in the app. Budget it covers Canada and the US by default (`PLAID_COUNTRIES=CA,US`). A new connection asks for up to two years of history; banks send what they have.
 
@@ -119,7 +119,9 @@ Plaid changes its plans from time to time. The dashboard always shows what yours
 3. In the Plaid dashboard, add exactly the same address under **Developers > API > Allowed redirect URIs**. If it isn't registered there, Plaid refuses to open.
 4. Restart. Open Budget it at that https address when you connect the bank.
 
-New transactions come in every 6 hours (`SYNC_HOURS`), and whenever you tap Update on the Accounts page. Each bank shows when it last updated. If a bank asks you to sign in again, your phone gets one notification, Home shows it under "Needs you", and Reconnect signs you back in to the same connection (it doesn't use another one).
+**New transactions within minutes (`PLAID_WEBHOOK_URL`).** When Budget it has an https address (`PUBLIC_URL`), it gives Plaid `PUBLIC_URL/plaid/webhook`, and Plaid calls it when a bank has new or changed transactions, or when a bank's sign-in is about to run out. Budget it checks every message against Plaid's signature (ES256, the SHA-256 of the body, at most 5 minutes old) and refuses anything else, so nobody else can trigger it. Banks you connected before are switched over when the app starts. Nothing to register in the Plaid dashboard. Set `PLAID_WEBHOOK_URL=off` to turn it off.
+
+Without the webhook, new transactions come in every 6 hours (`SYNC_HOURS`); either way, they also come in whenever you tap Update on the Accounts page. Each bank shows when it last updated. If a bank asks you to sign in again, your phone gets one notification, Home shows it under "Needs you", and Reconnect signs you back in to the same connection (it doesn't use another one).
 
 **Banks Plaid can't reach:** use Import a CSV or Add by hand, as above.
 
@@ -291,14 +293,14 @@ Your budget lives in `data/` on your laptop. Budget it has no server of its own 
 
 They go in `budget-it.env` next to `server.js` (with Docker, next to `compose.yaml`), one `NAME=value` per line, then restart. `budget-it.env.example` has every one with a longer note. An empty line is the same as leaving it out.
 
-- **Banks:** `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` (`sandbox` or `production`), `PLAID_COUNTRIES` (`CA,US`), `PLAID_REDIRECT_URI`, `PLAID_ITEM_LIMIT` (10, or 0 to stop counting), `SYNC_HOURS` (6). See step 4.
+- **Banks:** `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` (`sandbox` or `production`), `PLAID_COUNTRIES` (`CA,US`), `PLAID_REDIRECT_URI`, `PLAID_WEBHOOK_URL` (on by itself when `PUBLIC_URL` is https; `off` turns it off), `PLAID_ITEM_LIMIT` (10, or 0 to stop counting), `SYNC_HOURS` (6). See step 4.
 - **The bank key:** `BUDGET_IT_KEY`, only if you'd rather not have `data/secret.key`. Keep a copy: without it the bank connections can't be read.
 - **Backups:** `BACKUP_COPY_DIR` and `BACKUP_PASSPHRASE`. See Backups.
 - **Sign-in extras:** `PUBLIC_URL` (your https address), `RESEND_API_KEY` and `MAIL_FROM` (emails), `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (Continue with Google).
 - **Behind a proxy or in a container:** `TZ`, `TRUSTED_PROXY`, `SPLIT_IT_URL`. See "Running behind a proxy".
 - **Where it runs (plain install):** `PORT` (8090), `HOST` (`127.0.0.1`, this computer only), `DATA_DIR` (`data/` next to `server.js`). The Docker image sets these itself.
 - **Other:** `UPDATE_CHECK=off` stops the owner's page asking GitHub for the newest version. `PUSH_CONTACT` is a `mailto:` address sent to the phone push services, in case they need to reach whoever runs it.
-- **Only for the tests:** `PLAID_URL`, `RESEND_URL`, `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `BOC_URL`, `FX_URL` and `RELEASES_URL` point Budget it at stand-ins. Leave them out.
+- **Only for the tests:** `PLAID_URL`, `RESEND_URL`, `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `BOC_URL`, `FX_URL` and `RELEASES_URL` point Budget it at stand-ins, and `PLAID_HOOK_WAIT_MS` shortens the wait after a bank webhook. Leave them out.
 
 ## Character art
 

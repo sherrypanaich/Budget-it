@@ -1,5 +1,17 @@
 # What's new in Budget it
 
+## v1.3.0 · Draft
+
+**Your bank, live.** New transactions arrive within minutes of your bank posting them, instead of every few hours.
+
+### New
+- Plaid webhooks: when a bank has new or changed transactions, Plaid tells Budget it and they come in about a minute later. On by itself when `PUBLIC_URL` is an https address; `PLAID_WEBHOOK_URL=off` turns it off. Banks connected before are switched over when the app starts.
+- A bank whose sign-in is about to run out shows Reconnect (and sends one phone notification) before it stops updating, not after.
+
+### Security
+- Every webhook is checked against Plaid's signature: ES256 only, a key fetched from Plaid by its id, the SHA-256 of the exact body, and no more than 5 minutes old. Anything else gets a 401 and is never read. Made-up key ids can't make Budget it ask Plaid for keys more than 20 times in 10 minutes.
+- The owner's health check (`/api/admin`) reports the webhook address and when the last signed message came in.
+
 ## v1.2.0 · December 3, 2026
 
 **Your apps, linked.** Budget it, Split it and Home it now know about each other and run together on one computer.
