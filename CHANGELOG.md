@@ -1,5 +1,18 @@
 # What's new in Budget it
 
+## v1.3.1 · December 3, 2026
+
+**A security update.** Nothing looks different. Opening Budget it from your other apps is safer.
+
+### Security
+- **"Open it already signed in" is a lighter sign-in now.** When Home it or Split it opens Budget it for you, you never typed your password or sign-in code: the other app used a key kept on the laptop. That sign-in now lasts one day and can do everyday things only. Changing your password, email or sign-in code, making invite links or assistant keys, deleting your account and the owner's page (backups, people) ask you to sign in here with your password first. So a leaked key can no longer take over an account or download a backup.
+- **An option to keep that key at home.** With `HANDOFF_FROM=local`, Budget it only hands the one-time sign-in to an app asking from the same computer or home network.
+- **Phone notifications only go to real push services.** A notification address must be a public https address. One that points at the laptop or the home network is refused.
+- **Stays on https.** Over https, browsers are told to keep using https for Budget it.
+
+### Fixed
+- **Connecting a Split it at a public address.** Without `SPLIT_IT_URL` set, Budget it refused every Split it address as "on your home network", because its list of private addresses matched all of them. Public addresses work again; private ones are still refused.
+
 ## v1.3.0 · December 3, 2026
 
 **A calmer Budget it, and your bank live.** Budget it takes on the Budget iT design from the Home iT family, new transactions arrive within minutes, and you hear about bills days ahead.
