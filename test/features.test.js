@@ -78,10 +78,10 @@ test('bills you add, monthly and yearly', () => {
 test('custom categories: add, rename, use, delete', () => {
   const st = base({ txns: [T('2026-11-02', 'Pet Valu', -45, 'shopping', { id: 'p' })] });
   const O = ops(); B.useCats(st);
-  O['cat.add'](st, { name: 'Pets', icon: 'paw' });
+  O['cat.add'](st, { name: 'Kids', icon: 'paw' });
   const pets = st.cats[0];
-  assert.ok(B.CAT_IDS.includes(pets.id)); assert.equal(B.catName(pets.id), 'Pets');
-  assert.throws(() => O['cat.add'](st, { name: 'pets' }), /already/);
+  assert.ok(B.CAT_IDS.includes(pets.id)); assert.equal(B.catName(pets.id), 'Kids');
+  assert.throws(() => O['cat.add'](st, { name: 'kids' }), /already/);
   O['cat.update'](st, { id: 'fun', name: 'Going out' });
   assert.equal(B.catName('fun'), 'Going out');
   O['txn.update'](st, { id: 'p', c: pets.id });
@@ -90,6 +90,20 @@ test('custom categories: add, rename, use, delete', () => {
   O['cat.delete'](st, { id: pets.id, to: 'shopping' });
   assert.equal(st.txns[0].c, 'shopping'); assert.ok(!B.CAT_IDS.includes(pets.id));
   assert.throws(() => O['cat.delete'](st, { id: 'groceries' }));
+});
+
+test('smaller categories count in the one they are inside, and budgets on both are not counted twice', () => {
+  const st = base({ budgets: { dining: 300, coffee: 40 }, txns: [T('2026-11-02', 'Tims', -5, 'coffee'), T('2026-11-03', 'Sushi', -60, 'dining'), T('2026-11-04', 'Uber Eats', -25, 'delivery')] });
+  B.useCats(st);
+  assert.equal(B.parentOf('coffee'), 'dining'); assert.deepEqual(B.kids('dining'), ['coffee', 'delivery', 'bars']);
+  assert.equal(B.spent(st, 'dining', '2026-11'), 90); assert.equal(B.spent(st, 'coffee', '2026-11'), 5);
+  const T2 = B.totals(st, '2026-11'); assert.equal(T2.limit, 300); assert.equal(T2.spent, 90);
+  assert.equal(B.spentBy(st)('dining', '2026-11'), 90);
+  // your own smaller category inside one of ours
+  const O = ops(); O['cat.add'](st, { name: 'Lunch at work', parent: 'dining' });
+  const lunch = st.cats.find(c => c.name === 'Lunch at work'); assert.equal(B.parentOf(lunch.id), 'dining');
+  O['txn.add'](st, { amount: 12, m: 'Cafeteria', c: lunch.id, date: '2026-11-05' });
+  assert.equal(B.spent(st, 'dining', '2026-11'), 102);
 });
 
 test('carry overspending takes last month’s overspend off this month', () => {

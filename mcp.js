@@ -428,8 +428,11 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       inputSchema: { type: 'object', properties: { month: { type: 'string', description: MONTH_HELP } } },
       run(uid, a) {
         const s = h.stateOf(uid), t = h.today(), ym = ymArg(a.month, t), prev = B.prevYm(ym);
-        const lines = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id)).map(c => ({ c, now: B.spent(s, c.id, ym), was: B.spent(s, c.id, prev) })).filter(x => x.now || x.was)
-          .sort((x, y) => y.now - x.now).map(x => `${x.c.name}: ${$(x.now)} (${prev}: ${$(x.was)})`);
+        // Main categories, each with the smaller ones inside it (Coffee under Dining out) that had spending
+        const row = c => ({ c, now: B.spent(s, c.id, ym), was: B.spent(s, c.id, prev) });
+        const lines = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id) && !c.parent).map(row).filter(x => x.now || x.was)
+          .sort((x, y) => y.now - x.now).flatMap(x => [`${x.c.name}: ${$(x.now)} (${prev}: ${$(x.was)})`,
+            ...B.kids(x.c.id).map(k => row(B.CATS.find(c => c.id === k))).filter(y => y.now || y.was).sort((p, q) => q.now - p.now).map(y => `  - ${y.c.name}: ${$(y.now)} (${prev}: ${$(y.was)})`)]);
         const top = B.topMerchants(s, ym, 5).map(m => `${said(m.name)} ${$(m.total)} (${m.count} charge${m.count === 1 ? '' : 's'})`).join(', ');
         return `${ym}${ym === B.ymOf(t) ? ' so far' : ''}\nMoney in: ${$(B.moneyIn(s, ym))}\nMoney out: ${$(B.moneyOut(s, ym))} (transfers left out)\n\n${lines.join('\n') || 'No spending.'}${top ? '\n\nMost money went to: ' + top : ''}`;
       } },
@@ -552,7 +555,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const prior = []; let m = ym; for (let i = 0; i < 6; i++) { m = B.prevYm(m); if (s.txns.some(x => B.ymOf(x.date) === m)) prior.push(m); }
         const avg = f => prior.length ? prior.reduce((x, mm) => x + f(mm), 0) / prior.length : null;
         const out = B.moneyOut(s, ym), inc = B.moneyIn(s, ym), T = B.totals(s, ym), usual = avg(mm => B.moneyOut(s, mm));
-        const changes = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id)).map(c => ({ c, now: B.spent(s, c.id, ym), was: avg(mm => B.spent(s, c.id, mm)) }))
+        const changes = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id) && !c.parent).map(c => ({ c, now: B.spent(s, c.id, ym), was: avg(mm => B.spent(s, c.id, mm)) }))
           .filter(x => x.was > 20).map(x => ({ ...x, ch: (x.now - x.was) / x.was })).sort((x, y) => Math.abs(y.ch) - Math.abs(x.ch)).slice(0, 3);
         return `${ym}: money in ${$(inc)}, money out ${$(out)}, ${inc - out >= 0 ? 'kept ' + $(inc - out) : 'short ' + $(out - inc)}.` +
           (T.limit ? `\nBudgets: ${$(T.spent)} of ${$(T.limit)} (${T.left >= 0 ? $(T.left) + ' under' : $(-T.left) + ' over'}). Over: ${B.budgetStatus(s, ym, t).filter(b => b.state === 'over').map(b => b.name).join(', ') || 'none'}.` : '') +
@@ -692,6 +695,14 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         if (!h.moveToSplitIt || !h.splitItLinked(uid)) return 'Split it isn’t linked to Budget it yet. The person links it in Budget it, Settings, Split it.';
         const r = await h.moveToSplitIt(uid, String(a.id || '')); return r.msg + '.';
       } },
+    { name: 'add_category', title: 'Add a category', annotations: { destructiveHint: false },
+      description: 'Adds the person’s own category, as a main one or as a smaller one inside a main one (like "Lunch at work" inside Dining out, which then counts in Dining out too). Check the categories that already exist first: there are smaller ones built in, like Coffee, Gas, Rent or mortgage, Streaming & apps and Pharmacy. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' }, inside: { type: 'string', description: 'A main category to put it in. ' + SPEND_HELP + ' Leave out for a main category.' } }, required: ['name'] },
+      run(uid, a) {
+        let parent; if (a.inside) { parent = findCat(a.inside); if (!parent || B.NOT_SPENDING.includes(parent) || B.parentOf(parent)) throw new Error('inside has to be a main spending category. ' + catList(true)); }
+        h.applyOp(uid, 'cat.add', { name: a.name, parent }); const s = h.stateOf(uid), c = s.cats[s.cats.length - 1];
+        return `Added ${said(c.name)}${parent ? ` inside ${B.catName(parent)}` : ''}. Its id is ${c.id}.`;
+      } },
     { name: 'edit_transaction', title: 'Note, tag or hide a transaction', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Changes one transaction (id from list_transactions): its name, a note, tags like japan-trip (replaces the tags; an empty list removes them), or hidden=true to leave it out of every total. Use set_category for its category. Confirm with the user first.',
       inputSchema: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, note: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' } }, required: ['id'] },
@@ -772,7 +783,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const months = []; let m = now; for (let i = 0; i < 24 && months.length < want; i++) { m = B.prevYm(m); if (s.txns.some(x => B.ymOf(x.date) === m)) months.push(m); }
         if (!months.length) return { text: 'No full month of spending in Budget it yet, so there’s nothing to plan from. Add a few weeks of spending or connect a bank first.', data: { categories: [] } };
         const FIXED = ['home', 'bills', 'utilities', 'housing', 'rent', 'insurance', 'debt'];
-        const cats = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id)).map(c => {
+        const cats = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id) && !c.parent).map(c => {
           const usual = months.reduce((x, mm) => x + B.spent(s, c.id, mm), 0) / months.length;
           const cut = FIXED.includes(c.id) ? 0 : trim;
           const plan = usual > 0 ? Math.ceil(usual * (1 - cut) / 10) * 10 : 0;

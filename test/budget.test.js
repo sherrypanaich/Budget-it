@@ -48,8 +48,10 @@ test('money in and out skip transfers', () => {
 
 test('Plaid categories map to ours', () => {
   assert.equal(B.plaidCat({ primary: 'FOOD_AND_DRINK', detailed: 'FOOD_AND_DRINK_GROCERIES' }, 'Loblaws', -50), 'groceries');
-  assert.equal(B.plaidCat({ primary: 'FOOD_AND_DRINK', detailed: 'FOOD_AND_DRINK_COFFEE' }, 'Tims', -3), 'dining');
-  assert.equal(B.plaidCat({ primary: 'RENT_AND_UTILITIES', detailed: 'RENT_AND_UTILITIES_RENT' }, 'Landlord', -1500), 'home');
+  assert.equal(B.plaidCat({ primary: 'FOOD_AND_DRINK', detailed: 'FOOD_AND_DRINK_COFFEE' }, 'Tims', -3), 'coffee');
+  assert.equal(B.plaidCat({ primary: 'FOOD_AND_DRINK', detailed: 'FOOD_AND_DRINK_RESTAURANT' }, 'Sushi place', -30), 'dining');
+  assert.equal(B.plaidCat({ primary: 'TRAVEL', detailed: 'TRAVEL_FLIGHTS' }, 'Air Canada', -400), 'travel');
+  assert.equal(B.plaidCat({ primary: 'RENT_AND_UTILITIES', detailed: 'RENT_AND_UTILITIES_RENT' }, 'Landlord', -1500), 'rent');
   assert.equal(B.plaidCat({ primary: 'LOAN_PAYMENTS', detailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' }, 'TD Visa', -300), 'transfer');
   assert.equal(B.plaidCat({ primary: 'INCOME', detailed: 'INCOME_WAGES' }, 'Payroll', 2000), 'income');
   assert.equal(B.plaidCat(null, 'Mystery', 25), 'income');
@@ -59,7 +61,7 @@ test('Plaid categories map to ours', () => {
 test('rules beat guesses, and match store numbers', () => {
   const st = base({ rules: [{ match: 'Costco', cat: 'shopping' }] });
   assert.equal(B.pickCat(st, 'COSTCO WHOLESALE #551', 'groceries'), 'shopping');
-  assert.equal(B.pickCat(st, 'Uber', null), 'transport');
+  assert.equal(B.pickCat(st, 'Uber', null), 'rideshare');
 });
 
 test('quick add understands "coffee 4.50" and "$32 farmers market"', () => {

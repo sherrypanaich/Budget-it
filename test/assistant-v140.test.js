@@ -83,3 +83,12 @@ test('a read-only key can look at new charges but not check or split them', asyn
   assert.ok(names.includes('new_charges'));
   for (const n of ['review_charges', 'split_charge']) assert.ok(!names.includes(n), n);
 });
+
+test('the assistant sees smaller categories inside main ones and can add its own inside one', async () => {
+  const list = (await rpc(key, 'tools/list')).tools;
+  assert.match(list.find(t => t.name === 'set_category').inputSchema.properties.category.description, /coffee \(Coffee\)/);
+  assert.match(await ok('add_category', { name: 'Lunch at work', inside: 'dining' }), /Added "Lunch at work" inside Dining out/);
+  await fails('add_category', { name: 'Espresso', inside: 'coffee' }, /main spending category/);
+  assert.match(await ok('add_cash_purchase', { amount: 4, what: 'Latte', category: 'coffee' }), /in Coffee/);
+  assert.match(await ok('spending_summary', {}), /Dining out: .*\n  - Coffee: \S+/);
+});

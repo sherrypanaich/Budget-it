@@ -119,7 +119,8 @@
         if (B.CATS.some(c => c.name.toLowerCase() === name.toLowerCase())) bad('There’s already a category with that name.');
         s.cats = s.cats || []; if (s.cats.length >= 20) bad('That’s the most categories you can add.');
         const id = 'x' + rid('').slice(-6).replace(/[^a-z0-9]/gi, '');
-        s.cats.push({ id, name, icon: ICONS.includes(a.icon) ? a.icon : 'star', color: /^--c[1-8]$/.test(a.color || '') ? a.color : '--c5' });
+        const parent = a.parent && B.CATS.some(c => c.id === a.parent && !c.parent && !B.NOT_SPENDING.includes(c.id)) ? a.parent : undefined;
+        s.cats.push({ id, name, icon: ICONS.includes(a.icon) ? a.icon : 'star', color: /^--c[1-8]$/.test(a.color || '') ? a.color : '--c5', ...(parent ? { parent } : {}) });
         B.useCats(s); return `Added ${name}`;
       },
       'cat.update'(s, a) {
@@ -135,7 +136,7 @@
         s.rules.forEach(r => { if (r.cat === c.id) r.cat = to; });
         (s.myBills || []).forEach(b => { if (b.c === c.id) b.c = to; });
         delete s.budgets[c.id]; if (s.rollover) delete s.rollover[c.id]; if (s.carry) delete s.carry[c.id];
-        s.cats = s.cats.filter(x => x !== c); B.useCats(s);
+        s.cats = s.cats.filter(x => x !== c); s.cats.forEach(x => { if (x.parent === c.id) delete x.parent; }); B.useCats(s);
         return `Removed ${c.name}.${n ? ` ${n} transaction${n === 1 ? '' : 's'} moved to ${B.catName(to)}.` : ''}`;
       },
       'bill.add'(s, a) {
@@ -332,7 +333,7 @@
         const last = B.prevYm(B.ymOf(today()));
         let n = 0;
         for (const c of B.CAT_IDS) {
-          if (B.NOT_SPENDING.includes(c) || s.budgets[c]) continue;
+          if (B.NOT_SPENDING.includes(c) || s.budgets[c] || B.parentOf(c)) continue;   // main categories: smaller ones are inside them
           const v = B.spent(s, c, last);
           if (v > 0) { s.budgets[c] = Math.ceil(v / 10) * 10; n++; }
         }
