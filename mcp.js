@@ -608,7 +608,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), ym = B.ymOf(t);
-        const fresh = s.txns.filter(x => x.fresh && !x.other), over = B.budgetStatus(s, ym, t).filter(b => b.cat !== 'home' && b.state !== 'ok');
+        const fresh = s.txns.filter(x => x.fresh && !x.other), over = B.budgetStatus(s, ym, t).filter(b => !B.isHome(b.cat) && b.state !== 'ok');
         const al = B.alerts(s, t), soon = B.upcoming(s, t).filter(b => !b.paid && (b.late || b.days <= 3));
         const lines = [];
         if (fresh.length) lines.push(`${fresh.length} new charge${fresh.length === 1 ? '' : 's'} from the bank to check (new_charges lists them).`);
@@ -749,7 +749,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       description: 'Sets the person’s take-home pay a month, used on Budgets to plan where it goes (0 goes back to using what came in last month). Confirm with the user first.',
       inputSchema: { type: 'object', properties: { amount: { type: 'number', minimum: 0, description: AMOUNT } }, required: ['amount'] },
       run(uid, a) { const v = amountArg(a.amount); if (!(v >= 0)) throw new Error('amount has to be 0 or more.'); h.applyOp(uid, 'income.set', { amount: v });
-        const s = h.stateOf(uid), planned = B.budgeted(s).reduce((x, c) => x + s.budgets[c], 0);
+        const s = h.stateOf(uid), planned = B.counted(s).reduce((x, c) => x + s.budgets[c], 0);
         return v ? `Take-home pay is ${money(v, s)} a month. Budgets plan ${money(planned, s)} of it.` : 'Cleared. Budgets plan from what came in last month.'; } },
     { name: 'update_balance', title: 'Update an account balance', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Sets today’s balance of an account kept by hand or imported from a CSV (bank accounts update by themselves). For a card or loan, give what is owed. Confirm with the user first.',
@@ -843,9 +843,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), ym = B.ymOf(t), d = B.dayOf(t), dim = B.daysIn(ym);
         const prior = []; let m = ym; for (let i = 0; i < 6; i++) { m = B.prevYm(m); if (s.txns.some(x => B.ymOf(x.date) === m)) prior.push(m); }
-        const soFar = mm => B.round2(-s.txns.filter(x => !x.other && !x.hidden && B.ymOf(x.date) === mm && +x.date.slice(8) <= d && x.a < 0 && !B.NOT_SPENDING.includes(x.c) && x.c !== 'home').reduce((y, x) => y + x.a, 0));
+        const soFar = mm => B.round2(-s.txns.filter(x => !x.other && !x.hidden && B.ymOf(x.date) === mm && +x.date.slice(8) <= d && x.a < 0 && B.everyday(x.c)).reduce((y, x) => y + x.a, 0));
         const now = soFar(ym), usual = prior.length ? B.round2(prior.reduce((x, mm) => x + soFar(mm), 0) / prior.length) : null;
-        const pace = B.budgetStatus(s, ym, t).filter(b => b.cat !== 'home').map(b => ({ ...b, end: B.round2(b.spent / d * dim) })).filter(b => b.end > b.limit).sort((x, y) => (y.end - y.limit) - (x.end - x.limit));
+        const pace = B.budgetStatus(s, ym, t).filter(b => !B.isHome(b.cat)).map(b => ({ ...b, end: B.round2(b.spent / d * dim) })).filter(b => b.end > b.limit).sort((x, y) => (y.end - y.limit) - (x.end - x.limit));
         const safe = B.safeToSpend(s, t);
         const text = `Day ${d} of ${dim}. Everyday spending so far: ${$(now)}` + (usual != null ? `, ${now > usual ? $(now - usual) + ' more' : $(usual - now) + ' less'} than by this day in a usual month (${$(usual)}).` : '.') +
           (pace.length ? '\nOn pace to go over: ' + pace.map(b => `${b.name} (${$(b.spent)} of ${$(b.limit)}, heading for ${$(b.end)})`).join('; ') + '.' : '\nNo budget is on pace to go over.') +

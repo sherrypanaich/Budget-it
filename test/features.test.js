@@ -41,6 +41,21 @@ test('a purchase on a card is never the sending side of a transfer', () => {
   assert.equal(by('mika').c, 'income'); assert.equal(by('tosav').pair, 'insav');
 });
 
+test('the smaller categories inside Home & bills are fixed costs too, left out of everyday spending', () => {
+  const today = '2026-11-09';
+  const st = base({ accounts: ACCTS, budgets: { dining: 200, coffee: 40, home: 1900, rent: 1650 }, txns: [
+    T('2026-11-08', 'Maple Property Mgmt', -1650, 'rent'), T('2026-11-06', 'Toronto Hydro', -91, 'utilities'),
+    T('2026-11-07', 'Loblaws', -80, 'groceries'), T('2026-11-08', 'Starbucks', -6, 'coffee')] });
+  assert.equal(B.isHome('rent'), true); assert.equal(B.isHome('home'), true); assert.equal(B.isHome('coffee'), false);
+  assert.equal(B.everyday('coffee'), true); assert.equal(B.everyday('utilities'), false); assert.equal(B.everyday('transfer'), false);
+  assert.equal(B.week(st, today).spent, 86, 'rent and hydro are not everyday spending');
+  assert.deepEqual(B.topMerchants(st, '2026-11', 5).map(m => m.name), ['Loblaws', 'Starbucks']);
+  assert.ok(!B.alerts(st, today).some(a => a.kind === 'big'), 'rent is not an unusually big charge');
+  // a budget on Coffee is already inside the one on Dining out, and Rent inside Home & bills
+  assert.deepEqual(B.counted(st).sort(), ['dining', 'home']);
+  assert.equal(B.totals(st, '2026-11').limit, 2100);
+});
+
 test('two deposits on one day are not a payday yet', () => {
   // first pay at a new job, with a bonus the same day: nothing to tell the next payday from
   const one = base({ accounts: ACCTS, txns: [T('2026-11-06', 'PAYROLL ACME 123', 2000, 'income'), T('2026-11-06', 'PAYROLL ACME 124', 500, 'income')] });

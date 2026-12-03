@@ -38,6 +38,10 @@
   const topOf = id => parentOf(id) || id;
   const kids = id => CATS.filter(c => c.parent === id).map(c => c.id);
   const groupOf = id => [id, ...kids(id)];
+  // Home & bills and the smaller ones inside it (rent, utilities, phone...) are fixed costs. Everyday spending is
+  // everything else that is spending: the weekly number, the day-by-day chart, alerts and top places leave the rest out.
+  const isHome = id => topOf(id) === 'home';
+  const everyday = id => !isHome(id) && !NOT_SPENDING.includes(id);
   // Not everyday spending: kept out of budgets' "left to spend", the per-day amount and the chart.
   const NOT_SPENDING = ['income', 'transfer'];
   const catName = id => (CATS.find(c => c.id === id) || { name: 'Other' }).name;
@@ -463,7 +467,7 @@
   // Everyday spending in the last 7 days, and in a usual week (the 8 weeks before).
   function week(st, today) {
     const T = new Date(today + 'T12:00:00').getTime(), back = n => ymd(new Date(T - n * 864e5));
-    const every = (from, to) => round2(mine(st).filter(t => t.date > from && t.date <= to && t.a < 0 && !['home', 'transfer', 'income'].includes(t.c)).reduce((s, t) => s - t.a, 0));
+    const every = (from, to) => round2(mine(st).filter(t => t.date > from && t.date <= to && t.a < 0 && everyday(t.c)).reduce((s, t) => s - t.a, 0));
     const spentNow = every(back(7), today), first = mine(st).reduce((m, t) => t.date < m ? t.date : m, today);
     const weeks = Math.min(8, Math.floor((T - new Date(first + 'T12:00:00').getTime()) / (7 * 864e5)) - 1);
     const usual = weeks > 0 ? round2(every(back(7 * (weeks + 1)), back(7)) / weeks) : null;
@@ -479,7 +483,7 @@
     const byName = new Map();   // every charge by name, once, instead of a pass over everything for each one
     for (const x of list) if (x.a < 0) { const k = norm(x.m); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(x); }
     for (const t of list) {
-      if (t.a >= 0 || t.date < back(3) || ['home', 'transfer', 'income'].includes(t.c) || t.manual) continue;
+      if (t.a >= 0 || t.date < back(3) || !everyday(t.c) || t.manual) continue;
       const k = norm(t.m), before = (byName.get(k) || []).filter(x => x !== t && x.date < t.date).map(x => -x.a).sort((a, b) => a - b);
       const usual = before.length >= 2 ? before[Math.floor(before.length / 2)] : null;
       if (-t.a >= 150 && (usual ? -t.a > usual * 3 : -t.a >= 400)) out.push({ key: 'big:' + t.id, kind: 'big', id: t.id, title: `${fmt(t.a)} at ${baseName(t.m)}`, body: usual ? `About ${Math.round(-t.a / usual)} times what it usually is. Was this you?` : 'A bigger charge than usual. Was this you?' });
@@ -515,7 +519,7 @@
   function topMerchants(st, ym, n = 3) {
     const m = new Map();
     for (const t of mine(st)) {
-      if (ymOf(t.date) !== ym || t.a >= 0 || ['home', 'transfer', 'income'].includes(t.c)) continue;
+      if (ymOf(t.date) !== ym || t.a >= 0 || !everyday(t.c)) continue;
       const k = baseName(t.m), x = m.get(k) || { name: k, total: 0, count: 0, cat: t.c };
       x.total = round2(x.total - t.a); x.count++; m.set(k, x);
     }
@@ -598,7 +602,7 @@
     for (const t of list) if (t.c === 'income') earned += t.a;
     for (const t of out) {
       spentAll -= t.a; byCat[t.c] = (byCat[t.c] || 0) - t.a; byMonth[ymOf(t.date)] = (byMonth[ymOf(t.date)] || 0) - t.a;
-      if (!['home', 'income'].includes(t.c)) { const k = baseName(t.m), x = byPlace.get(k) || { name: k, total: 0, count: 0, cat: t.c }; x.total -= t.a; x.count++; byPlace.set(k, x); }
+      if (!isHome(t.c) && t.c !== 'income') { const k = baseName(t.m), x = byPlace.get(k) || { name: k, total: 0, count: 0, cat: t.c }; x.total -= t.a; x.count++; byPlace.set(k, x); }
     }
     const cats = Object.entries(byCat).map(([c, v]) => ({ cat: c, name: catName(c), spent: round2(v) })).sort((a, b) => b.spent - a.spent);
     const months = Object.entries(byMonth).map(([ym, v]) => ({ ym, spent: round2(v) })).sort((a, b) => a.ym.localeCompare(b.ym));
@@ -626,7 +630,7 @@
     if (t.orig) { t.a = t.orig.a; delete t.orig; delete t.norate; }
     return convertTxn(st, t, cur);
   }
-  const api = { parentOf, topOf, kids, groupOf, counted, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
+  const api = { parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Budget = api;

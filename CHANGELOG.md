@@ -26,6 +26,7 @@
 - An assistant's Undo can no longer take the Split it mark off a charge that Split it still has.
 - Disconnecting a bank while one of its pending charges was matched as a transfer: the other side stops being a transfer.
 - `budget_status` says when a bill is late instead of listing it as still to come.
+- With the new smaller categories: rent, utilities, phone and insurance are still left out of everyday spending (this week's number, the day-by-day chart, big-charge alerts, top places and budget nudges), like Home & bills itself. A budget on a smaller category is no longer counted twice in Plan your pay or the chart's budget line, and a coffee sent to Split it goes in as food.
 - On a phone browser with its address bar showing, the top of a sheet is no longer cut off. Long numbers in the Home and Activity tiles ($115,902.79) shrink to fit instead of running out of the tile, the tab bar keeps all four places on screen on narrow phones, and the "Can't reach Budget it" page has the new look.
 
 ## v1.3.0 · December 3, 2026

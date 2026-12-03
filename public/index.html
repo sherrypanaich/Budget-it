@@ -717,7 +717,7 @@ function home() {
     <button class="needs" type="button" data-act="${byHand ? 'addacct' : 'plaid'}"><span class="n calm">1</span><span><b>${byHand ? 'Add an account by hand' : 'Connect your bank'}</b><small>${byHand ? 'Chequing, savings, a card or cash, with today’s balance' : 'Balances and charges come in by themselves, read only'}</small></span>${chev}</button>
     <button class="needs" type="button" data-act="csv"><span class="n calm">2</span><span><b>Or import a CSV</b><small>From your bank’s website, for banks Plaid can’t reach</small></span>${chev}</button>
     <button class="needs" type="button" data-act="sample"><span class="n calm">3</span><span><b>Or look around with sample data</b><small>Made-up accounts and spending. Remove it any time.</small></span>${chev}</button></div>`;
-  const watch = B.budgetStatus(S, CUR, TODAY).filter(b => b.cat !== 'home' && b.state !== 'ok').sort((a, b) => b.spent / b.limit - a.spent / a.limit);
+  const watch = B.budgetStatus(S, CUR, TODAY).filter(b => !B.isHome(b.cat) && b.state !== 'ok').sort((a, b) => b.spent / b.limit - a.spent / a.limit);
   const needs = [], ni = (k, calm) => `<span class="n${calm ? ' calm' : ''}">${svg(k, '')}</span>`;
   if (nf) needs.push(`<button class="needs" type="button" data-act="review"><span class="n">${nf}</span><span><b>${nf} new charge${nf > 1 ? 's' : ''} from your bank</b><small>Check the category</small></span>${chev}</button>`);
   const on = VIEW.ownerNotes || {};
@@ -729,7 +729,7 @@ function home() {
   if (!B.budgeted(S).length) needs.push(`<button class="needs" type="button" data-go="budgets">${ni('pie', true)}<span><b>Set your budgets</b><small>Start from what you spent last month</small></span>${chev}</button>`);
   const up = B.upcoming(S, TODAY).filter(b => !b.paid).slice(0, 3);
   const recent = [...S.txns].sort(byNewest).slice(0, WIDE() ? 8 : 4), wk = B.week(S, TODAY);
-  const bs = B.budgetStatus(S, CUR, TODAY).filter(b => b.cat !== 'home').sort((a, b) => (b.state === 'over') - (a.state === 'over') || b.spent / b.limit - a.spent / a.limit).slice(0, 3);
+  const bs = B.budgetStatus(S, CUR, TODAY).filter(b => !B.isHome(b.cat)).sort((a, b) => (b.state === 'over') - (a.state === 'over') || b.spent / b.limit - a.spent / a.limit).slice(0, 3);
   const weekH = wk.usual != null && wk.spent ? `<p class="qhint">This week: <b class="num">${money(wk.spent, { round: true })}</b> on everyday spending, ${Math.abs(wk.spent - wk.usual) < 10 ? 'about the same as usual' : `<span class="num">${money(Math.abs(wk.spent - wk.usual), { round: true })}</span> ${wk.spent < wk.usual ? 'less' : 'more'} than a usual week`}.</p>` : '';
   const tiles = `<div class="tiles"><button class="tile" type="button" data-go="activity"><small>${monName(CUR)} spend</small>${tileNum(B.moneyOut(S, CUR))}</button>
     <button class="tile" type="button" data-go="budgets"><small>Per day</small>${tileNum(B.perDay(S, TODAY))}</button>
@@ -745,7 +745,7 @@ function home() {
 
 /* ---------- Budgets ---------- */
 function budRow(b) {
-  const cur = month === CUR, p = b.limit ? b.spent / b.limit : 0, home = b.cat === 'home';
+  const cur = month === CUR, p = b.limit ? b.spent / b.limit : 0, home = B.isHome(b.cat);
   const st = b.state === 'over' ? 'bad' : b.state === 'near' && !home ? 'warn' : 'good';
   // Spending is normal, so bars are quiet; only "over" is rose
   const col = st === 'bad' ? 'var(--alert-ink)' : 'var(--ink-muted)';
@@ -760,7 +760,7 @@ function budgets() {
   if (!st.length) return head + emptyCard('No budgets yet', B.moneyOut(S, PREV) > 0 ? `Start from what you spent in ${monName(PREV, 1)}, rounded up. You can change each one after.` : 'Set an amount for each category you want to keep an eye on.',
     `${B.moneyOut(S, PREV) > 0 ? '<button class="btn primary" type="button" data-act="suggest">Suggest budgets</button>' : ''}<button class="btn" type="button" data-bud="groceries">Set one myself</button>`);
   const unset = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id) && !S.budgets[c.id]);
-  const planned = B.budgeted(S).reduce((s, c) => s + S.budgets[c], 0), goalsM = S.goals.reduce((s, g) => s + B.goalMonthly(g, TODAY, S), 0);
+  const planned = B.counted(S).reduce((s, c) => s + S.budgets[c], 0), goalsM = S.goals.reduce((s, g) => s + B.goalMonthly(g, TODAY, S), 0);
   const inc = S.expectIncome || B.moneyIn(S, PREV) || 0, free = inc - planned - goalsM;
   return cols(head + `<section class="hero${cur && T.left < 0 ? ' owing' : ''}"><p class="lbl">${monName(month, 1)}</p><p class="line">${cur ? (T.left < 0 ? 'Over budget by' : 'Left in budgets') : 'Spent'}</p>${bigC(cur ? Math.abs(T.left) : T.spent)}
   <p class="hline">${cur ? `${money(T.spent, { round: true })} spent of ${money(T.limit, { round: true })}. The line on each bar is today.` : `The budget was ${money(T.limit, { round: true })}. ${T.spent <= T.limit ? 'You stayed under by ' + money(T.limit - T.spent, { round: true }) + '.' : 'You went over by ' + money(T.spent - T.limit, { round: true }) + '.'}`}</p></section>
@@ -805,8 +805,8 @@ function plans() {
 /* ---------- Activity ---------- */
 function chart() {
   const W = 320, H = 156, P = { l: 34, r: 8, t: 14, b: 20 }, dimC = B.daysIn(CUR), dimP = B.daysIn(PREV), n = Math.max(dimC, dimP);
-  const lim = B.budgeted(S).filter(c => c !== 'home').reduce((s, c) => s + B.limit(S, c, CUR), 0);
-  const cum = (ym, upto) => { const by = {}; for (const t of mineTx()) if (B.ymOf(t.date) === ym && t.a < 0 && !['home', 'transfer', 'income'].includes(t.c)) by[B.dayOf(t.date)] = (by[B.dayOf(t.date)] || 0) - t.a;
+  const lim = B.counted(S).filter(c => !B.isHome(c)).reduce((s, c) => s + B.limit(S, c, CUR), 0);
+  const cum = (ym, upto) => { const by = {}; for (const t of mineTx()) if (B.ymOf(t.date) === ym && t.a < 0 && B.everyday(t.c)) by[B.dayOf(t.date)] = (by[B.dayOf(t.date)] || 0) - t.a;
     const a = []; let s = 0; for (let d = 1; d <= upto; d++) { s += by[d] || 0; a.push(s); } return a; };
   const now = cum(CUR, B.dayOf(TODAY)), was = cum(PREV, dimP);
   const max = Math.max(500, Math.ceil(Math.max(lim, ...was, ...now) / 500) * 500);

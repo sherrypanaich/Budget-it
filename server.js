@@ -575,7 +575,7 @@ async function nudge(uid, before) {
   const s = stateOf(uid), ym = B.ymOf(today()), after = B.budgetStatus(s, ym, today());
   s.nudged = s.nudged || {};
   for (const b of after) {
-    if (b.cat === 'home') continue;
+    if (B.isHome(b.cat)) continue;
     const was = before.find(x => x.cat === b.cat)?.state || 'ok';
     const lvl = b.state === 'over' && was !== 'over' ? 'over' : b.state === 'near' && was === 'ok' ? 'near' : null;
     const key = `${ym}:${b.cat}:${lvl}`;
@@ -1324,7 +1324,7 @@ async function handle(req, res) {
     // The amount is in Budget it's home money: say which, so a trip group paying in euros (or a Split it kept in
     // other money) doesn't have to guess. No card fee on top: the bank charge already has any fee in it.
     const cur = B.homeCur(s), to = text(group, 60);
-    const { text: msg, result: said } = await splitItCall(uid, 'add_expense', { title: text(title || B.baseName(t.m), 60), amount: amt, currency: cur, card_fee_percent: 0, group: to, category: SPLIT_CATS[t.c] || 'other', date: t.date, note: 'From Budget it' });
+    const { text: msg, result: said } = await splitItCall(uid, 'add_expense', { title: text(title || B.baseName(t.m), 60), amount: amt, currency: cur, card_fee_percent: 0, group: to, category: SPLIT_CATS[B.topOf(t.c)] || 'other', date: t.date, note: 'From Budget it' });
     const sc = said?.structuredContent || {}, ref = typeof sc.id === 'string' && sc.id ? sc.id.slice(0, 60) : undefined;
     // Split it adds the same title, amount, date and group only once in 2 minutes and answers duplicate: true with
     // the first one. When another charge here is that first one, this charge isn't in Split it: count nothing for it.
