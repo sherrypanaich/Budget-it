@@ -62,8 +62,10 @@ r="$(api POST /api/op '{"op":"txn.add","args":{"amount":4.5,"m":"Smoke test coff
 [ "$(code "$r")" = 200 ] || fail "saving answered $(code "$r"): $(body "$r")"
 r="$(api GET /)"
 [ "$(code "$r")" = 200 ] || fail "the app page answered $(code "$r")"
-r="$(curl -sS -o /dev/null -w '%{http_code}' "$URL/art/hancock-happy.webp")"
-[ "$r" = 200 ] || fail "the character art is missing from the image ($r)"
+r="$(curl -sS -o /dev/null -w '%{http_code}' "$URL/ds/fonts/DMSans-Variable.woff2")"
+[ "$r" = 200 ] || fail "the app's fonts are missing from the image ($r)"
+r="$(curl -sS -o /dev/null -w '%{http_code}' "$URL/icon-192.png")"
+[ "$r" = 200 ] || fail "the app icon is missing from the image ($r)"
 
 step "Time zone: \"today\" is today in $ZONE, not in UTC"
 r="$(api GET /api/state)"
