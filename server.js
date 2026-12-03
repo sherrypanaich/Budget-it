@@ -480,7 +480,7 @@ async function moveToSplitIt(uid, id) {
   if (t.split || s.txns.some(x => x.splitOf === t.id && x.owed)) bad('This charge is already split.');
   if (t.inbox) return { msg: 'It’s already waiting in Split it to be divided' };
   const amt = B.round2(-t.a), cur = B.homeCur(s);
-  const { result } = await splitItCall(uid, 'inbox_add', { title: text(B.baseName(t.m), 60), amount: amt, currency: cur, date: t.date, ref: t.id, note: 'From Budget it' });
+  const { result } = await splitItCall(uid, 'inbox_add', { title: text(B.baseName(t.m), 60), amount: amt, currency: cur, date: t.date, ref: t.id, note: 'From Budget it', from: 'Budget it' });
   const sc = result?.structuredContent || {};
   applyOp(uid, 'txn.inbox', { id: t.id, ref: typeof sc.ref === 'string' && sc.ref ? sc.ref : t.id }, true);
   changed([uid]);
@@ -500,7 +500,7 @@ async function checkSplitInbox(uid, force) {
     const t = stateOf(uid).txns.find(x => x.inbox && x.inbox === it?.ref); if (!t) continue;
     if (it.state === 'removed') { applyOp(uid, 'txn.inboxDone', { id: t.id }, true); n++; continue; }
     if (it.state !== 'split') continue;
-    const amt = B.round2(-t.a), to = text(it.group || 'Split it', 60);
+    const amt = B.round2(-t.a), to = text(it.group || it.friend || 'Split it', 60);
     const tot = it.totalCents, mine = it.yourShareCents;
     const share = Number.isInteger(mine) && mine >= 0 ? (Number.isInteger(tot) && tot > 0 && tot !== Math.round(amt * 100) ? B.round2(amt * mine / tot) : B.round2(mine / 100)) : null;
     applyOp(uid, 'txn.inboxDone', { id: t.id, to }, true);
