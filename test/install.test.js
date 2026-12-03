@@ -15,9 +15,11 @@ const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'budget-it-install-'));
 after(() => fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
-const CODE = ['server.js', 'accounts.js', 'plaid.js', 'mcp.js', 'push.js', 'budget.js', 'ops.js'].map(read).join('\n');
-const used = new Set([...CODE.matchAll(/process\.env\.([A-Z][A-Z0-9_]+)|\benv\('([A-Z][A-Z0-9_]+)'\)/g)].map(m => m[1] || m[2]));
+const CODE = ['server.js', 'accounts.js', 'plaid.js', 'mcp.js', 'push.js', 'budget.js', 'ops.js', 'links.js'].map(read).join('\n');
+// links.js names its settings in a list (env: 'SPLIT_IT_URL')
+const used = new Set([...CODE.matchAll(/process\.env\.([A-Z][A-Z0-9_]+)|\benv\('([A-Z][A-Z0-9_]+)'\)|\benv: '([A-Z][A-Z0-9_]+)'/g)].map(m => m[1] || m[2] || m[3]));
 used.add('TZ');   // read by Node itself
+used.delete('BUDGET_IT_URL');   // links.js lists all three apps, but never reads its own app's address
 const EXAMPLE = read('budget-it.env.example');
 // a setting line, or a commented-out one (# NAME=value), or one of the names in the tests-only list
 const exampleNames = new Set([...EXAMPLE.matchAll(/^#?\s*([A-Z][A-Z0-9_]+)=/gm)].map(m => m[1]));
@@ -43,7 +45,7 @@ test('budget-it.env.example works as it is, for a laptop and for Docker', () => 
 test('an empty line in budget-it.env counts as not set (TZ= must not mean UTC)', () => {
   const app = path.join(DIR, 'app');
   fs.mkdirSync(app);
-  for (const f of ['server.js', 'accounts.js', 'plaid.js', 'mcp.js', 'push.js', 'budget.js', 'ops.js', 'sample.js']) fs.copyFileSync(path.join(ROOT, f), path.join(app, f));
+  for (const f of ['server.js', 'accounts.js', 'plaid.js', 'mcp.js', 'push.js', 'budget.js', 'ops.js', 'sample.js', 'links.js']) fs.copyFileSync(path.join(ROOT, f), path.join(app, f));
   fs.writeFileSync(path.join(app, 'budget-it.env'), 'TZ=\nPUBLIC_URL=\nSYNC_HOURS=3\n');
   const env = { ...process.env, DATA_DIR: path.join(DIR, 'tz-data'), UPDATE_CHECK: 'off' };
   delete env.TZ; delete env.PUBLIC_URL; delete env.SYNC_HOURS;

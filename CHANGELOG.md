@@ -1,5 +1,19 @@
 # What's new in Budget it
 
+## v1.2.0 · December 3, 2026
+
+**Your apps, linked.** Budget it, Split it and Home it now know about each other and run together on one computer.
+
+### New
+- "Your apps" button on the home screen, next to Settings: opens Split it or Home it. It shows up once their addresses are set (SPLIT_IT_URL, HOME_IT_URL in budget-it.env) and stays hidden otherwise.
+- Opens already signed in: when Split it is linked with a key for your other apps, Your apps opens Split it as you, without the sign-in page. Home it opens Budget it the same way.
+- `node server.js link-split NAME` connects Split it from the laptop, the same as Settings, Split it (`unlink-split NAME` undoes it). Home it's `apps link NAME` runs it for you.
+- Home it's bedroom screen can show Budget it inside itself, with a Back button.
+
+### Security
+- Only a key made for your other apps (`mcp-key NAME --apps`) can open a signed-in page. Keys for AI assistants, read-only keys and assistant sign-ins can't. The address it gets works once, within a minute.
+- Only the apps you list may show Budget it inside them. With none listed, nothing else can, as before.
+
 ## v1.1.0 · November 11, 2026
 
 **Safer to run, kinder to your history.** Disconnecting a bank no longer throws away its history, one person's wrong passwords no longer lock everyone out, a full disk no longer stops the app, and you can connect your own AI assistant from Settings.
