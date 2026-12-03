@@ -393,6 +393,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   const money = (n, s) => cur$(B.round2(+n || 0), B.homeCur(s));
   const AMOUNT = 'In the person’s home currency (get_balances says which), e.g. 12.50';
   const norm = v => String(v ?? '').toLowerCase().trim().replace(/\s+/g, ' ');
+  const pickGoal = (s, v) => { const q = String(v || '').toLowerCase().trim();
+    const g = q ? s.goals.find(x => x.n.toLowerCase() === q) || s.goals.find(x => x.n.toLowerCase().includes(q)) : null;
+    if (!g) throw new Error('No goal called that. Goals: ' + (s.goals.map(x => said(x.n)).join(', ') || 'none yet')); return g; };
   const tools = [
     { name: 'get_balances', title: 'Balances and net worth', annotations: { readOnlyHint: true },
       description: 'Shows each of the person’s own accounts in Budget it (from their banks through Plaid, imported or added by hand) with its balance, and their net worth. Accounts someone else shares with them are left out. Credit cards show what is owed. Investment accounts list their holdings with value and gain. Says the home currency.',
@@ -702,6 +705,87 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       inputSchema: { type: 'object', properties: {} },
       run(uid) { const msg = h.applyOp(uid, 'budget.suggest').msg.replace(' Tap one to change it.', ''), s = h.stateOf(uid), t = h.today();
         return msg + '\n' + B.budgetStatus(s, B.ymOf(t), t).map(b => `${b.name}: ${$(b.limit)}`).join('\n'); } },
+    // ---------- v1.3.0: so an assistant can plan budgets and goals with the person ----------
+    { name: 'plan_budgets', title: 'Plan budgets', annotations: { readOnlyHint: true },
+      description: 'Drafts a monthly budget for every spending category from the person’s usual spending (the average of recent months, rounded up to $10), next to the budget they have now, with take-home pay, bills and what would be left for goals. Changes nothing: show the plan, adjust it with the person, then save it with set_budgets.',
+      inputSchema: { type: 'object', properties: {
+        months: { type: 'integer', minimum: 1, maximum: 12, default: 3, description: 'How many past months to average' },
+        trim: { type: 'number', minimum: 0, maximum: 50, default: 0, description: 'Percent to cut from flexible categories (not home or bills), to save more' } } },
+      run(uid, a) {
+        const s = h.stateOf(uid), t = h.today(), now = B.ymOf(t);
+        const want = Math.min(12, Math.max(1, Math.round(+a.months || 3))), trim = Math.min(50, Math.max(0, +a.trim || 0)) / 100;
+        const months = []; let m = now; for (let i = 0; i < 24 && months.length < want; i++) { m = B.prevYm(m); if (s.txns.some(x => B.ymOf(x.date) === m)) months.push(m); }
+        if (!months.length) return { text: 'No full month of spending in Budget it yet, so there’s nothing to plan from. Add a few weeks of spending or connect a bank first.', data: { categories: [] } };
+        const FIXED = ['home', 'bills', 'utilities', 'housing', 'rent', 'insurance', 'debt'];
+        const cats = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id)).map(c => {
+          const usual = months.reduce((x, mm) => x + B.spent(s, c.id, mm), 0) / months.length;
+          const cut = FIXED.includes(c.id) ? 0 : trim;
+          const plan = usual > 0 ? Math.ceil(usual * (1 - cut) / 10) * 10 : 0;
+          return { category: c.id, name: c.name, usual: B.round2(usual), now: +(s.budgets[c.id] || 0), plan };
+        }).filter(x => x.plan || x.now);
+        const total = cats.reduce((x, c) => x + c.plan, 0), pay = +(s.expectIncome || 0) || B.round2(months.reduce((x, mm) => x + B.moneyIn(s, mm), 0) / months.length);
+        const goals = s.goals.filter(g => B.goalSaved(s, g) < g.target).reduce((x, g) => x + B.goalMonthly(g, t, s), 0);
+        const left = B.round2(pay - total);
+        const text = `A plan from the last ${months.length} month${months.length === 1 ? '' : 's'} (${months.slice().reverse().join(', ')})${trim ? `, with flexible categories cut ${Math.round(trim * 100)}%` : ''}:\n` +
+          cats.map(c => `${c.name}: ${$(c.plan)} (usually ${$(c.usual)}${c.now ? ', budget now ' + $(c.now) : ', no budget now'})`).join('\n') +
+          `\n\nTotal ${$(total)} a month. Take-home pay about ${$(pay)}. ` + (left >= 0 ? `That leaves ${$(left)}` : `That’s ${$(-left)} more than comes in`) +
+          (goals ? `, and goals need ${$(goals)} a month.` : '.') + '\nNothing is saved until set_budgets.';
+        return { text, data: { currency: B.homeCur(s), months, income: pay, total, left, goalsMonthly: B.round2(goals), categories: cats } };
+      } },
+    { name: 'set_budgets', title: 'Set several budgets', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Saves monthly budgets for several categories at once, like a plan from plan_budgets (0 removes one). Categories not listed stay as they are. One undo_last_change puts them all back. Confirm the amounts with the user first.',
+      inputSchema: { type: 'object', properties: { budgets: { type: 'array', minItems: 1, maxItems: 40, items: { type: 'object', properties: { category: { type: 'string', description: SPEND_HELP }, amount: { type: 'number', minimum: 0, description: AMOUNT } }, required: ['category', 'amount'] } } }, required: ['budgets'] },
+      run(uid, a) {
+        if (!Array.isArray(a.budgets) || !a.budgets.length) throw new Error('budgets has to be a list like [{"category":"groceries","amount":500}].');
+        const list = a.budgets.map(b => { const c = findCat(b && b.category); if (!c || B.NOT_SPENDING.includes(c)) throw new Error(`${said(b && b.category)} isn’t a spending category. ` + catList(true));
+          const v = amountArg(b.amount); if (!(v >= 0)) throw new Error('Each amount has to be 0 or more (0 removes the budget).'); return { c, amount: v }; });
+        const msg = h.applyOp(uid, 'budget.setMany', { budgets: list }).msg, s = h.stateOf(uid);
+        return msg + ':\n' + list.map(b => `${B.catName(b.c)}: ${b.amount ? money(b.amount, s) + ' a month' : 'removed'}`).join('\n');
+      } },
+    { name: 'edit_goal', title: 'Change a savings goal', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Changes a savings goal’s name, target or the month to finish by. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { goal: { type: 'string', description: 'The goal’s name or part of it' }, name: { type: 'string' }, target: { type: 'number', exclusiveMinimum: 0, description: AMOUNT }, by: { type: 'string', description: 'YYYY-MM, or a month’s name like “June” (the next one). This month or later.' } }, required: ['goal'] },
+      run(uid, a) {
+        const s = h.stateOf(uid), g = pickGoal(s, a.goal), args = { id: g.id }, now = B.ymOf(h.today());
+        if (a.name !== undefined) args.n = a.name;
+        if (a.target !== undefined) { args.target = amountArg(a.target, 'target'); if (!(args.target > 0)) throw new Error('target has to be more than 0.'); }
+        if (a.by !== undefined) { args.by = monthArg(a.by, undefined, 'by', true); if (args.by < now) throw new Error(`by has to be this month (${now}) or later.`); }
+        if (Object.keys(args).length === 1) throw new Error('Say what to change: name, target or by.');
+        h.applyOp(uid, 'goal.edit', args); const st = h.stateOf(uid), n = st.goals.find(x => x.id === g.id), sv = B.goalSaved(st, n);
+        return `Saved ${said(n.n)}: ${money(sv, st)} of ${money(n.target, st)}` + (sv >= n.target ? ', done.' : `, about ${money(B.goalMonthly(n, h.today(), st), st)} a month to finish by ${n.by}.`);
+      } },
+    { name: 'remove_goal', title: 'Remove a savings goal', annotations: { destructiveHint: true },
+      description: 'Removes a savings goal (the money itself stays where it is). Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { goal: { type: 'string', description: 'The goal’s name or part of it' } }, required: ['goal'] },
+      run(uid, a) { const g = pickGoal(h.stateOf(uid), a.goal); h.applyOp(uid, 'goal.delete', { id: g.id }); return `Removed the goal ${said(g.n)}. undo_last_change brings it back for a few minutes.`; } },
+    { name: 'review_subscriptions', title: 'Review subscriptions', annotations: { readOnlyHint: true },
+      description: 'Every subscription with what it costs a year, biggest first, the total, and the share of take-home pay. Good for asking the person which ones they still use.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) {
+        const s = h.stateOf(uid), up = B.upcoming(s, h.today()).filter(b => b.sub);
+        if (!up.length) return { text: 'No subscriptions found. They show up after the same charge repeats, or when the person adds one as a subscription.', data: { subscriptions: [] } };
+        const rows = up.map(b => ({ name: b.n, amount: b.a, every: b.every === 'year' ? 'year' : 'month', yearly: B.round2(b.a * (b.every === 'year' ? 1 : 12)), due: b.due })).sort((x, y) => y.yearly - x.yearly);
+        const year = B.round2(rows.reduce((x, r) => x + r.yearly, 0)), pay = +(s.expectIncome || 0);
+        const text = rows.map(r => `${said(r.name)}: ${$(r.amount)} a ${r.every}, ${$(r.yearly)} a year, next ${r.due}`).join('\n') +
+          `\n\n${rows.length} subscription${rows.length === 1 ? '' : 's'}, ${$(year)} a year (${$(year / 12)} a month)` + (pay ? `, ${Math.round(year / 12 / pay * 100)}% of take-home pay.` : '.') +
+          '\nTo stop one, the person cancels it with the company; remove_bill only takes it off this list.';
+        return { text, data: { currency: B.homeCur(s), yearly: year, subscriptions: rows } };
+      } },
+    { name: 'spending_checkin', title: 'Spending check-in', annotations: { readOnlyHint: true },
+      description: 'A mid-month check-in: how spending so far compares with the same point in a usual month, which budgets are on pace to go over by month end, and how much is safe to spend until payday.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) {
+        const s = h.stateOf(uid), t = h.today(), ym = B.ymOf(t), d = B.dayOf(t), dim = B.daysIn(ym);
+        const prior = []; let m = ym; for (let i = 0; i < 6; i++) { m = B.prevYm(m); if (s.txns.some(x => B.ymOf(x.date) === m)) prior.push(m); }
+        const soFar = mm => B.round2(-s.txns.filter(x => !x.other && !x.hidden && B.ymOf(x.date) === mm && +x.date.slice(8) <= d && x.a < 0 && !B.NOT_SPENDING.includes(x.c) && x.c !== 'home').reduce((y, x) => y + x.a, 0));
+        const now = soFar(ym), usual = prior.length ? B.round2(prior.reduce((x, mm) => x + soFar(mm), 0) / prior.length) : null;
+        const pace = B.budgetStatus(s, ym, t).filter(b => b.cat !== 'home').map(b => ({ ...b, end: B.round2(b.spent / d * dim) })).filter(b => b.end > b.limit).sort((x, y) => (y.end - y.limit) - (x.end - x.limit));
+        const safe = B.safeToSpend(s, t);
+        const text = `Day ${d} of ${dim}. Everyday spending so far: ${$(now)}` + (usual != null ? `, ${now > usual ? $(now - usual) + ' more' : $(usual - now) + ' less'} than by this day in a usual month (${$(usual)}).` : '.') +
+          (pace.length ? '\nOn pace to go over: ' + pace.map(b => `${b.name} (${$(b.spent)} of ${$(b.limit)}, heading for ${$(b.end)})`).join('; ') + '.' : '\nNo budget is on pace to go over.') +
+          (safe && safe.payday ? `\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}, about ${$(safe.perDay)} a day.` : '');
+        return { text, data: { currency: B.homeCur(s), day: d, daysInMonth: dim, spentSoFar: now, usualSoFar: usual, overPace: pace.map(b => ({ category: b.cat, name: b.name, spent: b.spent, limit: b.limit, monthEnd: b.end })), safeToSpend: safe ? safe.amount : null } };
+      } },
     { name: 'undo_last_change', title: 'Undo the last change', annotations: { destructiveHint: true },
       description: 'Undoes the most recent change made in Budget it in the last few minutes (by the assistant or the app), like a category change or a cash purchase. Confirm with the user first.',
       inputSchema: { type: 'object', properties: {} },

@@ -114,3 +114,39 @@ test('a read-only key sees the new read tools but none of the new changes', asyn
   for (const n of ['what_needs_me', 'new_charges']) assert.ok(names.includes(n), n);
   for (const n of ['check_charges', 'edit_transaction', 'delete_cash_purchase', 'add_bill', 'remove_bill', 'bill_reminders', 'set_income', 'update_balance', 'add_rule', 'suggest_budgets']) assert.ok(!names.includes(n), n);
 });
+
+test('an assistant can plan budgets with the person, then save the plan in one go and undo it in one go', async () => {
+  const r = await rpc(key, 'tools/call', { name: 'plan_budgets', arguments: { months: 3 } });
+  assert.ok(!r.isError, r.content[0].text);
+  const plan = r.structuredContent; assert.ok(plan.categories.length > 0); assert.ok(plan.categories.every(c => c.plan % 10 === 0));
+  assert.match(r.content[0].text, /Nothing is saved until set_budgets/);
+  const trimmed = (await rpc(key, 'tools/call', { name: 'plan_budgets', arguments: { trim: 20 } })).structuredContent;
+  assert.ok(trimmed.total <= plan.total);
+  const before = (await sherry.state()).budgets;
+  assert.match(await ok('set_budgets', { budgets: [{ category: 'groceries', amount: 610 }, { category: 'Fun', amount: 90 }] }), /Saved 2 budgets:\nGroceries: 610\.00 CAD a month\nFun: 90\.00 CAD/);
+  let b = (await sherry.state()).budgets; assert.equal(b.groceries, 610); assert.equal(b.fun, 90);
+  await fails('set_budgets', { budgets: [{ category: 'income', amount: 5 }] }, /isn’t a spending category/);
+  await ok('undo_last_change', {});
+  assert.deepEqual((await sherry.state()).budgets, before);
+});
+
+test('goals can be changed and removed; subscriptions reviewed; a mid-month check-in', async () => {
+  assert.match(await ok('edit_goal', { goal: 'japan', target: 3500, name: 'Japan in spring' }), /Saved "Japan in spring": .* of 3,500\.00 CAD/);
+  assert.equal((await sherry.state()).goals.find(g => g.id === 'g2').target, 3500);
+  await fails('edit_goal', { goal: 'japan' }, /Say what to change/);
+  await fails('edit_goal', { goal: 'moon base', target: 5 }, /No goal called that/);
+  assert.match(await ok('remove_goal', { goal: 'Japan in spring' }), /Removed the goal "Japan in spring"/);
+  assert.ok(!(await sherry.state()).goals.some(g => g.id === 'g2'));
+  const subs = await rpc(key, 'tools/call', { name: 'review_subscriptions', arguments: {} });
+  assert.ok(!subs.isError, subs.content[0].text);
+  const rows = subs.structuredContent.subscriptions; for (let i = 1; i < rows.length; i++) assert.ok(rows[i - 1].yearly >= rows[i].yearly);
+  const ci = await rpc(key, 'tools/call', { name: 'spending_checkin', arguments: {} });
+  assert.ok(!ci.isError, ci.content[0].text); assert.match(ci.content[0].text, /^Day \d+ of \d+\. Everyday spending so far/);
+});
+
+test('a read-only key gets the planning tools that change nothing, not the ones that save', async () => {
+  const ro = /(bik_[A-Za-z0-9_-]+)/.exec(cli(['mcp-key', 'Sherry', '--read-only']))[1];
+  const names = (await rpc(ro, 'tools/list')).tools.map(t => t.name);
+  for (const n of ['plan_budgets', 'review_subscriptions', 'spending_checkin']) assert.ok(names.includes(n), n);
+  for (const n of ['set_budgets', 'edit_goal', 'remove_goal']) assert.ok(!names.includes(n), n);
+});
