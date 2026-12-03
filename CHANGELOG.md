@@ -1,6 +1,6 @@
 # What's new in Budget it
 
-## v1.3.0 · Draft
+## v1.3.0 · December 3, 2026
 
 **A calmer Budget it, and your bank live.** Budget it takes on the Budget iT design from the Home iT family, new transactions arrive within minutes, and you hear about bills days ahead.
 
