@@ -493,13 +493,16 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due })) } };
       } },
     { name: 'list_bills', title: 'Bills and subscriptions', annotations: { readOnlyHint: true },
-      description: 'Bills and subscriptions Budget it found from repeat charges (plus ones the person added), with when each is due next and whether this month is paid.',
+      description: 'Bills and subscriptions Budget it found from repeat charges (plus ones the person added), with when each is due next and whether this month is paid. Good for warning the person before a charge comes out.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), up = B.upcoming(s, h.today());
         if (!up.length) return 'No bills found yet. They show up after a charge repeats in a second month.';
-        const subs = up.filter(b => b.sub);
-        return up.map(b => `${said(b.n)}: ${b.varies ? 'about ' : ''}${$(b.a)} ${b.every === 'year' ? 'a year' : 'a month'}, ${b.paid ? 'paid this month, next ' + b.due : 'due ' + b.due}${b.sub ? ' (subscription)' : ''}`).join('\n') + (subs.length ? `\n\nSubscriptions cost ${$(subs.reduce((x, b) => x + b.a * (b.every === 'year' ? 1 : 12), 0))} a year.` : '');
+        const subs = up.filter(b => b.sub), year = subs.reduce((x, b) => x + b.a * (b.every === 'year' ? 1 : 12), 0);
+        const text = up.map(b => `${said(b.n)}: ${b.varies ? 'about ' : ''}${$(b.a)} ${b.every === 'year' ? 'a year' : 'a month'}, ${b.paid ? 'paid this month, next ' + b.due : 'due ' + b.due}${b.sub ? ' (subscription)' : ''}`).join('\n') + (subs.length ? `\n\nSubscriptions cost ${$(year)} a year.` : '');
+        // the same list as data, in home currency, for apps that show it (Home it's Inbox page)
+        return { text, data: { currency: B.homeCur(s), subsYearly: B.round2(year), remindDays: B.remindDays(s),
+          bills: up.map(b => ({ name: b.n, amount: b.a, due: b.due, days: b.days, paid: !!b.paid, late: !!b.late, sub: !!b.sub, every: b.every === 'year' ? 'year' : 'month', varies: !!b.varies })) } };
       } },
     { name: 'year_review', title: 'Year in review', annotations: { readOnlyHint: true },
       description: 'A review of a calendar year (default this year so far): money in and out, how much was kept, spending by category, the top places, the biggest month and what subscriptions cost a year.',

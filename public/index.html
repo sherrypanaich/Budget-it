@@ -824,6 +824,7 @@ function plans() {
   ${sec(monName(CUR, 1), '<button class="link" type="button" data-act="addbill">Add a bill</button>')}<div class="card"><div class="cal">${cal}</div></div>
   <div class="card">${monthly.map(billRow).join('')}</div>
   ${yearly.length ? sec('Once a year') + `<div class="card">${yearly.map(billRow).join('')}</div>` : ''}
+  <div class="card pad"><b>Remind me before a bill</b><div class="chips" role="group" aria-label="When to remind you" style="margin-top:8px">${[[1, 'Evening before'], [2, '2 days'], [3, '3 days'], [7, 'A week']].map(([n, l]) => `<button class="chip" type="button" data-remind="${n}" aria-pressed="${B.remindDays(S) === n}">${l}</button>`).join('')}</div><p class="small muted" style="margin:6px 0 0">${B.remindDays(S) > 1 ? 'You also get a last nudge the evening before. ' : ''}Needs phone notifications on (Settings). Home it shows the same bills on its Inbox page.</p></div>
   ${subs.length ? `<div class="card pad"><b>Subscriptions cost ${money(subY, { round: true })} a year</b><p class="small muted" style="margin:4px 0 0">${subs.map(b => esc(b.n) + ' ' + money(b.a)).join(' · ')}. Not using one? Cancel it with the company, then tap it and hide it.</p></div>` : ''}`
   : emptyCard('No bills found yet', 'Budget it spots bills from charges that repeat each month, like rent, your phone or Netflix. They show up here after a second month. You can add ones it can’t spot.', '<button class="btn" type="button" data-act="addbill">Add a bill</button>')}
 `, `${sec('Savings goals', S.goals.length ? '<button class="link" type="button" data-act="newgoal">New goal</button>' : '')}${goals}
@@ -1493,7 +1494,7 @@ async function pushOn() {
   try {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) return toast('This phone’s browser can’t do notifications. On iPhone, add Budget it to your Home Screen first.', false);
     const had = await pushSub();
-    if (had) return sheet(`<h3>Phone notifications are on</h3><p style="margin:-6px 0 0">You get a heads-up when a budget is at 80% or over, the evening before a bill, a Sunday check-in on your week, and alerts for big charges, price increases and low chequing.</p>
+    if (had) return sheet(`<h3>Phone notifications are on</h3><p style="margin:-6px 0 0">You get a heads-up when a budget is at 80% or over, before a bill (the evening before, or earlier if you pick it in Plans), a Sunday check-in on your week, and alerts for big charges, price increases and low chequing.</p>
       <div class="btns"><button class="btn" type="button" id="off">Turn them off on this phone</button><button class="btn primary" type="button" data-close>Keep them on</button></div>`, root => root.querySelector('#off').onclick = async () => {
         close(); await post('/api/push/unsubscribe', { endpoint: had.endpoint }, true); await had.unsubscribe().catch(() => {}); toast('Notifications are off on this phone', false); });
     const perm = await Notification.requestPermission(); if (perm !== 'granted') return toast('Notifications are blocked for this site in your browser settings.', false);
@@ -1880,7 +1881,7 @@ function whatsnew() {
 let selecting = false, picked = new Set();
 document.addEventListener('click', e => {
   const so = e.target.closest('[data-signout]'); if (so) { e.preventDefault(); return signOut(); }
-  const el = e.target.closest('[data-year],[data-yc],[data-trend],[data-tab],[data-go],[data-sub],[data-back],[data-txn],[data-bud],[data-goal],[data-acct],[data-act],[data-f],[data-month],[data-search],[data-bill],[data-fix],[data-unlink],[data-alert],[data-close]');
+  const el = e.target.closest('[data-year],[data-yc],[data-trend],[data-tab],[data-go],[data-sub],[data-back],[data-txn],[data-bud],[data-goal],[data-acct],[data-act],[data-f],[data-month],[data-search],[data-bill],[data-remind],[data-fix],[data-unlink],[data-alert],[data-close]');
   if (!el || e.target.closest('[data-guide],[data-cat],[data-scat],[data-delrule],[data-grp],[data-icon],[data-color],[data-to],[data-rule],[data-catedit]')) return;
   if (el.matches('[data-close]')) return close();
   const d = el.dataset, L = document.getElementById('layer');
@@ -1893,6 +1894,7 @@ document.addEventListener('click', e => {
   if (d.month) { month = d.month; shown = 200; render(); return; }
   if (d.year) { yr = d.year; render(); return; }
   if (d.yc) { filter = d.yc; q = ''; month = CUR; return nav('activity'); }
+  if (d.remind) return api('bill.remind', { days: +d.remind });
   if (d.trend) return trendSheet(d.trend);
   if (d.alert) return alertSheet(d.alert);
   if (d.txn && selecting) { picked.has(d.txn) ? picked.delete(d.txn) : picked.add(d.txn); render(); return; }

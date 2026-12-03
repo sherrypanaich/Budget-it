@@ -282,6 +282,7 @@
         if (a.apr !== undefined && a.apr !== '') { if (!(apr >= 0 && apr <= 60)) bad('Enter an interest rate from 0 to 60%.'); x.apr = apr; }
         if (a.pay !== undefined && a.pay !== '') { if (!(pay >= 0)) bad('Enter what you pay each month.'); if (pay) x.pay = pay; else delete x.pay; }
         return 'Saved'; },
+      'bill.remind'(s, a) { const n = +a.days; if (!B.REMIND_DAYS.includes(n)) bad('Pick the evening before, 2, 3 or 7 days.'); s.billDays = n; return n === 1 ? 'Reminders come the evening before' : `Reminders come ${n} days before, and the evening before`; },
       'bill.hide'(s, a) { const k = B.norm(a.m); if (k && !s.hiddenBills.includes(k)) s.hiddenBills.push(k); return 'Hidden. It won’t show as a bill any more.'; },
       'guide.set'(s, a) { if (!['luffy', 'hancock', 'none'].includes(a.guide)) bad('Pick a guide.'); s.guide = a.guide; return ''; },
       'csv.import'(s, a) {

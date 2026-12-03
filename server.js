@@ -23,7 +23,7 @@ const dns = require('dns');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const STARTED = Date.now();
 
 // Optional settings file next to this one: KEY=value per line (see budget-it.env.example).
@@ -483,17 +483,20 @@ async function weeklyCheckIn() {
     } catch (e) { console.error('Weekly check-in:', e.message); }
   }
 }
-// The evening before a bill is due.
+// Bill reminders, in the evening: the evening before a bill is due, and earlier too if the person picked
+// 2, 3 or 7 days ahead (Plans, under the bills). Dates count from today's date, not 24-hour steps, so clock changes don't skip a day.
 async function billReminders() {
-  // Tomorrow from today's date, not 24 hours from now: the evening before the clocks spring forward is only 23 hours long
-  const t = today(), tomorrow = B.ymd(new Date(new Date(t + 'T12:00:00').getTime() + 864e5)), h = new Date().getHours();
+  const t = today(), h = new Date().getHours();
   if (h < 18) return;
+  const when = (b, n) => n === 1 ? 'tomorrow' : n < 7 ? new Date(b.due + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' }) : 'in a week';
   for (const [uid, s] of Object.entries(db.people)) {
     if (!pushes.subs[uid]?.length || s.remindedOn === t) continue;
     s.remindedOn = t; saveDb();
     try {   // one budget that can't be worked out never keeps the others from their reminders
-      const due = B.dueOn(s, t, tomorrow);
-      if (due.length) await notify(uid, { title: due.length === 1 ? `${due[0].n} is due tomorrow` : `${due.length} bills due tomorrow`, body: due.map(b => `${b.n} $${b.a.toFixed(2)}`).join(', '), tag: 'bills' });
+      const due = B.billNudges(s, t); if (!due.length) continue;
+      const one = due[0], same = due.every(x => x.days === one.days);
+      await notify(uid, { title: due.length === 1 ? `${one.b.n} is due ${when(one.b, one.days)}` : same ? `${due.length} bills due ${when(one.b, one.days)}` : `${due.length} bills coming up`,
+        body: due.map(x => `${x.b.n} $${x.b.a.toFixed(2)}${same ? '' : ' ' + when(x.b, x.days)}`).join(', '), tag: 'bills' });
     } catch (e) { console.error('Bill reminders:', e.message); }
   }
 }

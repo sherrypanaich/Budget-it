@@ -1,5 +1,17 @@
 # What's new in Budget it
 
+## v1.3.0 · December 2026
+
+**Bills, earlier.** Pick how early you hear about a bill, and Home it shows your bills and subscriptions on its Inbox page.
+
+### New
+- Remind me before a bill: on Plans, under your bills, pick the evening before, 2 days, 3 days or a week. Anything earlier than the evening before still gets a last nudge the evening before, so nothing sneaks up.
+- Home it reads your bills from Budget it and shows what's due this week on its home screen ("Rent $1,200 due Friday") and the whole list, with subscriptions, on its Inbox page.
+
+### Improved
+- The assistant connector's `list_bills` also answers with the numbers as data (name, amount, due day, paid, subscription), so apps and assistants don't have to read sentences.
+- Reminders that cover more than one bill say which day each one is due.
+
 ## v1.2.0 · December 3, 2026
 
 **Your apps, linked.** Budget it, Split it and Home it now know about each other and run together on one computer.

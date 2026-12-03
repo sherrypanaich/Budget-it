@@ -362,7 +362,14 @@ test('the assistant’s newer tools: bills, safe to spend, month report, budgets
   const key = cli(['mcp-key', 'Sherry']).match(/bik_[A-Za-z0-9_-]+/)[0];
   const call = async (name, args = {}) => (await req('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, '', { Authorization: 'Bearer ' + key, Accept: 'application/json, text/event-stream' })).body.result;
   for (const n of ['safe_to_spend', 'list_bills', 'month_report', 'year_review', 'payoff_plan']) { const x = await call(n); assert.ok(!x.isError, n + ': ' + x.content[0].text); }
-  let x = await call('set_budget', { category: 'groceries', amount: 400 });
+  // Bills come as data too, for Home it's Inbox page
+  await req('POST', '/api/op', { op: 'bill.add', args: { n: 'Rent', amount: 1200, d: '1' } });
+  let x = await call('list_bills');
+  assert.ok(Array.isArray(x.structuredContent?.bills), 'list_bills sends data');
+  const rent = x.structuredContent.bills.find(b => b.name === 'Rent');
+  assert.equal(rent.amount, 1200); assert.match(rent.due, /^\d{4}-\d\d-01$/); assert.equal(typeof rent.paid, 'boolean');
+  assert.equal(x.structuredContent.remindDays, 1);
+  x = await call('set_budget', { category: 'groceries', amount: 400 });
   assert.ok(!x.isError, x.content[0].text);
   assert.equal((await req('GET', '/api/state')).body.state.budgets.groceries, 400);
   x = await call('create_goal', { name: 'Japan', target: 3000, by: '2027-06' });
