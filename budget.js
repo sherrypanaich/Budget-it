@@ -362,6 +362,17 @@
   // The bills due on one day (tomorrow, for the evening reminder). One already charged this month is due again next
   // month: rent paid on the 1st is due on the 1st after, the day after the 31st.
   const dueOn = (st, today, day) => upcoming(st, today).filter(b => b.due === day);
+  // How many days ahead the bill reminder comes: 1 (the evening before, the default), 2, 3 or 7.
+  const REMIND_DAYS = [1, 2, 3, 7];
+  const remindDays = st => REMIND_DAYS.includes(st.billDays) ? st.billDays : 1;
+  // The reminders to send this evening: bills due `remindDays` from today, plus the evening before as a last nudge.
+  // [{ b, days }] with each bill once.
+  function billNudges(st, today) {
+    const ahead = remindDays(st), out = [], seen = new Set();
+    const day = n => ymd(new Date(new Date(today + 'T12:00:00').getTime() + n * 864e5));
+    for (const n of ahead > 1 ? [ahead, 1] : [1]) for (const b of dueOn(st, today, day(n))) if (!b.paid && !seen.has(b.key)) { seen.add(b.key); out.push({ b, days: n }); }
+    return out;
+  }
 
   // ---------- goals ----------
   // How much to put away each month to finish by the goal's month (at least one month away).
@@ -558,6 +569,6 @@
   }
   const api = { CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
-    baseName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, dueOn, goalMonthly, topMerchants };
+    baseName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Budget = api;
 })(typeof window !== 'undefined' ? window : this);

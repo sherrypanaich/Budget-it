@@ -1,5 +1,36 @@
 # What's new in Budget it
 
+## v1.3.0 · December 3, 2026
+
+**A calmer Budget it, and your bank live.** Budget it takes on the Budget iT design from the Home iT family, new transactions arrive within minutes, and you hear about bills days ahead.
+
+### New
+- A new logo from the Home iT family: the same house as Home iT and Split it, part full, with the amber showing what is left. It's on the home-screen icon, the sign-in pages and the side bar.
+- **A new look.** Budget it takes on the Budget iT design, part of the Home iT family it shares with Split it and Home it: Day and Night colours that follow your phone, Bricolage Grotesque and DM Sans, Phosphor icons, cards with a hairline instead of thick outlines and solid shadows. Amber marks the one thing to do, blue is money in or on track, rose is something that needs you. Settings, Look picks Day or Night yourself.
+- Home opens with **safe to spend until payday** (what's in chequing, less what's spoken for), then Needs you, your three busiest budgets, the bills coming up and your recent spending. Before a payday is known, it shows what's left in this month's budgets.
+- Add a purchase says what it leaves in that category's budget ("$112 left for groceries after this", or "will be over by $18") before you save it.
+- Bills show their due date like a calendar page, on Home and on Plans; late ones are rose and paid ones blue.
+- The assistant connector can do what the app does: `what_needs_me`, `new_charges` and `check_charges` (the Check button), `edit_transaction` (name, note, tags, hide), `delete_cash_purchase`, `add_bill`, `remove_bill`, `bill_reminders`, `set_income`, `update_balance` (accounts kept by hand), `add_rule` and `suggest_budgets`. Read-only keys get only the two that look.
+- Your assistant can make budgets with you: `plan_budgets` drafts one for every category from your usual spending (optionally trimmed to save more), shows it next to your pay, bills and goals, and changes nothing until you agree. `set_budgets` then saves the whole plan in one go, and one Undo puts it all back.
+- More for your assistant: `edit_goal` and `remove_goal`, `review_subscriptions` (each one's cost a year, biggest first) and `spending_checkin` (how this month compares with a usual one so far, and which budgets are on pace to go over).
+- Remind me before a bill: on Plans, under your bills, pick the evening before, 2 days, 3 days or a week. Anything earlier than the evening before still gets a last nudge the evening before, so nothing sneaks up.
+- Home it reads your bills from Budget it and shows what's due this week on its home screen ("Rent $1,200 due Friday") and the whole list, with subscriptions, on its Inbox page.
+- Plaid webhooks: when a bank has new or changed transactions, Plaid tells Budget it and they come in about a minute later. On by itself when `PUBLIC_URL` is an https address; `PLAID_WEBHOOK_URL=off` turns it off. Banks connected before are switched over when the app starts.
+- A bank whose sign-in is about to run out shows Reconnect (and sends one phone notification) before it stops updating, not after.
+
+### Improved
+- The assistant connector's `list_bills` also answers with the numbers as data (name, amount, due day, paid, subscription), so apps and assistants don't have to read sentences.
+- Reminders that cover more than one bill say which day each one is due.
+- One focus ring on fields: the field's border turns blue instead of a second outline around it (as in Split it 2.4.1).
+- The fonts come from your own laptop (`public/ds/fonts/`), so the app no longer asks Google Fonts for anything, and the page's security policy no longer allows it.
+
+### Removed
+- The Luffy and Hancock guides, their art (`public/art/`), and the wanted poster. A finished goal now says so in a message instead.
+
+### Security
+- Every webhook is checked against Plaid's signature: ES256 only, a key fetched from Plaid by its id, the SHA-256 of the exact body, and no more than 5 minutes old. Anything else gets a 401 and is never read. Made-up key ids can't make Budget it ask Plaid for keys more than 20 times in 10 minutes.
+- The owner's health check (`/api/admin`) reports the webhook address and when the last signed message came in.
+
 ## v1.2.0 · December 3, 2026
 
 **Your apps, linked.** Budget it, Split it and Home it now know about each other and run together on one computer.

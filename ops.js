@@ -166,6 +166,24 @@
         if (was && g.saved >= g.target) g.doneAt = Date.now();
         return `${v > 0 ? 'Added' : 'Took out'} $${Math.abs(v).toFixed(2)} ${v > 0 ? 'to' : 'from'} ${g.n}`;
       },
+      // Several budgets at once (an assistant's plan): one change, so one Undo puts them all back
+      'budget.setMany'(s, a) {
+        const list = Array.isArray(a.budgets) ? a.budgets.slice(0, 40) : [];
+        if (!list.length) bad('Give at least one budget.');
+        for (const b of list) {
+          okCat(b.c) && !B.NOT_SPENDING.includes(b.c) || bad('Pick spending categories.');
+          const v = num(b.amount); if (!(v >= 0)) bad('Enter amounts of $0 or more.');
+        }
+        for (const b of list) { const v = num(b.amount); if (v === 0) delete s.budgets[b.c]; else s.budgets[b.c] = v; }
+        return `Saved ${list.length} budget${list.length === 1 ? '' : 's'}`;
+      },
+      'goal.edit'(s, a) {
+        const g = s.goals.find(x => x.id === a.id) || bad('That goal isn’t there any more.');
+        if (a.n !== undefined) { const n = text(a.n, 40); if (!n) bad('Give the goal a name.'); g.n = n; }
+        if (a.target !== undefined) { const t = num(a.target); if (!(t > 0)) bad('Enter a target of more than $0.'); g.target = t; if (B.goalSaved(s, g) < t) delete g.doneAt; }
+        if (a.by !== undefined) { /^\d{4}-\d\d$/.test(a.by || '') || bad('Pick a month to finish by.'); g.by = a.by; }
+        return `Saved ${g.n}`;
+      },
       'goal.delete'(s, a) { s.goals = s.goals.filter(g => g.id !== a.id); return 'Goal removed'; },
       'income.set'(s, a) { const v = num(a.amount); if (!(v >= 0)) bad('Enter an amount.'); s.expectIncome = v; return 'Saved'; },
       'account.share'(s, a) {
@@ -282,6 +300,7 @@
         if (a.apr !== undefined && a.apr !== '') { if (!(apr >= 0 && apr <= 60)) bad('Enter an interest rate from 0 to 60%.'); x.apr = apr; }
         if (a.pay !== undefined && a.pay !== '') { if (!(pay >= 0)) bad('Enter what you pay each month.'); if (pay) x.pay = pay; else delete x.pay; }
         return 'Saved'; },
+      'bill.remind'(s, a) { const n = +a.days; if (!B.REMIND_DAYS.includes(n)) bad('Pick the evening before, 2, 3 or 7 days.'); s.billDays = n; return n === 1 ? 'Reminders come the evening before' : `Reminders come ${n} days before, and the evening before`; },
       'bill.hide'(s, a) { const k = B.norm(a.m); if (k && !s.hiddenBills.includes(k)) s.hiddenBills.push(k); return 'Hidden. It won’t show as a bill any more.'; },
       'guide.set'(s, a) { if (!['luffy', 'hancock', 'none'].includes(a.guide)) bad('Pick a guide.'); s.guide = a.guide; return ''; },
       'csv.import'(s, a) {

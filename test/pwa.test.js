@@ -111,7 +111,7 @@ test('the manifest and iPhone tags make an installable app that matches light an
     assert.match(h, /<link rel="apple-touch-icon"(?: sizes="180x180")? href="\/?apple-touch-icon\.png(?:\?v=\d+)?">/, f);
     assert.match(h, /<link rel="manifest" href="\/?manifest\.webmanifest">/, f);
   }
-  assert.equal(m.background_color.toUpperCase(), read('index.html').match(/--bg:(#[0-9A-F]{6})/i)[1].toUpperCase(), 'the splash matches the page');
+  assert.equal(m.background_color.toUpperCase(), read('index.html').match(/--surface-000:(#[0-9A-F]{6})/i)[1].toUpperCase(), 'the splash matches the page');
 });
 
 // ---------- the real server, with a stand-in for the browsers' push services ----------

@@ -23,7 +23,7 @@ const dns = require('dns');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const STARTED = Date.now();
 
 // Optional settings file next to this one: KEY=value per line (see budget-it.env.example).
@@ -139,7 +139,7 @@ process.on('beforeExit', flushDb);
 
 // ---------- one person's budget ----------
 const today = () => B.ymd(new Date());
-const blank = () => ({ accounts: [], txns: [], budgets: {}, rollover: {}, carry: {}, expectIncome: 0, rules: [], goals: [], hiddenBills: [], myBills: [], cats: [], catNames: {}, dismissed: [], guide: 'luffy', seenNew: 0 });
+const blank = () => ({ accounts: [], txns: [], budgets: {}, rollover: {}, carry: {}, expectIncome: 0, rules: [], goals: [], hiddenBills: [], myBills: [], cats: [], catNames: {}, dismissed: [], guide: 'none', seenNew: 0 });
 // Also switches the shared category list to this person's (their own categories and names).
 const stateOf = uid => { if (!db.people[uid]) { db.people[uid] = blank(); saveDb(); } const s = db.people[uid]; for (const [k, v] of Object.entries(blank())) if (s[k] === undefined) s[k] = v; B.useCats(s); return s; };
 const nameFor = id => users.users[id]?.name || 'Someone';
@@ -216,7 +216,7 @@ const plaidAcctType = a => a.type === 'credit' ? 'Credit card' : a.type === 'loa
 async function connectItem(uid, publicToken, inst, instId) {
   const ex = await plaid.exchange(publicToken);
   if (!db.items[ex.item_id]) db.plaidUsed = (db.plaidUsed || 0) + 1;   // counted even if it is disconnected later: Plaid counts it that way too
-  db.items[ex.item_id] = { uid, token: plaid.seal(ex.access_token), cursor: null, inst: text(inst || 'Bank', 40), ...(instId ? { instId: text(instId, 40) } : {}), at: Date.now() };
+  db.items[ex.item_id] = { uid, token: plaid.seal(ex.access_token), cursor: null, inst: text(inst || 'Bank', 40), ...(instId ? { instId: text(instId, 40) } : {}), at: Date.now(), hook: plaid.webhook };
   saveDb();
   // The bank is connected even if the first update fails; the error shows on the Accounts page.
   return syncItem(ex.item_id).catch(() => ({ added: 0 }));
@@ -326,7 +326,9 @@ async function syncItem(itemId) {
     try { it.bills = B.plaidBills(await plaid.recurring(token)); } catch (e) { if (e.code === 'NETWORK') throw e; }
     if (gone()) return { added };
     s.plaidBills = Object.values(db.items).filter(x => x.uid === it.uid).flatMap(x => x.bills || []);
-    it.cursor = r.cursor; it.error = null; it.syncedAt = Date.now(); delete it.loginTold;
+    it.cursor = r.cursor; it.syncedAt = Date.now();
+    // a bank that warned its sign-in runs out soon (webhook) still updates until then, but keeps asking for Reconnect
+    if (!it.expiring) { it.error = null; delete it.loginTold; }
     for (const x of s.accounts) if (carried.has(x.id)) delete x.carry;
     if (added) s.seenNew = 0;
     saveDb();
@@ -341,6 +343,45 @@ async function syncItem(itemId) {
     if (it.error === 'login' && !it.loginTold) { it.loginTold = Date.now(); notify(it.uid, { title: `${it.inst} needs you to sign in again`, body: 'Open Budget it and tap Reconnect to keep it updating.', tag: 'bank-' + itemId }).catch(() => {}); }
     saveDb();
     throw e;
+  }
+}
+// ---------- Plaid webhooks: a bank has something new ----------
+// Plaid calls /plaid/webhook (signed; plaid.verifyWebhook checks it) when a bank has new or changed transactions, or
+// when a connection is about to need a sign-in. New transactions come in a minute later; several messages for the
+// same bank close together become one update.
+const hookTimers = new Map();
+const HOOK_WAIT = Math.max(0, +process.env.PLAID_HOOK_WAIT_MS || 60e3);   // only the tests change it
+function syncSoon(itemId, ms = HOOK_WAIT) {
+  if (hookTimers.has(itemId)) return;
+  const t = setTimeout(() => {
+    hookTimers.delete(itemId);
+    const it = db.items[itemId]; if (!it) return;
+    syncItem(itemId).then(() => changed(householdOf(it.uid))).catch(e => { console.error(`Bank sync (${it.inst}):`, e.message); changed([it.uid]); });
+  }, ms);
+  t.unref?.(); hookTimers.set(itemId, t);
+}
+function plaidHook(msg) {
+  const itemId = typeof msg.item_id === 'string' ? msg.item_id : '', it = db.items[itemId];
+  if (!it) return;   // a bank that was disconnected here, or another app's: nothing to do
+  db.hookAt = Date.now();
+  const type = String(msg.webhook_type || ''), code = String(msg.webhook_code || '');
+  const errCode = msg.error && typeof msg.error.error_code === 'string' ? msg.error.error_code : '';
+  if (type === 'ITEM' && (code === 'PENDING_EXPIRATION' || code === 'PENDING_DISCONNECT' || (code === 'ERROR' && plaid.needsLogin(errCode)))) {
+    it.error = 'login'; if (code !== 'ERROR') it.expiring = Date.now();
+    if (!it.loginTold) { it.loginTold = Date.now(); notify(it.uid, { title: `${it.inst} needs you to sign in again`, body: 'Open Budget it and tap Reconnect to keep it updating.', tag: 'bank-' + itemId }).catch(() => {}); }
+    saveDb(); changed([it.uid]); return;
+  }
+  if (type === 'ITEM' && code === 'LOGIN_REPAIRED') { it.error = null; delete it.loginTold; delete it.expiring; saveDb(); return syncSoon(itemId, Math.min(HOOK_WAIT, 5e3)); }
+  if (type === 'ITEM' && code === 'USER_PERMISSION_REVOKED') { it.error = 'login'; saveDb(); changed([it.uid]); return; }
+  if ((type === 'TRANSACTIONS' && code === 'SYNC_UPDATES_AVAILABLE') || type === 'HOLDINGS' || (type === 'TRANSACTIONS' && code === 'RECURRING_TRANSACTIONS_UPDATE')) return syncSoon(itemId);
+  saveDb();
+}
+// Banks connected before the webhook was set (or when its address changed) are pointed at it once.
+async function pointBanksAtWebhook() {
+  for (const [id, it] of Object.entries(db.items)) {
+    if (it.hook === plaid.webhook || it.error === 'login') continue;
+    try { await plaid.setWebhook(plaid.open(it.token), plaid.webhook); it.hook = plaid.webhook; saveDb(); }
+    catch (e) { console.error(`Couldn’t set the bank webhook for ${it.inst}:`, e.message); if (e.code === 'NETWORK') return; }
   }
 }
 async function syncAll(uid) {
@@ -483,17 +524,20 @@ async function weeklyCheckIn() {
     } catch (e) { console.error('Weekly check-in:', e.message); }
   }
 }
-// The evening before a bill is due.
+// Bill reminders, in the evening: the evening before a bill is due, and earlier too if the person picked
+// 2, 3 or 7 days ahead (Plans, under the bills). Dates count from today's date, not 24-hour steps, so clock changes don't skip a day.
 async function billReminders() {
-  // Tomorrow from today's date, not 24 hours from now: the evening before the clocks spring forward is only 23 hours long
-  const t = today(), tomorrow = B.ymd(new Date(new Date(t + 'T12:00:00').getTime() + 864e5)), h = new Date().getHours();
+  const t = today(), h = new Date().getHours();
   if (h < 18) return;
+  const when = (b, n) => n === 1 ? 'tomorrow' : n < 7 ? new Date(b.due + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' }) : 'in a week';
   for (const [uid, s] of Object.entries(db.people)) {
     if (!pushes.subs[uid]?.length || s.remindedOn === t) continue;
     s.remindedOn = t; saveDb();
     try {   // one budget that can't be worked out never keeps the others from their reminders
-      const due = B.dueOn(s, t, tomorrow);
-      if (due.length) await notify(uid, { title: due.length === 1 ? `${due[0].n} is due tomorrow` : `${due.length} bills due tomorrow`, body: due.map(b => `${b.n} $${b.a.toFixed(2)}`).join(', '), tag: 'bills' });
+      const due = B.billNudges(s, t); if (!due.length) continue;
+      const one = due[0], same = due.every(x => x.days === one.days);
+      await notify(uid, { title: due.length === 1 ? `${one.b.n} is due ${when(one.b, one.days)}` : same ? `${due.length} bills due ${when(one.b, one.days)}` : `${due.length} bills coming up`,
+        body: due.map(x => `${x.b.n} $${x.b.a.toFixed(2)}${same ? '' : ' ' + when(x.b, x.days)}`).join(', '), tag: 'bills' });
     } catch (e) { console.error('Bill reminders:', e.message); }
   }
 }
@@ -858,7 +902,7 @@ const SECURITY = {
   // Home it's bedroom screen may show Budget it inside itself; nobody else may
   ...(links.frameAncestors ? {} : { 'X-Frame-Options': 'SAMEORIGIN' }),
   // cdn.plaid.com and *.plaid.com: the Plaid Link window, where people sign in to their bank.
-  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plaid.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://*.plaid.com; frame-src https://cdn.plaid.com https://*.plaid.com; frame-ancestors 'self'" + (links.frameAncestors ? ' ' + links.frameAncestors : '') + "; base-uri 'self'; form-action 'self' https://accounts.google.com"
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plaid.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' https://*.plaid.com; frame-src https://cdn.plaid.com https://*.plaid.com; frame-ancestors 'self'" + (links.frameAncestors ? ' ' + links.frameAncestors : '') + "; base-uri 'self'; form-action 'self' https://accounts.google.com"
 };
 function out(res, code, headers, body) {
   const req = res.req, h = { ...SECURITY, ...headers };
@@ -874,7 +918,7 @@ const readBody = (req, limit = 3e6) => new Promise((res, rej) => {
   req.on('end', () => { try { const j = JSON.parse(Buffer.concat(chunks).toString() || '{}'); res(j && typeof j === 'object' && !Array.isArray(j) ? j : {}); } catch (e) { rej(Object.assign(new Error('Bad request'), { status: 400 })); } });
 });
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8' };
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2' };
 const fileCache = new Map();
 function staticFile(name, dir = PUBLIC) {
   const fp = path.join(dir, name);
@@ -964,12 +1008,23 @@ async function handle(req, res) {
   }
   if (await mcp.handle(req, res)) return;
   const url = new URL(req.url, 'http://x'), p = url.pathname, m = req.method;
+  // Plaid saying a bank has news. Nobody signs in for this: the message itself is signed by Plaid, and anything that
+  // isn't (or is older than 5 minutes) gets a 401 and is never read.
+  if (p === '/plaid/webhook') {
+    if (m !== 'POST' || !plaid.configured || !plaid.webhook) return send(res, 404, { error: 'not found' });
+    const raw = await readRaw(req, 64e3);
+    if (!(await plaid.verifyWebhook(raw, req.headers['plaid-verification']))) return send(res, 401, { error: 'not signed by Plaid' });
+    let msg; try { msg = JSON.parse(raw.toString('utf8')); } catch { return send(res, 400, { error: 'Bad request' }); }
+    if (msg && typeof msg === 'object') plaidHook(msg);
+    return send(res, 200, { ok: true });
+  }
   if (p.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(m) && otherSite(req)) return send(res, 403, { error: 'That came from another website, so Budget it didn’t do it. Open Budget it itself and try again.' });
   const uid = sessionUid(req);
   if (uid && !p.startsWith('/auth/')) keepSession(req, res);
   // code and the manifest are checked each time (a quick "not changed"), so an update never waits a day for them
   if (PUBLIC_FILES.has(p)) return file(res, p.slice(1), null, /^\/(sw|qr)\.js$|webmanifest$/.test(p) ? 'no-cache' : 'public, max-age=86400');
-  if (/^\/art\/[a-z0-9-]+\.(webp|png)$/.test(p)) return file(res, p.slice(1), null, 'public, max-age=604800');
+  // The Budget iT fonts, kept here rather than fetched from Google
+  if (/^\/ds\/fonts\/[A-Za-z-]+\.woff2$/.test(p)) return file(res, p.slice(1), null, 'public, max-age=2592000, immutable');
   if (p === '/budget.js' || p === '/sample.js' || p === '/ops.js') return file(res, p.slice(1), null, 'no-cache', __dirname);
   // Opening Budget it from Home it already signed in (links.js). Home it holds a linked-apps key (mcp-key NAME --apps)
   // and asks for a one-time address; that address signs this browser in once, within a minute.
@@ -1044,7 +1099,7 @@ async function handle(req, res) {
         health: { version: VERSION, node: process.version, uptime: Date.now() - STARTED, dbBytes: fs.existsSync(DB_FILE) ? fs.statSync(DB_FILE).size : 0, receipts, receiptBytes, disk, lastBackupAt,
           copyDir: BACKUP_COPY_DIR, copyAt: copyState.at, copyError: copyState.error, copyNote: copyState.note, copyLocked: !!BACKUP_PASSPHRASE, diskWarning: diskWarning(), recovered: recoveryNote(), publicUrl: process.env.PUBLIC_URL || null, email: !!process.env.RESEND_API_KEY, google: !!process.env.GOOGLE_CLIENT_ID,
           plaid: { configured: plaid.configured, env: plaid.env, banks: Object.keys(db.items).length, used: db.plaidUsed || 0, limit: plaid.env === 'production' ? PLAID_LIMIT : null, back: plaid.redirect || null,
-            errors: Object.values(db.items).filter(i => i.error).length }, syncHours: SYNC_HOURS, listeners: listeners.size, dataDir: DATA_DIR } });
+            webhook: plaid.webhook || null, lastWebhookAt: db.hookAt || null, errors: Object.values(db.items).filter(i => i.error).length }, syncHours: SYNC_HOURS, listeners: listeners.size, dataDir: DATA_DIR } });
     }
     if (p === '/api/admin/update' && m === 'GET') return send(res, 200, await latestRelease());
     if (p === '/api/admin/recovery-seen' && m === 'POST') {
@@ -1266,7 +1321,8 @@ async function handle(req, res) {
   if (p === '/api/plaid/fixed' && m === 'POST') {   // after a "Reconnect" in Plaid Link (update mode)
     const { item } = await readBody(req); const it = db.items[item];
     if (!it || it.uid !== uid) return send(res, 404, { error: 'That bank isn’t connected.' });
-    it.error = null; saveDb(); const r = await syncItem(item).catch(e => ({ added: 0, err: e.message }));
+    it.error = null; delete it.loginTold; delete it.expiring; saveDb(); const r = await syncItem(item).catch(e => ({ added: 0, err: e.message }));
+    if (plaid.webhook && it.hook !== plaid.webhook) pointBanksAtWebhook().catch(() => {});
     return send(res, 200, { ok: true, msg: r.err || 'Reconnected', ...viewFor(uid) });
   }
   if (p === '/api/plaid/remove' && m === 'POST') {
@@ -1449,6 +1505,7 @@ if (require.main === module) {
     setInterval(safely('Disk check', () => { const w = diskWarning(); if (w && Date.now() - diskLogged > 864e5) { diskLogged = Date.now(); console.error(w); } }), 10 * 60e3);
     setInterval(() => billReminders().catch(e => console.error('Bill reminders:', e.message)), 15 * 60e3);
     setInterval(() => weeklyCheckIn().catch(e => console.error('Weekly check-in:', e.message)), 15 * 60e3);
+    if (plaid.configured && plaid.webhook) pointBanksAtWebhook().catch(e => console.error('Bank webhook:', e.message));
     if (plaid.configured) setInterval(() => syncAll().then(r => r.errors.length && console.error('Bank sync:', r.errors.join(' '))).catch(e => console.error('Bank sync:', e.message)), SYNC_HOURS * 3600e3);
     http.createServer((req, res) => handle(req, res).catch(e => {   // the log gets the path only, never a ?key=
       if (!e.status) console.error(e);

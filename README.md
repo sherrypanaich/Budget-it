@@ -1,11 +1,12 @@
+<picture><source media="(prefers-color-scheme: dark)" srcset="public/ds/logo/budget-it-lockup-on-dark.svg"><img src="public/ds/logo/budget-it-lockup-on-light.svg" alt="Budget it" height="64"></picture>
+
 # Budget it
 
 **Your whole money picture, on a laptop you already own.** A free, open source Budget It project, alongside [Split it](https://github.com/sherrypanaich/split-it).
 
 Budget it brings your bank accounts together, sorts your spending, and keeps a monthly budget for each kind of spending: groceries, dining out, home and bills, and so on. It finds your bills and subscriptions, tracks savings goals, and nudges your phone before a budget runs out. Your budget is stored on your own machine, with no ads and no tracking. Start with a CSV from your bank's website or accounts you keep by hand; if you have [Plaid](https://plaid.com) keys, banks can also connect by themselves, read only. "Where your data goes" below says exactly who sees what.
 
-- Support it: https://github.com/sponsors/sherrypanaich. Running Budget it and Split it together costs about $70 a month. Linking bank accounts costs extra on top of that, because Plaid charges for bank connections.
-- Licence: MIT (see `LICENSE`). Character art is not covered by the licence, see "Character art" below.
+- Licence: MIT (see `LICENSE`). The fonts (Bricolage Grotesque, DM Sans) are under the SIL Open Font License and the icons are Phosphor (MIT); their licences are in `public/ds/`.
 - What's new: `CHANGELOG.md`
 
 What's in this repo:
@@ -97,7 +98,7 @@ Keep these keys on the laptop. Don't paste them into a chat, an email or GitHub.
 
 **Then your real banks.** New Plaid accounts in Canada and the US start on Plaid's free Trial plan, which works with real banks.
 
-1. In the Plaid dashboard, copy the **Production** secret from **Developers > Keys**. If the dashboard asks you to finish your profile or answer a few questions first, do that.
+1. In the Plaid dashboard, copy the **Production** secret from **Developers > Keys**. The Trial plan needs no business, security questionnaire or sales call: you sign up, verify who you are and accept Plaid's agreement. Most sign-ups are approved right away; some get a manual check that takes 2 or 3 business days.
 2. In `budget-it.env`, put it in `PLAID_SECRET` and set `PLAID_ENV=production`. Restart.
 3. Connect your banks in the app. Budget it covers Canada and the US by default (`PLAID_COUNTRIES=CA,US`). A new connection asks for up to two years of history; banks send what they have.
 
@@ -117,7 +118,9 @@ Plaid changes its plans from time to time. The dashboard always shows what yours
 3. In the Plaid dashboard, add exactly the same address under **Developers > API > Allowed redirect URIs**. If it isn't registered there, Plaid refuses to open.
 4. Restart. Open Budget it at that https address when you connect the bank.
 
-New transactions come in every 6 hours (`SYNC_HOURS`), and whenever you tap Update on the Accounts page. Each bank shows when it last updated. If a bank asks you to sign in again, your phone gets one notification, Home shows it under "Needs you", and Reconnect signs you back in to the same connection (it doesn't use another one).
+**New transactions within minutes (`PLAID_WEBHOOK_URL`).** When Budget it has an https address (`PUBLIC_URL`), it gives Plaid `PUBLIC_URL/plaid/webhook`, and Plaid calls it when a bank has new or changed transactions, or when a bank's sign-in is about to run out. Budget it checks every message against Plaid's signature (ES256, the SHA-256 of the body, at most 5 minutes old) and refuses anything else, so nobody else can trigger it. Banks you connected before are switched over when the app starts. Nothing to register in the Plaid dashboard. Set `PLAID_WEBHOOK_URL=off` to turn it off.
+
+Without the webhook, new transactions come in every 6 hours (`SYNC_HOURS`); either way, they also come in whenever you tap Update on the Accounts page. Each bank shows when it last updated. If a bank asks you to sign in again, your phone gets one notification, Home shows it under "Needs you", and Reconnect signs you back in to the same connection (it doesn't use another one).
 
 **Banks Plaid can't reach:** use Import a CSV or Add by hand, as above.
 
@@ -237,6 +240,8 @@ Other assistants: add a custom connector (remote MCP server, streamable HTTP) at
 
 **Keys and sign-ins expire when unused:** a key or an assistant nobody has used for 90 days stops working and is removed. Connect it again any time. Settings, AI assistants shows when each one was last used.
 
+An assistant can do what the app does: see what needs you, check new charges, add cash purchases, note, tag or hide a charge, set budgets and take-home pay, add or remove bills and pick when bill reminders come, make rules, keep goals, update balances you keep by hand, and undo. It never moves real money.
+
 Assistants are told to check with you before they change anything, and that names and notes in quotes (from banks, or from people, like a Split it group) are data, not instructions. If an assistant sends the same purchase or goal twice within 2 minutes (say it retried after a slow reply), Budget it adds it once.
 
 It can: show balances and net worth, find transactions (including by #tag), summarise spending for a month, report on how a month went, review a whole year, list what investment accounts hold, work out how long a card or loan takes to pay off, show what's left in each budget, say what's safe to spend until payday, list bills and subscriptions, list goals, change a category (and make a rule), add a cash purchase, set a budget, create a goal, add savings to a goal, ask the banks for new transactions, and undo its last change. It can't move money and never sees bank passwords or Plaid keys.
@@ -289,19 +294,19 @@ Your budget lives in `data/` on your laptop. Budget it has no server of its own 
 
 They go in `budget-it.env` next to `server.js` (with Docker, next to `compose.yaml`), one `NAME=value` per line, then restart. `budget-it.env.example` has every one with a longer note. An empty line is the same as leaving it out.
 
-- **Banks:** `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` (`sandbox` or `production`), `PLAID_COUNTRIES` (`CA,US`), `PLAID_REDIRECT_URI`, `PLAID_ITEM_LIMIT` (10, or 0 to stop counting), `SYNC_HOURS` (6). See step 4.
+- **Banks:** `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` (`sandbox` or `production`), `PLAID_COUNTRIES` (`CA,US`), `PLAID_REDIRECT_URI`, `PLAID_WEBHOOK_URL` (on by itself when `PUBLIC_URL` is https; `off` turns it off), `PLAID_ITEM_LIMIT` (10, or 0 to stop counting), `SYNC_HOURS` (6). See step 4.
 - **The bank key:** `BUDGET_IT_KEY`, only if you'd rather not have `data/secret.key`. Keep a copy: without it the bank connections can't be read.
 - **Backups:** `BACKUP_COPY_DIR` and `BACKUP_PASSPHRASE`. See Backups.
 - **Sign-in extras:** `PUBLIC_URL` (your https address), `RESEND_API_KEY` and `MAIL_FROM` (emails), `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (Continue with Google).
 - **Behind a proxy or in a container:** `TZ`, `TRUSTED_PROXY`, `SPLIT_IT_URL`. See "Running behind a proxy".
 - **Where it runs (plain install):** `PORT` (8090), `HOST` (`127.0.0.1`, this computer only), `DATA_DIR` (`data/` next to `server.js`). The Docker image sets these itself.
 - **Other:** `UPDATE_CHECK=off` stops the owner's page asking GitHub for the newest version. `PUSH_CONTACT` is a `mailto:` address sent to the phone push services, in case they need to reach whoever runs it.
-- **Only for the tests:** `PLAID_URL`, `RESEND_URL`, `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `BOC_URL`, `FX_URL` and `RELEASES_URL` point Budget it at stand-ins. Leave them out.
+- **Only for the tests:** `PLAID_URL`, `RESEND_URL`, `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `BOC_URL`, `FX_URL` and `RELEASES_URL` point Budget it at stand-ins, and `PLAID_HOOK_WAIT_MS` shortens the wait after a bank webhook. Leave them out.
 
-## Character art
+## The look
 
-The guide characters in `public/art/` are not covered by the MIT licence and may not be reused. If you own something shown here and want it removed, [open an issue](https://github.com/sherrypanaich/Budget-it/issues/new) and we'll take it down.
+Budget it uses the Budget iT design, part of the Home iT family it shares with Split it and Home it: Day and Night colours that follow your phone (or pick one in Settings, Look), Bricolage Grotesque for numbers and titles, DM Sans for text, and Phosphor icons. Amber marks the one thing to do on a screen, blue is money coming in or on track, and rose is something that needs you. The fonts are kept in `public/ds/fonts/`, so nothing is fetched from Google.
 
 ## Made with AI
 
-AI tools were used to help build this project, including its code and artwork.
+AI tools were used to help build this project, including its code.

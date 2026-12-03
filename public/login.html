@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#F5F1E8" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121019" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3ede4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#12100e" media="(prefers-color-scheme: dark)">
 <title>Budget it</title>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,9 +13,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="application-name" content="Budget it">
-<link rel="icon" href="/icon.svg?v=2" type="image/svg+xml">
-<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&family=Dela+Gothic+One&display=swap" rel="stylesheet">
+<link rel="icon" href="/icon.svg?v=4" type="image/svg+xml">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4">
 <style>
 :root{--bg:#F5F1E8;--surface:#fff;--ink:#14112A;--edge:#14112A;--pop:#14112A;--muted:#5D5870;--hl:#FFD23F;--owe:#E0243C;--ok:#0A7542;--dot:rgba(20,17,42,.07)}
 @media (prefers-color-scheme:dark){:root{--bg:#121019;--surface:#1D1A2A;--ink:#F1EEFF;--edge:#9C94C8;--pop:#5B5391;--muted:#ADA7C6;--owe:#FF6B7D;--ok:#4FD39A;--dot:rgba(241,238,255,.10)}}
@@ -41,13 +40,30 @@ button:focus-visible,a:focus-visible{outline:3px solid #2a78d6;outline-offset:2p
 .msg{color:var(--ink);background:color-mix(in srgb,var(--hl) 30%,transparent);border-radius:10px;padding:10px 12px;margin:0 0 14px}
 .by{margin:-8px 0 14px;font-weight:700;font-size:.8rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
 [hidden]{display:none!important}
-.cast{display:flex;justify-content:center;gap:8px;align-items:flex-end;margin:-54px 0 6px;pointer-events:none}.cast img{height:96px;width:auto;filter:drop-shadow(3px 4px 0 rgba(20,17,42,.25))}.cast img.b{height:104px}
-@media (max-height:640px){.cast{display:none}}
+@media (max-height:640px){@font-face{font-family:"Bricolage Grotesque";src:url(/ds/fonts/BricolageGrotesque-Variable.woff2) format("woff2");font-weight:200 800;font-display:swap}
+@font-face{font-family:"DM Sans";src:url(/ds/fonts/DMSans-Variable.woff2) format("woff2");font-weight:100 1000;font-display:swap}
+:root{--bg:#f3ede4;--surface:#fffdf9;--surface2:#e8dfd2;--line:#d8cdbd;--edge:#857866;--ink:#201a13;--muted:#5f5547;--hl:#f7a823;--on-hl:#2a1a02;--hl-ink:#8a5200;--hl-soft:#fbe6bd;--owe:#b3213d;--ok:#0e5c8c;--focus:#0e5c8c;--halo:0 8px 22px rgba(190,120,10,.30);--pop:transparent;--dot:transparent;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#12100e;--surface:#1c1916;--surface2:#2a2521;--line:#3a332c;--edge:#8a7e71;--ink:#f6f0e7;--muted:#b8ada0;--hl:#ffb545;--on-hl:#2a1a02;--hl-ink:#ffb545;--hl-soft:#3a2a10;--owe:#ff8f9d;--ok:#8fd0fa;--focus:#8fd0fa;--halo:0 10px 36px rgba(255,181,69,.28);color-scheme:dark}}
+/* Budget it design: Home iT's tokens, a hairline card, one lit button */
+body{background:var(--bg)!important;background-image:none!important;font-family:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif!important;font-size:17px;line-height:24px}
+main{border:1px solid var(--line)!important;border-radius:24px!important;box-shadow:none!important;padding:28px 24px!important;max-width:400px!important}
+h1{font-family:"Bricolage Grotesque",system-ui,sans-serif!important;font-weight:600!important;font-size:32px!important;line-height:36px!important;letter-spacing:-.02em}
+label{color:var(--ink)!important;font-size:17px!important;font-weight:600!important;margin:16px 0 8px!important}
+input{min-height:56px;border:2px solid var(--edge)!important;border-radius:16px!important;background:var(--bg)!important;font-size:17px!important;padding:12px 16px!important}
+input:focus{outline:3px solid var(--focus)!important;outline-offset:3px!important}
+button,.btn{min-height:56px;border:0!important;border-radius:16px!important;background:var(--hl)!important;color:var(--on-hl)!important;box-shadow:var(--halo)!important;font-weight:600!important;font-size:17px!important}
+button:focus-visible,a:focus-visible{outline:3px solid var(--focus)!important;outline-offset:3px!important}
+.btn.alt,button.alt{background:transparent!important;color:var(--ink)!important;border:2px solid var(--edge)!important;box-shadow:none!important}
+.links a,a.link{color:var(--hl-ink)!important}
+.msg{background:var(--hl-soft)!important;border-radius:16px!important;padding:12px 16px!important}
+.by{font-size:12px!important;letter-spacing:.08em!important;font-weight:600!important}
+.or::before,.or::after{background:var(--line)!important;opacity:1!important;height:1px!important}
+.bmark{width:56px;height:56px;margin:0 0 14px}.bmark svg{width:56px;height:56px;display:block}
 </style>
 </head>
 <body>
 <main>
-  <div class="cast" aria-hidden="true"><img src="/art/luffy-happy.webp" alt=""><img class="b" src="/art/hancock-calm.webp" alt=""></div>
+  <div class="bmark"><svg viewBox="0 0 120 120" aria-hidden="true"><g transform="translate(0 0) scale(1)"><defs><linearGradient id="tgAbudget" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26211c"></stop><stop offset="1" stop-color="#151210"></stop></linearGradient><radialGradient id="glAbudget" cx="0.5" cy="0.7" r="0.62"><stop offset="0" stop-color="#ffb545" stop-opacity="0.34"></stop><stop offset="0.55" stop-color="#ffb545" stop-opacity="0.08"></stop><stop offset="1" stop-color="#ffb545" stop-opacity="0"></stop></radialGradient><clipPath id="tcAbudget"><rect width="120" height="120" rx="27"></rect></clipPath></defs><rect width="120" height="120" rx="27" fill="url(#tgAbudget)"></rect><rect width="120" height="120" fill="url(#glAbudget)" clip-path="url(#tcAbudget)"></rect><path d="M55.96 27.69A6 6 0 0 1 64.04 27.69L92.37 53.51A5 5 0 0 1 94 57.21L94 70.67A0.01 0.01 0 0 1 93.99 70.68L26.01 70.68A0.01 0.01 0 0 1 26 70.67L26 57.21A5 5 0 0 1 27.63 53.51Z" fill="#f6f0e7"></path><path d="M93.99 70.08A0.01 0.01 0 0 1 94 70.09L94 86A10 10 0 0 1 84 96L36 96A10 10 0 0 1 26 86L26 70.09A0.01 0.01 0 0 1 26.01 70.08Z" fill="#ffb545"></path></g></svg></div>
   <h1>Budget it</h1>
   <p class="by">Your money, on your laptop</p>
   <p class="msg" id="msg" role="status" hidden></p>

@@ -393,6 +393,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   const money = (n, s) => cur$(B.round2(+n || 0), B.homeCur(s));
   const AMOUNT = 'In the person’s home currency (get_balances says which), e.g. 12.50';
   const norm = v => String(v ?? '').toLowerCase().trim().replace(/\s+/g, ' ');
+  const pickGoal = (s, v) => { const q = String(v || '').toLowerCase().trim();
+    const g = q ? s.goals.find(x => x.n.toLowerCase() === q) || s.goals.find(x => x.n.toLowerCase().includes(q)) : null;
+    if (!g) throw new Error('No goal called that. Goals: ' + (s.goals.map(x => said(x.n)).join(', ') || 'none yet')); return g; };
   const tools = [
     { name: 'get_balances', title: 'Balances and net worth', annotations: { readOnlyHint: true },
       description: 'Shows each of the person’s own accounts in Budget it (from their banks through Plaid, imported or added by hand) with its balance, and their net worth. Accounts someone else shares with them are left out. Credit cards show what is owed. Investment accounts list their holdings with value and gain. Says the home currency.',
@@ -493,13 +496,16 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due })) } };
       } },
     { name: 'list_bills', title: 'Bills and subscriptions', annotations: { readOnlyHint: true },
-      description: 'Bills and subscriptions Budget it found from repeat charges (plus ones the person added), with when each is due next and whether this month is paid.',
+      description: 'Bills and subscriptions Budget it found from repeat charges (plus ones the person added), with when each is due next and whether this month is paid. Good for warning the person before a charge comes out.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), up = B.upcoming(s, h.today());
         if (!up.length) return 'No bills found yet. They show up after a charge repeats in a second month.';
-        const subs = up.filter(b => b.sub);
-        return up.map(b => `${said(b.n)}: ${b.varies ? 'about ' : ''}${$(b.a)} ${b.every === 'year' ? 'a year' : 'a month'}, ${b.paid ? 'paid this month, next ' + b.due : 'due ' + b.due}${b.sub ? ' (subscription)' : ''}`).join('\n') + (subs.length ? `\n\nSubscriptions cost ${$(subs.reduce((x, b) => x + b.a * (b.every === 'year' ? 1 : 12), 0))} a year.` : '');
+        const subs = up.filter(b => b.sub), year = subs.reduce((x, b) => x + b.a * (b.every === 'year' ? 1 : 12), 0);
+        const text = up.map(b => `${said(b.n)}: ${b.varies ? 'about ' : ''}${$(b.a)} ${b.every === 'year' ? 'a year' : 'a month'}, ${b.paid ? 'paid this month, next ' + b.due : 'due ' + b.due}${b.sub ? ' (subscription)' : ''}`).join('\n') + (subs.length ? `\n\nSubscriptions cost ${$(year)} a year.` : '');
+        // the same list as data, in home currency, for apps that show it (Home it's Inbox page)
+        return { text, data: { currency: B.homeCur(s), subsYearly: B.round2(year), remindDays: B.remindDays(s),
+          bills: up.map(b => ({ name: b.n, amount: b.a, due: b.due, days: b.days, paid: !!b.paid, late: !!b.late, sub: !!b.sub, every: b.every === 'year' ? 'year' : 'month', varies: !!b.varies })) } };
       } },
     { name: 'year_review', title: 'Year in review', annotations: { readOnlyHint: true },
       description: 'A review of a calendar year (default this year so far): money in and out, how much was kept, spending by category, the top places, the biggest month and what subscriptions cost a year.',
@@ -592,6 +598,193 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const r = await h.plaidSync(uid);
         if (r.banks === 0) return 'No banks are connected to Budget it, so there’s nothing to update. Connect one in the app (Accounts, Connect a bank).';
         return (r.added ? `${r.added} new transaction${r.added === 1 ? '' : 's'} came in.` : 'Already up to date.') + (r.errors.length ? ' Problems: ' + r.errors.join(' ') : '');
+      } },
+    // ---------- v1.3.0: the rest of what the app does, so an assistant like Muse can do it too ----------
+    { name: 'what_needs_me', title: 'What needs me', annotations: { readOnlyHint: true },
+      description: 'The same list as Needs you on the app’s Home: new bank charges to check, budgets that are over or nearly used up, alerts (a big charge, a new subscription, a price going up, chequing running low) and bills due in the next 3 days that aren’t paid. Start here when the person asks how things are or what to do.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) {
+        const s = h.stateOf(uid), t = h.today(), ym = B.ymOf(t);
+        const fresh = s.txns.filter(x => x.fresh && !x.other), over = B.budgetStatus(s, ym, t).filter(b => b.cat !== 'home' && b.state !== 'ok');
+        const al = B.alerts(s, t), soon = B.upcoming(s, t).filter(b => !b.paid && (b.late || b.days <= 3));
+        const lines = [];
+        if (fresh.length) lines.push(`${fresh.length} new charge${fresh.length === 1 ? '' : 's'} from the bank to check (new_charges lists them).`);
+        for (const b of over) lines.push(b.state === 'over' ? `${b.name} is over budget by ${$(-b.left)}.` : `${b.name} is ${Math.round(b.spent / b.limit * 100)}% used, ${$(b.left)} left.`);
+        for (const a of al) lines.push(`${said(a.title)}: ${said(a.body)}`);
+        for (const b of soon) lines.push(`${said(b.n)} ${$(b.a)} ${b.late ? 'looks late (was due ' + b.due + ')' : b.days === 0 ? 'is due today' : 'is due ' + b.due}.`);
+        const safe = B.safeToSpend(s, t);
+        const text = (lines.length ? lines.join('\n') : 'Nothing needs the person right now.') + (safe ? `\n\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}.` : '');
+        return { text, data: { newCharges: fresh.length, budgets: over.map(b => ({ name: b.name, state: b.state, left: b.left })), alerts: al.map(a => ({ kind: a.kind, title: a.title })),
+          billsSoon: soon.map(b => ({ name: b.n, amount: b.a, due: b.due, late: !!b.late })), safe: safe ? safe.amount : null, currency: B.homeCur(s) } };
+      } },
+    { name: 'new_charges', title: 'New charges to check', annotations: { readOnlyHint: true },
+      description: 'Lists the charges that came in from the bank and haven’t been checked yet, with the category Budget it guessed. Each line starts with an id for check_charges.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) {
+        const list = h.stateOf(uid).txns.filter(x => x.fresh && !x.other).sort((x, y) => y.date.localeCompare(x.date));
+        if (!list.length) return 'No new charges to check.';
+        return list.map(x => `${x.id} | ${x.date} | ${said(x.m)} | ${$(x.a)} | guessed ${B.catName(x.c)}${x.pending ? ' | pending' : ''}`).join('\n');
+      } },
+    { name: 'check_charges', title: 'Check new charges', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Marks new charges as checked, like the Check button in the app. Give ids from new_charges (or all=true for every new charge), and a category to move them to if the guess was wrong; always=true also makes a rule for that place. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { ids: { type: 'array', items: { type: 'string' } }, all: { type: 'boolean', default: false }, category: { type: 'string', description: CAT_HELP + ' Leave out to keep the guess.' }, always: { type: 'boolean', default: false } } },
+      run(uid, a) {
+        const c = a.category ? findCat(a.category) : undefined; if (a.category && !c) throw new Error('Unknown category. ' + catList());
+        const fresh = h.stateOf(uid).txns.filter(x => x.fresh && !x.other);
+        const ids = a.all ? fresh.map(x => x.id) : (Array.isArray(a.ids) ? a.ids.map(String) : []);
+        if (!ids.length) return fresh.length ? 'Say which charges (ids from new_charges), or all=true.' : 'No new charges to check.';
+        const bad = ids.filter(id => !fresh.some(x => x.id === id)); if (bad.length) throw new Error(`Not a new charge: ${bad.map(said).join(', ')}. Ids come from new_charges.`);
+        for (const id of ids) h.applyOp(uid, 'review.done', { id, c, rule: !!a.always });
+        return `Checked ${ids.length} charge${ids.length === 1 ? '' : 's'}${c ? ', in ' + B.catName(c) : ''}.${a.always && c ? ' Charges from the same place go there from now on.' : ''}`;
+      } },
+    { name: 'edit_transaction', title: 'Note, tag or hide a transaction', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Changes one transaction (id from list_transactions): its name, a note, tags like japan-trip (replaces the tags; an empty list removes them), or hidden=true to leave it out of every total. Use set_category for its category. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, note: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' } }, required: ['id'] },
+      run(uid, a) {
+        if (!h.stateOf(uid).txns.some(x => x.id === a.id && !x.other)) throw new Error(`No transaction has the id ${said(a.id)}. Ids are the first thing on each line of list_transactions.`);
+        const args = { id: a.id }; if (a.name !== undefined) args.m = a.name; if (a.note !== undefined) args.note = a.note; if (a.tags !== undefined) args.tags = a.tags || []; if (a.hidden !== undefined) args.hidden = !!a.hidden;
+        if (Object.keys(args).length === 1) throw new Error('Say what to change: name, note, tags or hidden.');
+        h.applyOp(uid, 'txn.update', args); const x = h.stateOf(uid).txns.find(y => y.id === a.id);
+        return `Saved ${said(x.m)}${x.note ? ', note ' + said(x.note) : ''}${x.tags ? ', #' + x.tags.join(' #') : ''}${x.hidden ? ', hidden from totals' : ''}.`;
+      } },
+    { name: 'delete_cash_purchase', title: 'Delete a cash purchase', annotations: { destructiveHint: true },
+      description: 'Deletes a purchase that was added by hand (id from list_transactions). Bank charges can’t be deleted; hide them with edit_transaction instead. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+      run(uid, a) {
+        const x = h.stateOf(uid).txns.find(y => y.id === a.id && !y.other); if (!x) throw new Error(`No transaction has the id ${said(a.id)}.`);
+        h.applyOp(uid, 'txn.delete', { id: a.id }); return `Deleted ${said(x.m)} (${$(x.a)} on ${x.date}). undo_last_change brings it back.`;
+      } },
+    { name: 'add_bill', title: 'Add a bill', annotations: { destructiveHint: false },
+      description: 'Adds a bill or subscription Budget it can’t spot by itself (like rent paid by e-transfer), so it shows on Plans, in safe to spend and in reminders. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' }, amount: { type: 'number', exclusiveMinimum: 0, description: AMOUNT }, day: { type: 'integer', minimum: 1, maximum: 31, description: 'Day of the month it’s due' },
+        every: { type: 'string', enum: ['month', 'year'], default: 'month' }, month: { type: 'integer', minimum: 1, maximum: 12, description: 'For a yearly bill, the month it’s due (1 to 12)' }, category: { type: 'string', description: SPEND_HELP + ' Default home.' }, subscription: { type: 'boolean', default: false } }, required: ['name', 'amount', 'day'] },
+      run(uid, a) {
+        const c = a.category ? findCat(a.category) : 'home'; if (!c) throw new Error('Unknown category. ' + catList(true));
+        const amount = amountArg(a.amount); if (!(amount > 0)) throw new Error('amount has to be more than 0.');
+        h.applyOp(uid, 'bill.add', { n: a.name, amount, d: a.day, every: a.every, month: a.month, c, sub: !!a.subscription });
+        const s = h.stateOf(uid), b = B.upcoming(s, h.today()).find(x => x.mine && x.n === String(a.name).trim().slice(0, 40));
+        return `Added ${said(a.name)}: ${money(amount, s)} ${a.every === 'year' ? 'a year' : 'a month'}${b ? ', due ' + b.due : ''}.`;
+      } },
+    { name: 'remove_bill', title: 'Remove a bill', annotations: { destructiveHint: true },
+      description: 'Removes a bill by name: one the person added is deleted, one Budget it found from repeat charges is hidden from the bill list (the charges stay). Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+      run(uid, a) {
+        const q = norm(a.name), up = B.upcoming(h.stateOf(uid), h.today());
+        const b = up.find(x => norm(x.n) === q) || up.find(x => q && norm(x.n).includes(q));
+        if (!b) throw new Error('No bill called that. Bills: ' + (up.map(x => said(x.n)).join(', ') || 'none yet'));
+        if (b.mine) h.applyOp(uid, 'bill.delete', { id: b.id }); else h.applyOp(uid, 'bill.hide', { m: b.m });
+        return b.mine ? `Removed ${said(b.n)}.` : `${said(b.n)} won’t show as a bill any more. Its charges are still in Activity.`;
+      } },
+    { name: 'bill_reminders', title: 'When bill reminders come', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Sets how early the phone hears about a bill: 1 (the evening before), 2, 3 or 7 days before. Anything earlier than the evening before still gets a last nudge the evening before. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { days: { type: 'integer', enum: [1, 2, 3, 7] } }, required: ['days'] },
+      run(uid, a) { return h.applyOp(uid, 'bill.remind', { days: +a.days }).msg + '.'; } },
+    { name: 'set_income', title: 'Set take-home pay', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Sets the person’s take-home pay a month, used on Budgets to plan where it goes (0 goes back to using what came in last month). Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { amount: { type: 'number', minimum: 0, description: AMOUNT } }, required: ['amount'] },
+      run(uid, a) { const v = amountArg(a.amount); if (!(v >= 0)) throw new Error('amount has to be 0 or more.'); h.applyOp(uid, 'income.set', { amount: v });
+        const s = h.stateOf(uid), planned = B.budgeted(s).reduce((x, c) => x + s.budgets[c], 0);
+        return v ? `Take-home pay is ${money(v, s)} a month. Budgets plan ${money(planned, s)} of it.` : 'Cleared. Budgets plan from what came in last month.'; } },
+    { name: 'update_balance', title: 'Update an account balance', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Sets today’s balance of an account kept by hand or imported from a CSV (bank accounts update by themselves). For a card or loan, give what is owed. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { account: { type: 'string', description: 'Part of the account name' }, balance: { type: 'number', description: 'In the account’s own currency' } }, required: ['account', 'balance'] },
+      run(uid, a) {
+        const s = h.stateOf(uid), q = norm(a.account), own = s.accounts.filter(x => !x.other && (x.manual || x.csv));
+        const x = own.find(y => norm(y.name) === q) || own.find(y => q && norm(y.name).includes(q));
+        if (!x) throw new Error(own.length ? 'No account kept by hand called that. Yours: ' + own.map(y => said(y.name)).join(', ') : 'No accounts kept by hand. Bank accounts update by themselves.');
+        h.applyOp(uid, 'account.balance', { id: x.id, bal: amountArg(a.balance, 'balance') });
+        const n = h.stateOf(uid).accounts.find(y => y.id === x.id); return `${said(n.name)} is now ${cur$(Math.abs(n.bal), n.cur || B.homeCur(s))}${n.bal < 0 ? ' owing' : ''}.`;
+      } },
+    { name: 'add_rule', title: 'Always put a place in a category', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Makes a rule: charges whose name starts with (or, with anywhere=true, contains) this text always go in a category. Matching charges already there move too. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { match: { type: 'string', description: 'Like "Tim Hortons"' }, category: { type: 'string', description: CAT_HELP }, anywhere: { type: 'boolean', default: false } }, required: ['match', 'category'] },
+      run(uid, a) { const c = findCat(a.category); if (!c) throw new Error('Unknown category. ' + catList());
+        h.applyOp(uid, 'rule.save', { match: a.match, cat: c, how: a.anywhere ? 'contains' : 'starts' }); return `Saved. Charges like ${said(a.match)} go in ${B.catName(c)}, past ones too.`; } },
+    { name: 'suggest_budgets', title: 'Suggest budgets', annotations: { destructiveHint: false },
+      description: 'Sets a budget for each spending category that doesn’t have one, from last month’s spending rounded up to the next $10. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) { const msg = h.applyOp(uid, 'budget.suggest').msg.replace(' Tap one to change it.', ''), s = h.stateOf(uid), t = h.today();
+        return msg + '\n' + B.budgetStatus(s, B.ymOf(t), t).map(b => `${b.name}: ${$(b.limit)}`).join('\n'); } },
+    // ---------- v1.3.0: so an assistant can plan budgets and goals with the person ----------
+    { name: 'plan_budgets', title: 'Plan budgets', annotations: { readOnlyHint: true },
+      description: 'Drafts a monthly budget for every spending category from the person’s usual spending (the average of recent months, rounded up to $10), next to the budget they have now, with take-home pay, bills and what would be left for goals. Changes nothing: show the plan, adjust it with the person, then save it with set_budgets.',
+      inputSchema: { type: 'object', properties: {
+        months: { type: 'integer', minimum: 1, maximum: 12, default: 3, description: 'How many past months to average' },
+        trim: { type: 'number', minimum: 0, maximum: 50, default: 0, description: 'Percent to cut from flexible categories (not home or bills), to save more' } } },
+      run(uid, a) {
+        const s = h.stateOf(uid), t = h.today(), now = B.ymOf(t);
+        const want = Math.min(12, Math.max(1, Math.round(+a.months || 3))), trim = Math.min(50, Math.max(0, +a.trim || 0)) / 100;
+        const months = []; let m = now; for (let i = 0; i < 24 && months.length < want; i++) { m = B.prevYm(m); if (s.txns.some(x => B.ymOf(x.date) === m)) months.push(m); }
+        if (!months.length) return { text: 'No full month of spending in Budget it yet, so there’s nothing to plan from. Add a few weeks of spending or connect a bank first.', data: { categories: [] } };
+        const FIXED = ['home', 'bills', 'utilities', 'housing', 'rent', 'insurance', 'debt'];
+        const cats = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id)).map(c => {
+          const usual = months.reduce((x, mm) => x + B.spent(s, c.id, mm), 0) / months.length;
+          const cut = FIXED.includes(c.id) ? 0 : trim;
+          const plan = usual > 0 ? Math.ceil(usual * (1 - cut) / 10) * 10 : 0;
+          return { category: c.id, name: c.name, usual: B.round2(usual), now: +(s.budgets[c.id] || 0), plan };
+        }).filter(x => x.plan || x.now);
+        const total = cats.reduce((x, c) => x + c.plan, 0), pay = +(s.expectIncome || 0) || B.round2(months.reduce((x, mm) => x + B.moneyIn(s, mm), 0) / months.length);
+        const goals = s.goals.filter(g => B.goalSaved(s, g) < g.target).reduce((x, g) => x + B.goalMonthly(g, t, s), 0);
+        const left = B.round2(pay - total);
+        const text = `A plan from the last ${months.length} month${months.length === 1 ? '' : 's'} (${months.slice().reverse().join(', ')})${trim ? `, with flexible categories cut ${Math.round(trim * 100)}%` : ''}:\n` +
+          cats.map(c => `${c.name}: ${$(c.plan)} (usually ${$(c.usual)}${c.now ? ', budget now ' + $(c.now) : ', no budget now'})`).join('\n') +
+          `\n\nTotal ${$(total)} a month. Take-home pay about ${$(pay)}. ` + (left >= 0 ? `That leaves ${$(left)}` : `That’s ${$(-left)} more than comes in`) +
+          (goals ? `, and goals need ${$(goals)} a month.` : '.') + '\nNothing is saved until set_budgets.';
+        return { text, data: { currency: B.homeCur(s), months, income: pay, total, left, goalsMonthly: B.round2(goals), categories: cats } };
+      } },
+    { name: 'set_budgets', title: 'Set several budgets', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Saves monthly budgets for several categories at once, like a plan from plan_budgets (0 removes one). Categories not listed stay as they are. One undo_last_change puts them all back. Confirm the amounts with the user first.',
+      inputSchema: { type: 'object', properties: { budgets: { type: 'array', minItems: 1, maxItems: 40, items: { type: 'object', properties: { category: { type: 'string', description: SPEND_HELP }, amount: { type: 'number', minimum: 0, description: AMOUNT } }, required: ['category', 'amount'] } } }, required: ['budgets'] },
+      run(uid, a) {
+        if (!Array.isArray(a.budgets) || !a.budgets.length) throw new Error('budgets has to be a list like [{"category":"groceries","amount":500}].');
+        const list = a.budgets.map(b => { const c = findCat(b && b.category); if (!c || B.NOT_SPENDING.includes(c)) throw new Error(`${said(b && b.category)} isn’t a spending category. ` + catList(true));
+          const v = amountArg(b.amount); if (!(v >= 0)) throw new Error('Each amount has to be 0 or more (0 removes the budget).'); return { c, amount: v }; });
+        const msg = h.applyOp(uid, 'budget.setMany', { budgets: list }).msg, s = h.stateOf(uid);
+        return msg + ':\n' + list.map(b => `${B.catName(b.c)}: ${b.amount ? money(b.amount, s) + ' a month' : 'removed'}`).join('\n');
+      } },
+    { name: 'edit_goal', title: 'Change a savings goal', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Changes a savings goal’s name, target or the month to finish by. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { goal: { type: 'string', description: 'The goal’s name or part of it' }, name: { type: 'string' }, target: { type: 'number', exclusiveMinimum: 0, description: AMOUNT }, by: { type: 'string', description: 'YYYY-MM, or a month’s name like “June” (the next one). This month or later.' } }, required: ['goal'] },
+      run(uid, a) {
+        const s = h.stateOf(uid), g = pickGoal(s, a.goal), args = { id: g.id }, now = B.ymOf(h.today());
+        if (a.name !== undefined) args.n = a.name;
+        if (a.target !== undefined) { args.target = amountArg(a.target, 'target'); if (!(args.target > 0)) throw new Error('target has to be more than 0.'); }
+        if (a.by !== undefined) { args.by = monthArg(a.by, undefined, 'by', true); if (args.by < now) throw new Error(`by has to be this month (${now}) or later.`); }
+        if (Object.keys(args).length === 1) throw new Error('Say what to change: name, target or by.');
+        h.applyOp(uid, 'goal.edit', args); const st = h.stateOf(uid), n = st.goals.find(x => x.id === g.id), sv = B.goalSaved(st, n);
+        return `Saved ${said(n.n)}: ${money(sv, st)} of ${money(n.target, st)}` + (sv >= n.target ? ', done.' : `, about ${money(B.goalMonthly(n, h.today(), st), st)} a month to finish by ${n.by}.`);
+      } },
+    { name: 'remove_goal', title: 'Remove a savings goal', annotations: { destructiveHint: true },
+      description: 'Removes a savings goal (the money itself stays where it is). Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { goal: { type: 'string', description: 'The goal’s name or part of it' } }, required: ['goal'] },
+      run(uid, a) { const g = pickGoal(h.stateOf(uid), a.goal); h.applyOp(uid, 'goal.delete', { id: g.id }); return `Removed the goal ${said(g.n)}. undo_last_change brings it back for a few minutes.`; } },
+    { name: 'review_subscriptions', title: 'Review subscriptions', annotations: { readOnlyHint: true },
+      description: 'Every subscription with what it costs a year, biggest first, the total, and the share of take-home pay. Good for asking the person which ones they still use.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) {
+        const s = h.stateOf(uid), up = B.upcoming(s, h.today()).filter(b => b.sub);
+        if (!up.length) return { text: 'No subscriptions found. They show up after the same charge repeats, or when the person adds one as a subscription.', data: { subscriptions: [] } };
+        const rows = up.map(b => ({ name: b.n, amount: b.a, every: b.every === 'year' ? 'year' : 'month', yearly: B.round2(b.a * (b.every === 'year' ? 1 : 12)), due: b.due })).sort((x, y) => y.yearly - x.yearly);
+        const year = B.round2(rows.reduce((x, r) => x + r.yearly, 0)), pay = +(s.expectIncome || 0);
+        const text = rows.map(r => `${said(r.name)}: ${$(r.amount)} a ${r.every}, ${$(r.yearly)} a year, next ${r.due}`).join('\n') +
+          `\n\n${rows.length} subscription${rows.length === 1 ? '' : 's'}, ${$(year)} a year (${$(year / 12)} a month)` + (pay ? `, ${Math.round(year / 12 / pay * 100)}% of take-home pay.` : '.') +
+          '\nTo stop one, the person cancels it with the company; remove_bill only takes it off this list.';
+        return { text, data: { currency: B.homeCur(s), yearly: year, subscriptions: rows } };
+      } },
+    { name: 'spending_checkin', title: 'Spending check-in', annotations: { readOnlyHint: true },
+      description: 'A mid-month check-in: how spending so far compares with the same point in a usual month, which budgets are on pace to go over by month end, and how much is safe to spend until payday.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) {
+        const s = h.stateOf(uid), t = h.today(), ym = B.ymOf(t), d = B.dayOf(t), dim = B.daysIn(ym);
+        const prior = []; let m = ym; for (let i = 0; i < 6; i++) { m = B.prevYm(m); if (s.txns.some(x => B.ymOf(x.date) === m)) prior.push(m); }
+        const soFar = mm => B.round2(-s.txns.filter(x => !x.other && !x.hidden && B.ymOf(x.date) === mm && +x.date.slice(8) <= d && x.a < 0 && !B.NOT_SPENDING.includes(x.c) && x.c !== 'home').reduce((y, x) => y + x.a, 0));
+        const now = soFar(ym), usual = prior.length ? B.round2(prior.reduce((x, mm) => x + soFar(mm), 0) / prior.length) : null;
+        const pace = B.budgetStatus(s, ym, t).filter(b => b.cat !== 'home').map(b => ({ ...b, end: B.round2(b.spent / d * dim) })).filter(b => b.end > b.limit).sort((x, y) => (y.end - y.limit) - (x.end - x.limit));
+        const safe = B.safeToSpend(s, t);
+        const text = `Day ${d} of ${dim}. Everyday spending so far: ${$(now)}` + (usual != null ? `, ${now > usual ? $(now - usual) + ' more' : $(usual - now) + ' less'} than by this day in a usual month (${$(usual)}).` : '.') +
+          (pace.length ? '\nOn pace to go over: ' + pace.map(b => `${b.name} (${$(b.spent)} of ${$(b.limit)}, heading for ${$(b.end)})`).join('; ') + '.' : '\nNo budget is on pace to go over.') +
+          (safe && safe.payday ? `\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}, about ${$(safe.perDay)} a day.` : '');
+        return { text, data: { currency: B.homeCur(s), day: d, daysInMonth: dim, spentSoFar: now, usualSoFar: usual, overPace: pace.map(b => ({ category: b.cat, name: b.name, spent: b.spent, limit: b.limit, monthEnd: b.end })), safeToSpend: safe ? safe.amount : null } };
       } },
     { name: 'undo_last_change', title: 'Undo the last change', annotations: { destructiveHint: true },
       description: 'Undoes the most recent change made in Budget it in the last few minutes (by the assistant or the app), like a category change or a cash purchase. Confirm with the user first.',

@@ -61,7 +61,7 @@
       // Net worth at the end of each past month, so the chart on Accounts has a story
       rates: { USD: 1.39 },
       worthHist: Object.fromEntries(past.map((mo, k) => [mo, [11702.52, 12395.80, 12020.15, 13238.60, 14190.44][k]])),
-      guide: 'luffy', sample: true
+      guide: 'none', sample: true
     };
   }
   if (typeof module !== 'undefined' && module.exports) module.exports = sample; else root.budgetSample = sample;
