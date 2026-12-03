@@ -16,11 +16,10 @@ test('the Activity search box can shrink, so Select never pushes the page sidewa
   assert.match(PAGE, /<label class="search" style="flex:1">/);
 });
 
-test('boxes that hide their own outline show one around them when the keyboard is in them', () => {
-  for (const box of ['quick', 'search', 'amtin']) {
-    assert.match(css, new RegExp(`\\.${box} input\\{[^}]*outline:none`), box + ' input hides its outline');
-    assert.match(css, new RegExp(`\\.${box}:has\\(input:focus-visible\\)[^{]*\\{[^}]*outline:3px`), box + ' shows one instead');
-  }
+test('boxes that hide their own outline show one ring around them when the keyboard is in them', () => {
+  // one focus ring per field (as Split it v2.4.1): the input inside hides its own, the box's border turns the focus colour
+  assert.match(css, /:is\(\.quick,\.search,\.amtin\) :is\(input,select\):is\(:focus,:focus-visible\)\{outline:none/);
+  for (const box of ['quick', 'search', 'amtin']) assert.match(css, new RegExp(`\\.${box}:focus-within[^{]*\\{border-color:var\\(--focus\\)`), box + ' shows one instead');
   for (const f of ['login.html', 'join.html']) assert.match(read(f), /button:focus-visible,a:focus-visible\{outline:3px/, f);
 });
 
@@ -52,11 +51,11 @@ test('signing someone out from the owner page takes a second tap, like signing o
   assert.match(between('function personSheet(', '\n}\n'), /ppOut\.onclick = \(\) => \{ if \(!confirmTap\(ppOut\.querySelector\('b'\)/);
 });
 
-test('the guides and the everyday words use curly apostrophes and quotes', () => {
-  const words = [between('const LINES = {', '} };'), between('<p class="qhint">', '</p>'), between('function addSheet(', '\n}\n'), between('function editTxn(', '\n}\n'),
+test('the everyday words use curly apostrophes and quotes', () => {
+  const words = [between('function home(', '\n}\n'), between('function addSheet(', '\n}\n'), between('function editTxn(', '\n}\n'),
     between('function csv(', '\n}\n'), between('function billForm(', '\n}\n'), between('function plaid(', '\n}\n'), between('function settings(', '\n}\n')];
   for (const w of words) assert.doesNotMatch(w.replace(/\/\/[^\n]*/g, ''), /[A-Za-z]'[A-Za-z]/, w.slice(0, 40));
-  assert.doesNotMatch(between('<p class="qhint">', '</p>').slice(17), /"/);
+  assert.doesNotMatch(between('<input id="qa" placeholder="', '"'), /'/);
 });
 
 test('the Accounts page names the same assistants as Settings and links to setting one up', () => {

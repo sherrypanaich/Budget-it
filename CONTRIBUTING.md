@@ -11,8 +11,8 @@ Budget it is a small, dependency-free app: one Node server and one HTML page. Ke
 - **No AI inside the app.** Nothing in Budget it calls an AI service. People who want one connect their own assistant through `mcp.js`.
 - **Shared with Split it.** `accounts.js` and `push.js` are the same files Split it uses. Change them in both repos together; a test compares them when the two folders sit side by side.
 - **The server decides.** Every change goes through `ops.js` on the server. The page never gets to say what a balance is, and changes only the server may make (like `txn.share`) are refused from the page.
-- **Plain language in the UI.** Short sentences, no jargon, no exclamation marks except from the guides. Errors say what to do next.
-- **Characters are hand-made art, not code.** Add a guide with four images in `public/art/<id>-{happy,calm,worried,celebrate}.webp` and lines in `LINES`.
+- **Plain language in the UI.** Short sentences, no jargon, no exclamation marks. Errors say what to do next.
+- **Follow the Budget iT design.** Use the tokens at the top of `public/index.html` (never a new colour), cards with a hairline, one amber button per screen, and Phosphor icons from the `I` map.
 - **Light mode is the reference.** Dark mode must look as good, but don't change light mode to get there.
 
 ## Running it

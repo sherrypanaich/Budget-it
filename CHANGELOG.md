@@ -5,6 +5,11 @@
 **A calmer Budget it, and your bank live.** Budget it takes on the Budget iT design from the Home iT family, new transactions arrive within minutes, and you hear about bills days ahead.
 
 ### New
+- **A new look.** Budget it takes on the Budget iT design, part of the Home iT family it shares with Split it and Home it: Day and Night colours that follow your phone, Bricolage Grotesque and DM Sans, Phosphor icons, cards with a hairline instead of thick outlines and solid shadows. Amber marks the one thing to do, blue is money in or on track, rose is something that needs you. Settings, Look picks Day or Night yourself.
+- Home opens with **safe to spend until payday** (what's in chequing, less what's spoken for), then Needs you, your three busiest budgets, the bills coming up and your recent spending. Before a payday is known, it shows what's left in this month's budgets.
+- Add a purchase says what it leaves in that category's budget ("$112 left for groceries after this", or "will be over by $18") before you save it.
+- Bills show their due date like a calendar page, on Home and on Plans; late ones are rose and paid ones blue.
+- The assistant connector can do what the app does: `what_needs_me`, `new_charges` and `check_charges` (the Check button), `edit_transaction` (name, note, tags, hide), `delete_cash_purchase`, `add_bill`, `remove_bill`, `bill_reminders`, `set_income`, `update_balance` (accounts kept by hand), `add_rule` and `suggest_budgets`. Read-only keys get only the two that look.
 - Remind me before a bill: on Plans, under your bills, pick the evening before, 2 days, 3 days or a week. Anything earlier than the evening before still gets a last nudge the evening before, so nothing sneaks up.
 - Home it reads your bills from Budget it and shows what's due this week on its home screen ("Rent $1,200 due Friday") and the whole list, with subscriptions, on its Inbox page.
 - Plaid webhooks: when a bank has new or changed transactions, Plaid tells Budget it and they come in about a minute later. On by itself when `PUBLIC_URL` is an https address; `PLAID_WEBHOOK_URL=off` turns it off. Banks connected before are switched over when the app starts.
@@ -13,6 +18,11 @@
 ### Improved
 - The assistant connector's `list_bills` also answers with the numbers as data (name, amount, due day, paid, subscription), so apps and assistants don't have to read sentences.
 - Reminders that cover more than one bill say which day each one is due.
+- One focus ring on fields: the field's border turns blue instead of a second outline around it (as in Split it 2.4.1).
+- The fonts come from your own laptop (`public/ds/fonts/`), so the app no longer asks Google Fonts for anything, and the page's security policy no longer allows it.
+
+### Removed
+- The Luffy and Hancock guides, their art (`public/art/`), and the wanted poster. A finished goal now says so in a message instead.
 
 ### Security
 - Every webhook is checked against Plaid's signature: ES256 only, a key fetched from Plaid by its id, the SHA-256 of the exact body, and no more than 5 minutes old. Anything else gets a 401 and is never read. Made-up key ids can't make Budget it ask Plaid for keys more than 20 times in 10 minutes.

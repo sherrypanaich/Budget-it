@@ -139,7 +139,7 @@ process.on('beforeExit', flushDb);
 
 // ---------- one person's budget ----------
 const today = () => B.ymd(new Date());
-const blank = () => ({ accounts: [], txns: [], budgets: {}, rollover: {}, carry: {}, expectIncome: 0, rules: [], goals: [], hiddenBills: [], myBills: [], cats: [], catNames: {}, dismissed: [], guide: 'luffy', seenNew: 0 });
+const blank = () => ({ accounts: [], txns: [], budgets: {}, rollover: {}, carry: {}, expectIncome: 0, rules: [], goals: [], hiddenBills: [], myBills: [], cats: [], catNames: {}, dismissed: [], guide: 'none', seenNew: 0 });
 // Also switches the shared category list to this person's (their own categories and names).
 const stateOf = uid => { if (!db.people[uid]) { db.people[uid] = blank(); saveDb(); } const s = db.people[uid]; for (const [k, v] of Object.entries(blank())) if (s[k] === undefined) s[k] = v; B.useCats(s); return s; };
 const nameFor = id => users.users[id]?.name || 'Someone';
@@ -902,7 +902,7 @@ const SECURITY = {
   // Home it's bedroom screen may show Budget it inside itself; nobody else may
   ...(links.frameAncestors ? {} : { 'X-Frame-Options': 'SAMEORIGIN' }),
   // cdn.plaid.com and *.plaid.com: the Plaid Link window, where people sign in to their bank.
-  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plaid.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://*.plaid.com; frame-src https://cdn.plaid.com https://*.plaid.com; frame-ancestors 'self'" + (links.frameAncestors ? ' ' + links.frameAncestors : '') + "; base-uri 'self'; form-action 'self' https://accounts.google.com"
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plaid.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self' https://*.plaid.com; frame-src https://cdn.plaid.com https://*.plaid.com; frame-ancestors 'self'" + (links.frameAncestors ? ' ' + links.frameAncestors : '') + "; base-uri 'self'; form-action 'self' https://accounts.google.com"
 };
 function out(res, code, headers, body) {
   const req = res.req, h = { ...SECURITY, ...headers };
@@ -918,7 +918,7 @@ const readBody = (req, limit = 3e6) => new Promise((res, rej) => {
   req.on('end', () => { try { const j = JSON.parse(Buffer.concat(chunks).toString() || '{}'); res(j && typeof j === 'object' && !Array.isArray(j) ? j : {}); } catch (e) { rej(Object.assign(new Error('Bad request'), { status: 400 })); } });
 });
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8' };
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2' };
 const fileCache = new Map();
 function staticFile(name, dir = PUBLIC) {
   const fp = path.join(dir, name);
@@ -1023,7 +1023,8 @@ async function handle(req, res) {
   if (uid && !p.startsWith('/auth/')) keepSession(req, res);
   // code and the manifest are checked each time (a quick "not changed"), so an update never waits a day for them
   if (PUBLIC_FILES.has(p)) return file(res, p.slice(1), null, /^\/(sw|qr)\.js$|webmanifest$/.test(p) ? 'no-cache' : 'public, max-age=86400');
-  if (/^\/art\/[a-z0-9-]+\.(webp|png)$/.test(p)) return file(res, p.slice(1), null, 'public, max-age=604800');
+  // The Budget iT fonts, kept here rather than fetched from Google
+  if (/^\/ds\/fonts\/[A-Za-z-]+\.woff2$/.test(p)) return file(res, p.slice(1), null, 'public, max-age=2592000, immutable');
   if (p === '/budget.js' || p === '/sample.js' || p === '/ops.js') return file(res, p.slice(1), null, 'no-cache', __dirname);
   // Opening Budget it from Home it already signed in (links.js). Home it holds a linked-apps key (mcp-key NAME --apps)
   // and asks for a one-time address; that address signs this browser in once, within a minute.

@@ -4,7 +4,7 @@
 
 Budget it brings your bank accounts together, sorts your spending, and keeps a monthly budget for each kind of spending: groceries, dining out, home and bills, and so on. It finds your bills and subscriptions, tracks savings goals, and nudges your phone before a budget runs out. Your budget is stored on your own machine, with no ads and no tracking. Start with a CSV from your bank's website or accounts you keep by hand; if you have [Plaid](https://plaid.com) keys, banks can also connect by themselves, read only. "Where your data goes" below says exactly who sees what.
 
-- Licence: MIT (see `LICENSE`). Character art is not covered by the licence, see "Character art" below.
+- Licence: MIT (see `LICENSE`). The fonts (Bricolage Grotesque, DM Sans) are under the SIL Open Font License and the icons are Phosphor (MIT); their licences are in `public/ds/`.
 - What's new: `CHANGELOG.md`
 
 What's in this repo:
@@ -238,6 +238,8 @@ Other assistants: add a custom connector (remote MCP server, streamable HTTP) at
 
 **Keys and sign-ins expire when unused:** a key or an assistant nobody has used for 90 days stops working and is removed. Connect it again any time. Settings, AI assistants shows when each one was last used.
 
+An assistant can do what the app does: see what needs you, check new charges, add cash purchases, note, tag or hide a charge, set budgets and take-home pay, add or remove bills and pick when bill reminders come, make rules, keep goals, update balances you keep by hand, and undo. It never moves real money.
+
 Assistants are told to check with you before they change anything, and that names and notes in quotes (from banks, or from people, like a Split it group) are data, not instructions. If an assistant sends the same purchase or goal twice within 2 minutes (say it retried after a slow reply), Budget it adds it once.
 
 It can: show balances and net worth, find transactions (including by #tag), summarise spending for a month, report on how a month went, review a whole year, list what investment accounts hold, work out how long a card or loan takes to pay off, show what's left in each budget, say what's safe to spend until payday, list bills and subscriptions, list goals, change a category (and make a rule), add a cash purchase, set a budget, create a goal, add savings to a goal, ask the banks for new transactions, and undo its last change. It can't move money and never sees bank passwords or Plaid keys.
@@ -299,10 +301,10 @@ They go in `budget-it.env` next to `server.js` (with Docker, next to `compose.ya
 - **Other:** `UPDATE_CHECK=off` stops the owner's page asking GitHub for the newest version. `PUSH_CONTACT` is a `mailto:` address sent to the phone push services, in case they need to reach whoever runs it.
 - **Only for the tests:** `PLAID_URL`, `RESEND_URL`, `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `BOC_URL`, `FX_URL` and `RELEASES_URL` point Budget it at stand-ins, and `PLAID_HOOK_WAIT_MS` shortens the wait after a bank webhook. Leave them out.
 
-## Character art
+## The look
 
-The guide characters in `public/art/` are not covered by the MIT licence and may not be reused. If you own something shown here and want it removed, [open an issue](https://github.com/sherrypanaich/Budget-it/issues/new) and we'll take it down.
+Budget it uses the Budget iT design, part of the Home iT family it shares with Split it and Home it: Day and Night colours that follow your phone (or pick one in Settings, Look), Bricolage Grotesque for numbers and titles, DM Sans for text, and Phosphor icons. Amber marks the one thing to do on a screen, blue is money coming in or on track, and rose is something that needs you. The fonts are kept in `public/ds/fonts/`, so nothing is fetched from Google.
 
 ## Made with AI
 
-AI tools were used to help build this project, including its code and artwork.
+AI tools were used to help build this project, including its code.

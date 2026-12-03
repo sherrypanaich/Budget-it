@@ -2,10 +2,11 @@
 // latest data so it opens away from wifi, and shows notifications.
 // The page and its code are always asked for fresh first, so an update reaches phones on their next open;
 // these copies are only for when the laptop can't be reached. A new name here drops the old copies.
-const SHELL = 'budget-it-shell-v3', DATA = 'budget-it-data-v1';
+const SHELL = 'budget-it-shell-v4', DATA = 'budget-it-data-v1';
 // The page's own code too (ops.js makes changes offline): without it a phone opened offline can't change anything
 const CODE = ['/budget.js', '/ops.js', '/sample.js', '/qr.js'];
-const PRECACHE = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', ...CODE];
+const FONTS = ['/ds/fonts/BricolageGrotesque-Variable.woff2', '/ds/fonts/DMSans-Variable.woff2'];
+const PRECACHE = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', ...FONTS, ...CODE];
 // The page too, so a phone that goes offline right after the first visit still opens it. Only the app itself:
 // signed out, '/' is a redirect to the sign-in page, and that's never kept as the app.
 const keepPage = c => fetch('/', { credentials: 'same-origin' }).then(r => cacheable(r) && c.put('/', r)).catch(() => {});
@@ -54,7 +55,7 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (CODE.includes(url.pathname)) return e.respondWith(networkFirst(req, SHELL));
-  if (/^\/(art\/|icon|apple-touch-icon|manifest\.webmanifest)/.test(url.pathname)) return e.respondWith(staleWhileRevalidate(req, SHELL));
+  if (/^\/(ds\/fonts\/|icon|apple-touch-icon|manifest\.webmanifest)/.test(url.pathname)) return e.respondWith(staleWhileRevalidate(req, SHELL));
   if (READ_API.test(url.pathname + url.search)) return e.respondWith(networkFirst(req, DATA));
 });
 
