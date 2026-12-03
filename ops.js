@@ -48,6 +48,9 @@
         return `Changed ${n} transaction${n === 1 ? '' : 's'}`;
       },
       'txn.receipt'(s, a) { const t = find(s, a.id); if (a.receipt) t.receipt = text(a.receipt, 2e6); else delete t.receipt; return a.receipt ? 'Receipt added' : 'Receipt removed'; },
+      // Moved to Split it to divide later: waiting there in "To split" until someone splits it
+      'txn.inbox'(s, a) { const t = find(s, a.id); t.sentTo = 'Split it, to split'; t.inbox = text(a.ref || t.id, 60); return ''; },
+      'txn.inboxDone'(s, a) { const t = find(s, a.id); delete t.inbox; if (a.to) t.sentTo = text(a.to, 60); else delete t.sentTo; return ''; },
       'txn.sent'(s, a) { const t = find(s, a.id); t.sentTo = text(a.to, 60); if (a.ref) t.sentRef = text(a.ref, 60); return ''; },
       // Sent to Split it with "count only my share": the part housemates owe back becomes its own line that isn't spending.
       'txn.share'(s, a) {

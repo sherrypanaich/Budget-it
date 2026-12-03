@@ -2,9 +2,10 @@
 
 ## v1.4.0 · Draft
 
-**Let your assistant check your charges.** Instead of going through new bank charges yourself, ask your AI assistant (Muse, Claude) to do it. It shows you its plan first.
+**Let your assistant check your charges, and split charges later.** Instead of going through new bank charges yourself, ask your AI assistant (Muse, Claude) to do it. And move a charge to Split it now, to divide between friends there later.
 
 ### New
+- **Move to Split it, divide later.** On a charge, tap Move to Split it: it waits in Split it under To split until you divide it between friends or a group. Then only your share counts in your budget, and if you remove it there it's all yours again. Your assistant can do it too (`move_to_split_it`). Needs the matching Split it update.
 - `review_charges` checks many new charges in one go, each with its own decision: keep or change the category, make a rule for that place, add a note or #tags, or hide it from totals.
 - `split_charge` moves part of a charge into a second category.
 

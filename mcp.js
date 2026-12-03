@@ -685,6 +685,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const msg = h.applyOp(uid, 'txn.split', { id: t.id, amount: amountArg(a.amount), c }).msg, s = h.stateOf(uid), n = s.txns.find(x => x.id === t.id);
         return `${msg}. ${said(n.m)} is now ${money(-n.a, s)} in ${B.catName(n.c)} and ${money(amountArg(a.amount), s)} in ${B.catName(c)}.`;
       } },
+    { name: 'move_to_split_it', title: 'Move a charge to Split it to divide later', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Sends a charge to Split it’s “To split” list, so the person (or you, with Split it’s own tools) can divide it between friends or a group there later. Once it’s divided, only the person’s share counts in Budget it. Works when Split it is linked in Budget it’s Settings. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'From new_charges or list_transactions' } }, required: ['id'] },
+      async run(uid, a) {
+        if (!h.moveToSplitIt || !h.splitItLinked(uid)) return 'Split it isn’t linked to Budget it yet. The person links it in Budget it, Settings, Split it.';
+        const r = await h.moveToSplitIt(uid, String(a.id || '')); return r.msg + '.';
+      } },
     { name: 'edit_transaction', title: 'Note, tag or hide a transaction', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Changes one transaction (id from list_transactions): its name, a note, tags like japan-trip (replaces the tags; an empty list removes them), or hidden=true to leave it out of every total. Use set_category for its category. Confirm with the user first.',
       inputSchema: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, note: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' } }, required: ['id'] },

@@ -1,0 +1,87 @@
+// v1.4.0: move a charge to Split it's "To split" list and divide it there later; once it's divided, only my share counts.
+'use strict';
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn, spawnSync } = require('child_process');
+const fs = require('fs');
+const http = require('http');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+
+const SERVER = path.join(__dirname, '..', 'server.js');
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'budget-it-inbox-'));
+const SPLIT_KEY = 'hsk_test_key_abcdefghijklmnop';
+let PORT, proc, env, key, me;
+// A tiny Split it: a "To split" list by ref, and a test can mark one split or removed
+const inbox = new Map(), calls = [];
+const fakeSplit = http.createServer((req, res) => {
+  let b = ''; req.on('data', d => b += d); req.on('end', () => {
+    const j = JSON.parse(b || '{}'), name = j.params?.name, a = j.params?.arguments || {}; calls.push(name);
+    const reply = (text, sc) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, result: { content: [{ type: 'text', text }], structuredContent: sc } })); };
+    if (req.headers.authorization !== 'Bearer ' + SPLIT_KEY) { res.writeHead(401); return res.end('{}'); }
+    if (name === 'list_groups') return reply('"House": you, Mo', { groups: [{ name: 'House' }] });
+    if (name === 'inbox_add') { const dup = inbox.has(a.ref); if (!dup) inbox.set(a.ref, { ref: a.ref, state: 'waiting', amount: a.amount }); return reply(`Added ${a.title} to To split.`, { id: 'in_' + a.ref, ref: a.ref, duplicate: dup }); }
+    if (name === 'inbox_status') return reply('ok', { items: (a.refs || []).map(r => inbox.get(r)).filter(Boolean) });
+    reply('unknown', {});
+  });
+});
+const listen = s => new Promise(r => s.listen(0, '127.0.0.1', () => r(s.address().port)));
+const freePort = () => new Promise(res => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+const cli = (args, input = '') => spawnSync(process.execPath, [SERVER, ...args], { env, input, encoding: 'utf8' }).stdout;
+async function as(name, password) {
+  let cookie = '';
+  const call = async (method, url, body) => {
+    const r = await fetch(`http://127.0.0.1:${PORT}${url}`, { method, headers: { 'X-Forwarded-For': '10.6.0.1', 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const set = r.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    return { status: r.status, data: await r.json().catch(() => null) };
+  };
+  assert.equal((await call('POST', '/api/login', { name, password })).status, 200);
+  return { call, state: async () => (await call('GET', '/api/state')).data.state };
+}
+const tool = async (name, args = {}) => { const j = await (await fetch(`http://127.0.0.1:${PORT}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, 'X-Forwarded-For': '10.6.1.1' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json(); return { text: j.result.content[0].text, error: !!j.result.isError }; };
+
+before(async () => {
+  PORT = await freePort(); const sp = await listen(fakeSplit);
+  env = { ...process.env, DATA_DIR: path.join(DIR, 'data'), PORT: String(PORT), HOST: '127.0.0.1', PLAID_CLIENT_ID: '', PLAID_SECRET: '', UPDATE_CHECK: 'off', RESEND_API_KEY: '', GOOGLE_CLIENT_ID: '', PUBLIC_URL: '', BACKUP_COPY_DIR: '', BACKUP_PASSPHRASE: '', SPLIT_IT_URL: `http://127.0.0.1:${sp}` };
+  cli(['add-user', 'Sherry'], 'password123\n'); cli(['sample', 'Sherry']);
+  proc = spawn(process.execPath, [SERVER], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  await new Promise((res, rej) => { proc.stdout.on('data', d => /running at/.test(d) && res()); proc.on('exit', c => rej(new Error('server exited ' + c))); });
+  key = /(bik_[A-Za-z0-9_-]+)/.exec(cli(['mcp-key', 'Sherry']))[1];
+  me = await as('Sherry', 'password123');
+});
+after(async () => {
+  if (proc) { const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone; }
+  fakeSplit.close(); fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+test('the assistant says Split it needs linking first', async () => {
+  const t = (await me.state()).txns.find(x => x.a < 0 && !x.other && x.c === 'dining');
+  assert.match((await tool('move_to_split_it', { id: t.id })).text, /isn’t linked/);
+});
+
+test('a charge moved to Split it waits there; once divided, only my share counts', async () => {
+  assert.equal((await me.call('POST', '/api/splitit/connect', { url: env.SPLIT_IT_URL, key: SPLIT_KEY })).status, 200);
+  const t = (await me.state()).txns.find(x => x.a <= -40 && !x.other && !x.split && x.c === 'groceries');
+  const r = await me.call('POST', '/api/splitit/inbox', { id: t.id });
+  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.match(r.data.msg, /Moved to Split it/);
+  let now = (await me.state()).txns.find(x => x.id === t.id);
+  assert.equal(now.inbox, t.id); assert.equal(now.a, t.a);   // still all mine until it's divided
+  assert.match((await me.call('POST', '/api/splitit/inbox', { id: t.id })).data.msg, /already waiting/);
+  // divided in Split it: my share is a third
+  const total = Math.round(-t.a * 100), mine = Math.round(total / 3);
+  Object.assign(inbox.get(t.id), { state: 'split', group: 'House', totalCents: total, yourShareCents: mine });
+  assert.equal((await me.call('POST', '/api/splitit/inbox/check', {})).data.n, 1);
+  now = (await me.state()).txns.find(x => x.id === t.id);
+  assert.equal(now.inbox, undefined); assert.equal(now.sentTo, 'House'); assert.equal(Math.round(-now.a * 100), mine);
+  assert.ok((await me.state()).txns.some(x => x.splitOf === t.id && x.owed));
+});
+
+test('the assistant can move a charge, and one removed in Split it is all mine again', async () => {
+  const t = (await me.state()).txns.find(x => x.a < 0 && !x.other && !x.split && !x.inbox && !x.sentTo && x.c === 'dining');
+  assert.match((await tool('move_to_split_it', { id: t.id })).text, /Moved to Split it/);
+  inbox.get(t.id).state = 'removed';
+  await me.call('POST', '/api/splitit/inbox/check', {});
+  const now = (await me.state()).txns.find(x => x.id === t.id);
+  assert.equal(now.inbox, undefined); assert.equal(now.sentTo, undefined); assert.equal(now.a, t.a);
+});

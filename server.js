@@ -188,7 +188,7 @@ function viewFor(uid) {
 const ownSample = d => { const x = sample(d); for (const a of x.accounts) a.shared = []; return x; };
 const { OPS, num, text, bad } = require('./ops')(B, { today: () => today(), rid, sample: ownSample });
 function applyOp(uid, op, args = {}, inside) {
-  if ((op === 'txn.receipt' || op === 'txn.sent' || op === 'txn.share') && !inside) bad('Unknown change: ' + op);
+  if ((op === 'txn.receipt' || op === 'txn.sent' || op === 'txn.share' || op === 'txn.inbox' || op === 'txn.inboxDone') && !inside) bad('Unknown change: ' + op);
   if (op === 'undo') {
     const st = undo.get(uid) || []; const prev = st.pop();
     if (!prev) bad('Nothing to undo.');
@@ -463,6 +463,51 @@ function myShareFrom(msg, result, sent) {
   const names = l[1].split(',').map(x => x.trim().toLowerCase()), amounts = l[2].split('/').map(x => num(x.replace(/[^\d.]/g, '')));
   const i = names.indexOf('you');
   return names.length === amounts.length ? (i < 0 ? 0 : amounts[i]) : null;
+}
+// "Count only my share": the part others owe back stops counting as my spending. -> what to tell the person
+function countMyShare(uid, id, amt, share, to) {
+  const t = stateOf(uid).txns.find(x => x.id === id); if (!t) return '';
+  const back = share == null ? null : B.round2(amt - share);
+  if (back == null) return '. Split it didn’t say what your share is, so the whole amount still counts in your budget';
+  if (back > 0 && back < -t.a && !t.split) { const r = applyOp(uid, 'txn.share', { id, amount: back, to }, true); return r.msg ? '. ' + r.msg : ''; }
+  if (back > 0 && back >= -t.a && !t.split) { applyOp(uid, 'txn.update', { id, c: 'transfer' }); return '. None of it is yours, so it no longer counts as spending'; }
+  return '';
+}
+// Move a charge to Split it's "To split" list, to divide between friends there later
+async function moveToSplitIt(uid, id) {
+  const s = stateOf(uid), t = s.txns.find(x => x.id === id && !x.other); if (!t) bad('That transaction isn’t there any more.');
+  if (t.a >= 0) bad('Only money you spent can be split.');
+  if (t.split || s.txns.some(x => x.splitOf === t.id && x.owed)) bad('This charge is already split.');
+  if (t.inbox) return { msg: 'It’s already waiting in Split it to be divided' };
+  const amt = B.round2(-t.a), cur = B.homeCur(s);
+  const { result } = await splitItCall(uid, 'inbox_add', { title: text(B.baseName(t.m), 60), amount: amt, currency: cur, date: t.date, ref: t.id, note: 'From Budget it' });
+  const sc = result?.structuredContent || {};
+  applyOp(uid, 'txn.inbox', { id: t.id, ref: typeof sc.ref === 'string' && sc.ref ? sc.ref : t.id }, true);
+  changed([uid]);
+  return { msg: `Moved to Split it. Divide it there under To split, and only your share will count here` };
+}
+// What happened to charges waiting in Split it: once split, only my share counts; once removed there, it's mine again
+const inboxChecked = new Map();   // uid -> last check, so opening the app often doesn't call Split it every time
+async function checkSplitInbox(uid, force) {
+  if (!db.splitit?.[uid]) return 0;
+  const waiting = stateOf(uid).txns.filter(x => x.inbox && !x.other); if (!waiting.length) return 0;
+  if (!force && Date.now() - (inboxChecked.get(uid) || 0) < 60e3) return 0;
+  inboxChecked.set(uid, Date.now());
+  const { result } = await splitItCall(uid, 'inbox_status', { refs: waiting.map(x => x.inbox) });
+  const items = Array.isArray(result?.structuredContent?.items) ? result.structuredContent.items : [];
+  let n = 0;
+  for (const it of items) {
+    const t = stateOf(uid).txns.find(x => x.inbox && x.inbox === it?.ref); if (!t) continue;
+    if (it.state === 'removed') { applyOp(uid, 'txn.inboxDone', { id: t.id }, true); n++; continue; }
+    if (it.state !== 'split') continue;
+    const amt = B.round2(-t.a), to = text(it.group || 'Split it', 60);
+    const tot = it.totalCents, mine = it.yourShareCents;
+    const share = Number.isInteger(mine) && mine >= 0 ? (Number.isInteger(tot) && tot > 0 && tot !== Math.round(amt * 100) ? B.round2(amt * mine / tot) : B.round2(mine / 100)) : null;
+    applyOp(uid, 'txn.inboxDone', { id: t.id, to }, true);
+    countMyShare(uid, t.id, amt, share, to); n++;
+  }
+  if (n) changed([uid]);
+  return n;
 }
 // The group names in Split it's list_groups answer, one a line. Split it 2.2 puts each name in quotes
 // ("House": you, Mo...), so a name with a colon survives; older ones write House: you, Mo...
@@ -939,7 +984,7 @@ const PUBLIC_FILES = new Set(['/manifest.webmanifest', '/sw.js', '/qr.js', '/ico
 
 // ---------- the assistant connector and accounts ----------
 const mcp = require('./mcp')({ DATA_DIR, users: () => users, findUser, checkLogin, tooManyTries, noteMiss, secure, B, sessionUid, clientIp, clientKey,
-  stateOf, applyOp, today, nameFor, plaidSync: uid => syncAll(uid), version: VERSION,
+  stateOf, applyOp, today, nameFor, plaidSync: uid => syncAll(uid), version: VERSION, moveToSplitIt, checkSplitInbox, splitItLinked: uid => !!db.splitit?.[uid],
   needsCode: uid => accounts.needsCode(uid), checkCode: (uid, code) => accounts.checkCode(uid, code) });
 // Friends (made by invite links, @tag requests and friend links) live in db.friends, keyed the way accounts.js
 // names them: data/users/<uid>/root/friends/<friend uid>. Budget it has no other docs.
@@ -1065,7 +1110,7 @@ async function handle(req, res) {
   // Where a bank's own app or site sends people back after they approve the connection (needs PLAID_REDIRECT_URI).
   // The page itself picks the connection up again; nothing from the address is kept on the laptop.
   if (p === '/plaid/return' && m === 'GET') { res.writeHead(302, { Location: '/?bank=back' + (url.search ? '&' + url.search.slice(1) : ''), 'Cache-Control': 'no-store' }); return res.end(); }
-  if (p === '/api/state' && m === 'GET') return send(res, 200, viewFor(uid));
+  if (p === '/api/state' && m === 'GET') { checkSplitInbox(uid).catch(() => {}); return send(res, 200, viewFor(uid)); }
   // The "Your apps" button: where Split it and Home it are, and opening one of them (links.js).
   // Split it opens already signed in when it's linked with a key for your other apps (`node server.js link-split NAME`).
   if (p === '/apps.js' && m === 'GET') return file(res, 'apps.js', null, 'no-cache');
@@ -1221,6 +1266,15 @@ async function handle(req, res) {
     const groups = Array.isArray(named) ? named.map(g => String(g?.name || '').trim()).filter(Boolean) : splitGroupsFrom(r.text);
     return send(res, 200, { groups });
   }
+  if (p === '/api/splitit/inbox' && m === 'POST') {
+    const { id } = await readBody(req);
+    const r = await moveToSplitIt(uid, String(id || ''));
+    return send(res, 200, { ok: true, msg: r.msg, ...viewFor(uid) });
+  }
+  if (p === '/api/splitit/inbox/check' && m === 'POST') {
+    const n = await checkSplitInbox(uid, true);
+    return send(res, 200, { ok: true, n, ...viewFor(uid) });
+  }
   if (p === '/api/splitit/send' && m === 'POST') {
     const { id, group, amount, title, mine } = await readBody(req);
     const s = stateOf(uid), t = s.txns.find(x => x.id === id && !x.other); if (!t) return send(res, 404, { error: 'That transaction isn’t there any more.' });
@@ -1238,13 +1292,7 @@ async function handle(req, res) {
     if (other) return send(res, 409, { error: `Split it already has this from “${text(other.m, 60)}” a moment ago, so it wasn’t added again. To add a second one, change the title a little.` });
     applyOp(uid, 'txn.sent', { id, to, ref }, true);
     // "Count only my share": the part housemates owe back stops counting as my spending
-    let extra = '';
-    if (mine) {
-      const share = myShareFrom(msg, said, { amount: amt, cur }), back = share == null ? null : B.round2(amt - share);
-      if (back == null) extra = '. Split it didn’t say what your share is, so the whole amount still counts in your budget';
-      else if (back > 0 && back < -t.a && !t.split) { const r = applyOp(uid, 'txn.share', { id, amount: back, to }, true); extra = r.msg ? '. ' + r.msg : ''; }
-      else if (back > 0 && back >= -t.a && !t.split) { applyOp(uid, 'txn.update', { id, c: 'transfer' }); extra = '. None of it is yours, so it no longer counts as spending'; }
-    }
+    const extra = mine ? countMyShare(uid, id, amt, myShareFrom(msg, said, { amount: amt, cur }), to) : '';
     changed([uid]);
     // A second tap (or a retry after a slow answer) finds it already there: Split it didn't add it twice, and neither does the budget
     const said1 = sc.duplicate === true ? `It’s already in Split it (${to}), so it wasn’t added twice` : msg.split(' paid by')[0].replace(/[.,]$/, '');
@@ -1503,6 +1551,7 @@ if (require.main === module) {
     // Once a day in the log too, when the disk is nearly full (the owner's page shows it all the time)
     let diskLogged = 0;
     setInterval(safely('Disk check', () => { const w = diskWarning(); if (w && Date.now() - diskLogged > 864e5) { diskLogged = Date.now(); console.error(w); } }), 10 * 60e3);
+    setInterval(() => { for (const uid of Object.keys(db.splitit || {})) checkSplitInbox(uid).catch(e => console.error('Split it to-split check:', e.message)); }, 10 * 60e3);
     setInterval(() => billReminders().catch(e => console.error('Bill reminders:', e.message)), 15 * 60e3);
     setInterval(() => weeklyCheckIn().catch(e => console.error('Weekly check-in:', e.message)), 15 * 60e3);
     if (plaid.configured && plaid.webhook) pointBanksAtWebhook().catch(e => console.error('Bank webhook:', e.message));
