@@ -1,3 +1,5 @@
+<picture><source media="(prefers-color-scheme: dark)" srcset="public/ds/logo/budget-it-lockup-on-dark.svg"><img src="public/ds/logo/budget-it-lockup-on-light.svg" alt="Budget it" height="64"></picture>
+
 # Budget it
 
 **Your whole money picture, on a laptop you already own.** A free, open source Budget It project, alongside [Split it](https://github.com/sherrypanaich/split-it).

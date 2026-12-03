@@ -12,8 +12,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>Budget it</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg?v=2" type="image/svg+xml">
-<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2">
+<link rel="icon" href="icon.svg?v=3" type="image/svg+xml">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=3">
 <link rel="preload" href="/ds/fonts/BricolageGrotesque-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/ds/fonts/DMSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -302,7 +302,7 @@ nav.tabs .brand,.addlbl,nav.tabs .railonly{display:none}
   nav.tabs{top:0;bottom:0;left:0;right:auto;width:120px;padding:16px 0 16px 16px}
   nav.tabs .in{height:100%;max-width:none;display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:16px 8px;border-radius:32px}
   nav.tabs .brand{display:grid;place-items:center;margin:0 0 12px;order:-2}
-  nav.tabs .brand .mark{width:48px;height:48px;border-radius:16px;background:var(--glow-soft);color:var(--glow-ink);display:grid;place-items:center;font:600 17px/1 var(--display)}
+  nav.tabs .brand .mark{width:48px;height:48px;display:block}nav.tabs .brand .mark svg{width:48px;height:48px;display:block}
   nav.tabs .brand .word{display:none}
   nav.tabs .add{order:-1;width:56px;height:56px;margin:0 auto 16px}
   nav.tabs .railonly{display:grid}
@@ -675,7 +675,7 @@ const cols = (main, side, page) => WIDE() ? `<div class="dash${page ? ' page' : 
 if (WIDEQ.addEventListener) WIDEQ.addEventListener('change', () => render());
 function renderTabs() {
   const nf = fresh().length;
-  document.getElementById('tabs').innerHTML = `<div class="brand" aria-hidden="true"><span class="mark">${svg('piggy', '')}</span><span class="word">Budget it<small>Your money, your laptop</small></span></div>` + TABS.map(([id, l, k]) => id === 'add' ? `<button class="add" type="button" data-act="add" aria-label="Add a purchase">${svg('plus', '')}<span class="addlbl">Add a purchase</span></button>`
+  document.getElementById('tabs').innerHTML = `<div class="brand" aria-hidden="true"><span class="mark"><svg viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="64" fill="#12100e"/><rect x="51.2" y="51.2" width="153.6" height="34.13" rx="15.36" fill="#3a332c"/><rect x="51.2" y="110.93" width="95.23" height="34.13" rx="15.36" fill="#ffb545"/><rect x="51.2" y="170.67" width="125.95" height="34.13" rx="15.36" fill="#3a332c"/></svg></span><span class="word">Budget it<small>Your money, your laptop</small></span></div>` + TABS.map(([id, l, k]) => id === 'add' ? `<button class="add" type="button" data-act="add" aria-label="Add a purchase">${svg('plus', '')}<span class="addlbl">Add a purchase</span></button>`
     : `<button class="tab" type="button" data-tab="${id}" ${tab === id && !sub ? 'aria-current="page"' : ''}>${svg(k, '', tab === id && !sub)}${l}${id === 'activity' && nf ? `<span class="badge">${nf}</span>` : ''}</button>`).join('')
     // On a tablet or laptop the side menu also has Accounts and Settings (on a phone they're on Home).
     + `<button class="tab railonly" type="button" data-sub="accounts" ${sub === 'accounts' ? 'aria-current="page"' : ''}>${svg('bank', '')}Accounts</button><button class="tab railonly rail-end" type="button" data-act="settings">${svg('gear', '')}Settings</button>`;
@@ -1836,7 +1836,7 @@ function personSheet(p) {
 function whatsnew() {
   sheet(`<span><span class="ver">v1.3.0</span> <span class="muted small" style="font-weight:700">December 2026</span></span><h3>A calmer Budget it</h3>
   <p style="margin:-4px 0 0">Budget it takes on the Budget iT look from the Home iT family, and your bank comes in within minutes.</p>
-  <div class="rel"><h4>New</h4><ul><li>A new look: Day and Night colours that follow your phone, new type and icons, calm cards. Pick Day or Night yourself in Settings, Look.</li><li>Home opens with safe to spend until payday, then what needs you, your budgets and what’s coming up.</li><li>Adding a purchase says what it leaves in that budget before you save it.</li><li>New charges arrive within minutes of your bank posting them.</li><li>Pick how early you hear about a bill, and Home it shows your bills.</li><li>Your AI assistant can do what the app does: check new charges, note, tag or hide a charge, add bills, set your pay, make rules and more.</li><li>Your AI assistant can plan your budgets with you from your usual spending and save the plan once you agree. It can also change goals, review your subscriptions and check in on your month.</li></ul>
+  <div class="rel"><h4>New</h4><ul><li>A new logo: three budget bars with one lit amber.</li><li>A new look: Day and Night colours that follow your phone, new type and icons, calm cards. Pick Day or Night yourself in Settings, Look.</li><li>Home opens with safe to spend until payday, then what needs you, your budgets and what’s coming up.</li><li>Adding a purchase says what it leaves in that budget before you save it.</li><li>New charges arrive within minutes of your bank posting them.</li><li>Pick how early you hear about a bill, and Home it shows your bills.</li><li>Your AI assistant can do what the app does: check new charges, note, tag or hide a charge, add bills, set your pay, make rules and more.</li><li>Your AI assistant can plan your budgets with you from your usual spending and save the plan once you agree. It can also change goals, review your subscriptions and check in on your month.</li></ul>
   <h4>Improved</h4><ul><li>Bills show their date like a calendar page.</li><li>One focus ring on fields, and the fonts load from your laptop instead of Google.</li></ul>
   <h4>Removed</h4><ul><li>The guide characters and the wanted poster.</li></ul></div>
   <details class="rel"><summary><b>v1.2.0 · Your apps, linked</b></summary><div>

@@ -13,8 +13,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="application-name" content="Budget it">
-<link rel="icon" href="/icon.svg?v=2" type="image/svg+xml">
-<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
+<link rel="icon" href="/icon.svg?v=3" type="image/svg+xml">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <style>
 :root{--bg:#F5F1E8;--surface:#fff;--ink:#14112A;--edge:#14112A;--pop:#14112A;--muted:#5D5870;--hl:#FFD23F;--owe:#E0243C;--ok:#0A7542;--dot:rgba(20,17,42,.07)}
 @media (prefers-color-scheme:dark){:root{--bg:#121019;--surface:#1D1A2A;--ink:#F1EEFF;--edge:#9C94C8;--pop:#5B5391;--muted:#ADA7C6;--owe:#FF6B7D;--ok:#4FD39A;--dot:rgba(241,238,255,.10)}}
@@ -58,10 +58,12 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--focus)!important;ou
 .msg{background:var(--hl-soft)!important;border-radius:16px!important;padding:12px 16px!important}
 .by{font-size:12px!important;letter-spacing:.08em!important;font-weight:600!important}
 .or::before,.or::after{background:var(--line)!important;opacity:1!important;height:1px!important}
+.bmark{width:56px;height:56px;margin:0 0 14px}.bmark svg{width:56px;height:56px;display:block}
 </style>
 </head>
 <body>
 <main>
+  <div class="bmark"><svg viewBox="0 0 256 256" aria-hidden="true"><rect width="256" height="256" rx="64" fill="#12100e"/><rect x="51.2" y="51.2" width="153.6" height="34.13" rx="15.36" fill="#3a332c"/><rect x="51.2" y="110.93" width="95.23" height="34.13" rx="15.36" fill="#ffb545"/><rect x="51.2" y="170.67" width="125.95" height="34.13" rx="15.36" fill="#3a332c"/></svg></div>
   <h1>Budget it</h1>
   <p class="by">Your money, on your laptop</p>
   <p class="msg" id="msg" role="status" hidden></p>
