@@ -1,16 +1,22 @@
 # What's new in Budget it
 
-## v1.3.0 · December 2026
+## v1.3.0 · Draft
 
-**Bills, earlier.** Pick how early you hear about a bill, and Home it shows your bills and subscriptions on its Inbox page.
+**A calmer Budget it, and your bank live.** Budget it takes on the Budget iT design from the Home iT family, new transactions arrive within minutes, and you hear about bills days ahead.
 
 ### New
 - Remind me before a bill: on Plans, under your bills, pick the evening before, 2 days, 3 days or a week. Anything earlier than the evening before still gets a last nudge the evening before, so nothing sneaks up.
 - Home it reads your bills from Budget it and shows what's due this week on its home screen ("Rent $1,200 due Friday") and the whole list, with subscriptions, on its Inbox page.
+- Plaid webhooks: when a bank has new or changed transactions, Plaid tells Budget it and they come in about a minute later. On by itself when `PUBLIC_URL` is an https address; `PLAID_WEBHOOK_URL=off` turns it off. Banks connected before are switched over when the app starts.
+- A bank whose sign-in is about to run out shows Reconnect (and sends one phone notification) before it stops updating, not after.
 
 ### Improved
 - The assistant connector's `list_bills` also answers with the numbers as data (name, amount, due day, paid, subscription), so apps and assistants don't have to read sentences.
 - Reminders that cover more than one bill say which day each one is due.
+
+### Security
+- Every webhook is checked against Plaid's signature: ES256 only, a key fetched from Plaid by its id, the SHA-256 of the exact body, and no more than 5 minutes old. Anything else gets a 401 and is never read. Made-up key ids can't make Budget it ask Plaid for keys more than 20 times in 10 minutes.
+- The owner's health check (`/api/admin`) reports the webhook address and when the last signed message came in.
 
 ## v1.2.0 · December 3, 2026
 

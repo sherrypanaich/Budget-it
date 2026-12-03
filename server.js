@@ -216,7 +216,7 @@ const plaidAcctType = a => a.type === 'credit' ? 'Credit card' : a.type === 'loa
 async function connectItem(uid, publicToken, inst, instId) {
   const ex = await plaid.exchange(publicToken);
   if (!db.items[ex.item_id]) db.plaidUsed = (db.plaidUsed || 0) + 1;   // counted even if it is disconnected later: Plaid counts it that way too
-  db.items[ex.item_id] = { uid, token: plaid.seal(ex.access_token), cursor: null, inst: text(inst || 'Bank', 40), ...(instId ? { instId: text(instId, 40) } : {}), at: Date.now() };
+  db.items[ex.item_id] = { uid, token: plaid.seal(ex.access_token), cursor: null, inst: text(inst || 'Bank', 40), ...(instId ? { instId: text(instId, 40) } : {}), at: Date.now(), hook: plaid.webhook };
   saveDb();
   // The bank is connected even if the first update fails; the error shows on the Accounts page.
   return syncItem(ex.item_id).catch(() => ({ added: 0 }));
@@ -326,7 +326,9 @@ async function syncItem(itemId) {
     try { it.bills = B.plaidBills(await plaid.recurring(token)); } catch (e) { if (e.code === 'NETWORK') throw e; }
     if (gone()) return { added };
     s.plaidBills = Object.values(db.items).filter(x => x.uid === it.uid).flatMap(x => x.bills || []);
-    it.cursor = r.cursor; it.error = null; it.syncedAt = Date.now(); delete it.loginTold;
+    it.cursor = r.cursor; it.syncedAt = Date.now();
+    // a bank that warned its sign-in runs out soon (webhook) still updates until then, but keeps asking for Reconnect
+    if (!it.expiring) { it.error = null; delete it.loginTold; }
     for (const x of s.accounts) if (carried.has(x.id)) delete x.carry;
     if (added) s.seenNew = 0;
     saveDb();
@@ -341,6 +343,45 @@ async function syncItem(itemId) {
     if (it.error === 'login' && !it.loginTold) { it.loginTold = Date.now(); notify(it.uid, { title: `${it.inst} needs you to sign in again`, body: 'Open Budget it and tap Reconnect to keep it updating.', tag: 'bank-' + itemId }).catch(() => {}); }
     saveDb();
     throw e;
+  }
+}
+// ---------- Plaid webhooks: a bank has something new ----------
+// Plaid calls /plaid/webhook (signed; plaid.verifyWebhook checks it) when a bank has new or changed transactions, or
+// when a connection is about to need a sign-in. New transactions come in a minute later; several messages for the
+// same bank close together become one update.
+const hookTimers = new Map();
+const HOOK_WAIT = Math.max(0, +process.env.PLAID_HOOK_WAIT_MS || 60e3);   // only the tests change it
+function syncSoon(itemId, ms = HOOK_WAIT) {
+  if (hookTimers.has(itemId)) return;
+  const t = setTimeout(() => {
+    hookTimers.delete(itemId);
+    const it = db.items[itemId]; if (!it) return;
+    syncItem(itemId).then(() => changed(householdOf(it.uid))).catch(e => { console.error(`Bank sync (${it.inst}):`, e.message); changed([it.uid]); });
+  }, ms);
+  t.unref?.(); hookTimers.set(itemId, t);
+}
+function plaidHook(msg) {
+  const itemId = typeof msg.item_id === 'string' ? msg.item_id : '', it = db.items[itemId];
+  if (!it) return;   // a bank that was disconnected here, or another app's: nothing to do
+  db.hookAt = Date.now();
+  const type = String(msg.webhook_type || ''), code = String(msg.webhook_code || '');
+  const errCode = msg.error && typeof msg.error.error_code === 'string' ? msg.error.error_code : '';
+  if (type === 'ITEM' && (code === 'PENDING_EXPIRATION' || code === 'PENDING_DISCONNECT' || (code === 'ERROR' && plaid.needsLogin(errCode)))) {
+    it.error = 'login'; if (code !== 'ERROR') it.expiring = Date.now();
+    if (!it.loginTold) { it.loginTold = Date.now(); notify(it.uid, { title: `${it.inst} needs you to sign in again`, body: 'Open Budget it and tap Reconnect to keep it updating.', tag: 'bank-' + itemId }).catch(() => {}); }
+    saveDb(); changed([it.uid]); return;
+  }
+  if (type === 'ITEM' && code === 'LOGIN_REPAIRED') { it.error = null; delete it.loginTold; delete it.expiring; saveDb(); return syncSoon(itemId, Math.min(HOOK_WAIT, 5e3)); }
+  if (type === 'ITEM' && code === 'USER_PERMISSION_REVOKED') { it.error = 'login'; saveDb(); changed([it.uid]); return; }
+  if ((type === 'TRANSACTIONS' && code === 'SYNC_UPDATES_AVAILABLE') || type === 'HOLDINGS' || (type === 'TRANSACTIONS' && code === 'RECURRING_TRANSACTIONS_UPDATE')) return syncSoon(itemId);
+  saveDb();
+}
+// Banks connected before the webhook was set (or when its address changed) are pointed at it once.
+async function pointBanksAtWebhook() {
+  for (const [id, it] of Object.entries(db.items)) {
+    if (it.hook === plaid.webhook || it.error === 'login') continue;
+    try { await plaid.setWebhook(plaid.open(it.token), plaid.webhook); it.hook = plaid.webhook; saveDb(); }
+    catch (e) { console.error(`Couldn’t set the bank webhook for ${it.inst}:`, e.message); if (e.code === 'NETWORK') return; }
   }
 }
 async function syncAll(uid) {
@@ -967,6 +1008,16 @@ async function handle(req, res) {
   }
   if (await mcp.handle(req, res)) return;
   const url = new URL(req.url, 'http://x'), p = url.pathname, m = req.method;
+  // Plaid saying a bank has news. Nobody signs in for this: the message itself is signed by Plaid, and anything that
+  // isn't (or is older than 5 minutes) gets a 401 and is never read.
+  if (p === '/plaid/webhook') {
+    if (m !== 'POST' || !plaid.configured || !plaid.webhook) return send(res, 404, { error: 'not found' });
+    const raw = await readRaw(req, 64e3);
+    if (!(await plaid.verifyWebhook(raw, req.headers['plaid-verification']))) return send(res, 401, { error: 'not signed by Plaid' });
+    let msg; try { msg = JSON.parse(raw.toString('utf8')); } catch { return send(res, 400, { error: 'Bad request' }); }
+    if (msg && typeof msg === 'object') plaidHook(msg);
+    return send(res, 200, { ok: true });
+  }
   if (p.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(m) && otherSite(req)) return send(res, 403, { error: 'That came from another website, so Budget it didn’t do it. Open Budget it itself and try again.' });
   const uid = sessionUid(req);
   if (uid && !p.startsWith('/auth/')) keepSession(req, res);
@@ -1047,7 +1098,7 @@ async function handle(req, res) {
         health: { version: VERSION, node: process.version, uptime: Date.now() - STARTED, dbBytes: fs.existsSync(DB_FILE) ? fs.statSync(DB_FILE).size : 0, receipts, receiptBytes, disk, lastBackupAt,
           copyDir: BACKUP_COPY_DIR, copyAt: copyState.at, copyError: copyState.error, copyNote: copyState.note, copyLocked: !!BACKUP_PASSPHRASE, diskWarning: diskWarning(), recovered: recoveryNote(), publicUrl: process.env.PUBLIC_URL || null, email: !!process.env.RESEND_API_KEY, google: !!process.env.GOOGLE_CLIENT_ID,
           plaid: { configured: plaid.configured, env: plaid.env, banks: Object.keys(db.items).length, used: db.plaidUsed || 0, limit: plaid.env === 'production' ? PLAID_LIMIT : null, back: plaid.redirect || null,
-            errors: Object.values(db.items).filter(i => i.error).length }, syncHours: SYNC_HOURS, listeners: listeners.size, dataDir: DATA_DIR } });
+            webhook: plaid.webhook || null, lastWebhookAt: db.hookAt || null, errors: Object.values(db.items).filter(i => i.error).length }, syncHours: SYNC_HOURS, listeners: listeners.size, dataDir: DATA_DIR } });
     }
     if (p === '/api/admin/update' && m === 'GET') return send(res, 200, await latestRelease());
     if (p === '/api/admin/recovery-seen' && m === 'POST') {
@@ -1269,7 +1320,8 @@ async function handle(req, res) {
   if (p === '/api/plaid/fixed' && m === 'POST') {   // after a "Reconnect" in Plaid Link (update mode)
     const { item } = await readBody(req); const it = db.items[item];
     if (!it || it.uid !== uid) return send(res, 404, { error: 'That bank isn’t connected.' });
-    it.error = null; saveDb(); const r = await syncItem(item).catch(e => ({ added: 0, err: e.message }));
+    it.error = null; delete it.loginTold; delete it.expiring; saveDb(); const r = await syncItem(item).catch(e => ({ added: 0, err: e.message }));
+    if (plaid.webhook && it.hook !== plaid.webhook) pointBanksAtWebhook().catch(() => {});
     return send(res, 200, { ok: true, msg: r.err || 'Reconnected', ...viewFor(uid) });
   }
   if (p === '/api/plaid/remove' && m === 'POST') {
@@ -1452,6 +1504,7 @@ if (require.main === module) {
     setInterval(safely('Disk check', () => { const w = diskWarning(); if (w && Date.now() - diskLogged > 864e5) { diskLogged = Date.now(); console.error(w); } }), 10 * 60e3);
     setInterval(() => billReminders().catch(e => console.error('Bill reminders:', e.message)), 15 * 60e3);
     setInterval(() => weeklyCheckIn().catch(e => console.error('Weekly check-in:', e.message)), 15 * 60e3);
+    if (plaid.configured && plaid.webhook) pointBanksAtWebhook().catch(e => console.error('Bank webhook:', e.message));
     if (plaid.configured) setInterval(() => syncAll().then(r => r.errors.length && console.error('Bank sync:', r.errors.join(' '))).catch(e => console.error('Bank sync:', e.message)), SYNC_HOURS * 3600e3);
     http.createServer((req, res) => handle(req, res).catch(e => {   // the log gets the path only, never a ?key=
       if (!e.status) console.error(e);

@@ -9,6 +9,10 @@
 //   PLAID_REDIRECT_URI              optional. Some banks approve the connection in their own app or site and then need an
 //                                   address to send people back to: your PUBLIC_URL followed by /plaid/return. It must be
 //                                   https and listed under Allowed redirect URIs in the Plaid dashboard, or Plaid refuses it.
+//   PLAID_WEBHOOK_URL               optional. Where Plaid tells Budget it that a bank has new transactions, so they come in
+//                                   within minutes instead of at the next SYNC_HOURS update. Defaults to PUBLIC_URL followed by
+//                                   /plaid/webhook when PUBLIC_URL is https. Set it to off to turn it off. Every message is
+//                                   checked against Plaid's signature before Budget it acts on it.
 //   PLAID_URL                       only for tests: a fake Plaid to talk to
 //
 // Access tokens are encrypted (AES-256-GCM) before they're saved. The key is BUDGET_IT_KEY if set,
@@ -28,6 +32,12 @@ module.exports = function makePlaid({ keyFile }) {
   const rawBack = env('PLAID_REDIRECT_URI');
   const redirect = /^https:\/\/[^\s/]+\/plaid\/return$/.test(rawBack) ? rawBack : '';
   if (rawBack && !redirect) console.error('PLAID_REDIRECT_URI is ignored: it has to look like https://your-address/plaid/return');
+  // The address Plaid sends "new transactions" messages to. Only https, and only ever this app's own /plaid/webhook.
+  const rawHook = env('PLAID_WEBHOOK_URL'), pub = env('PUBLIC_URL').replace(/\/+$/, '');
+  const webhook = /^(off|no|false|0)$/i.test(rawHook) ? ''
+    : rawHook ? (/^https:\/\/[^\s/]+\/plaid\/webhook$/.test(rawHook) ? rawHook : '')
+    : /^https:\/\/[^\s/]+$/.test(pub) ? pub + '/plaid/webhook' : '';
+  if (rawHook && !webhook && !/^(off|no|false|0)$/i.test(rawHook)) console.error('PLAID_WEBHOOK_URL is ignored: it has to look like https://your-address/plaid/webhook');
 
   // ---------- encryption for access tokens ----------
   let key;
@@ -86,7 +96,7 @@ module.exports = function makePlaid({ keyFile }) {
   }
   // A new connection asks for up to two years of history (730 days is Plaid's most); banks send what they have.
   const linkToken = (uid, accessToken) => call('/link/token/create', {
-    client_name: 'Budget it', language: 'en', country_codes: COUNTRIES, user: { client_user_id: uid }, ...(redirect ? { redirect_uri: redirect } : {}),
+    client_name: 'Budget it', language: 'en', country_codes: COUNTRIES, user: { client_user_id: uid }, ...(redirect ? { redirect_uri: redirect } : {}), ...(webhook ? { webhook } : {}),
     ...(accessToken ? { access_token: accessToken } : { products: ['transactions'], optional_products: ['investments'], transactions: { days_requested: 730 } })
   }).then(j => j.link_token);
   const exchange = publicToken => call('/item/public_token/exchange', { public_token: publicToken });
@@ -95,6 +105,8 @@ module.exports = function makePlaid({ keyFile }) {
   // What an investment account holds. Banks without investments (or before you allow it) answer with an error, which is fine.
   // Bills and subscriptions Plaid found. Needs the Recurring Transactions product; without it Plaid says no, which is fine.
   const recurring = accessToken => call('/transactions/recurring/get', { access_token: accessToken, options: { include_personal_finance_category: true } });
+  // Point a bank that was connected before (or with another address) at this app's webhook. '' stops the messages.
+  const setWebhook = (accessToken, url) => call('/item/webhook/update', { access_token: accessToken, webhook: url });
   const holdings = accessToken => call('/investments/holdings/get', { access_token: accessToken });
   // All changes since the cursor: { added, modified, removed, cursor }. Follows has_more for you.
   async function sync(accessToken, cursor, retried) {
@@ -110,5 +122,38 @@ module.exports = function makePlaid({ keyFile }) {
     }
     return { added, modified, removed, cursor: next };
   }
-  return { configured, env: ENV, redirect, needsLogin, forgetKey, keyProblem, seal, open, linkToken, exchange, accounts, remove, holdings, recurring, sync };
+  // ---------- checking that a webhook really came from Plaid ----------
+  // Plaid signs each message: the Plaid-Verification header is a JWT (ES256) whose key we ask Plaid for by its id, and it
+  // carries the SHA-256 of the exact body and when it was sent. Anything that doesn't check out is ignored.
+  const keys = new Map();          // key id -> public key, or null for an id Plaid said it doesn't know
+  let lookups = [];                // when we last asked Plaid for a key: a flood of made-up key ids can't make us ask it a lot
+  const b64json = part => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+  async function keyFor(kid) {
+    if (keys.has(kid)) { const k = keys.get(kid); if (!k || !k.expires || k.expires > Date.now()) return k && k.key; }
+    const now = Date.now(); lookups = lookups.filter(t => now - t < 10 * 60e3);
+    if (lookups.length >= 20) return null;
+    lookups.push(now);
+    let j; try { j = await call('/webhook_verification_key/get', { key_id: kid }); } catch (e) { if (e.code === 'NETWORK') throw e; keys.set(kid, null); return null; }
+    const jwk = j.key || {};
+    if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.x || !jwk.y) { keys.set(kid, null); return null; }
+    const key = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y }, format: 'jwk' });
+    if (keys.size > 50) keys.clear();
+    keys.set(kid, { key, expires: jwk.expired_at ? jwk.expired_at * 1000 : 0 });
+    return key;
+  }
+  // -> true when this body, with this header, came from Plaid in the last 5 minutes.
+  async function verifyWebhook(rawBody, header) {
+    if (!configured || typeof header !== 'string' || header.length > 4096) return false;
+    const parts = header.split('.'); if (parts.length !== 3 || !parts.every(x => /^[A-Za-z0-9_-]+$/.test(x))) return false;
+    let head, claims; try { head = b64json(parts[0]); claims = b64json(parts[1]); } catch { return false; }
+    if (!head || head.alg !== 'ES256' || typeof head.kid !== 'string' || !head.kid || head.kid.length > 200) return false;
+    const age = Date.now() / 1000 - Number(claims && claims.iat);
+    if (!(age <= 300 && age > -60)) return false;
+    const key = await keyFor(head.kid); if (!key) return false;
+    const signed = crypto.verify('sha256', Buffer.from(parts[0] + '.' + parts[1]), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(parts[2], 'base64url'));
+    if (!signed) return false;
+    const want = Buffer.from(String(claims.request_body_sha256 || ''), 'utf8'), got = Buffer.from(crypto.createHash('sha256').update(rawBody).digest('hex'), 'utf8');
+    return want.length === got.length && crypto.timingSafeEqual(want, got);
+  }
+  return { configured, env: ENV, redirect, webhook, setWebhook, verifyWebhook, needsLogin, forgetKey, keyProblem, seal, open, linkToken, exchange, accounts, remove, holdings, recurring, sync };
 };
