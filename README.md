@@ -4,7 +4,6 @@
 
 Budget it brings your bank accounts together, sorts your spending, and keeps a monthly budget for each kind of spending: groceries, dining out, home and bills, and so on. It finds your bills and subscriptions, tracks savings goals, and nudges your phone before a budget runs out. Your budget is stored on your own machine, with no ads and no tracking. Start with a CSV from your bank's website or accounts you keep by hand; if you have [Plaid](https://plaid.com) keys, banks can also connect by themselves, read only. "Where your data goes" below says exactly who sees what.
 
-- Support it: https://github.com/sponsors/sherrypanaich. Running Budget it and Split it together costs about $70 a month. Linking bank accounts costs extra on top of that, because Plaid charges for bank connections.
 - Licence: MIT (see `LICENSE`). Character art is not covered by the licence, see "Character art" below.
 - What's new: `CHANGELOG.md`
 
