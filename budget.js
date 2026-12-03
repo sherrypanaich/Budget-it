@@ -223,12 +223,15 @@
   // Charges you put in a category yourself are left alone. Returns how many pairs it found.
   function matchTransfers(st) {
     const own = new Set((st.accounts || []).filter(a => !a.other).map(a => a.id));
+    // Money going out on a credit card is a purchase, never the sending side of a transfer: a $50 dinner on the card
+    // and a friend's $50 arriving in chequing the same week are spending and money in, not one transfer.
+    const card = new Set((st.accounts || []).filter(a => a.type === 'Credit card').map(a => a.id));
     const since = ymd(new Date(Date.now() - 150 * 864e5));
     const pool = mine(st).filter(t => own.has(t.acct) && !t.pair && !t.set && !t.split && !t.splitOf && t.date >= since && t.a !== 0);
     const ins = pool.filter(t => t.a > 0);
     let n = 0;
     for (const t of pool) {
-      if (t.a >= 0 || t.pair) continue;
+      if (t.a >= 0 || t.pair || card.has(t.acct)) continue;
       const days = d => Math.abs(new Date(d + 'T12:00:00') - new Date(t.date + 'T12:00:00')) / 864e5;
       const u = ins.find(x => !x.pair && x.acct !== t.acct && Math.abs(x.a + t.a) < 0.005 && days(x.date) <= 4);
       if (!u) continue;
@@ -242,7 +245,9 @@
   function payday(st, today) {
     const since = ymd(new Date(new Date(today + 'T12:00:00').getTime() - 100 * 864e5)), by = new Map();
     for (const t of mine(st)) if (t.c === 'income' && t.a >= 100 && t.date >= since && t.date <= today) { const k = norm(t.m); if (!by.has(k)) by.set(k, []); by.get(k).push(t); }
-    let list = null; for (const l of by.values()) if (l.length >= 2 && (!list || l.reduce((s, t) => s + t.a, 0) > list.reduce((s, t) => s + t.a, 0))) list = l;
+    // Pay that repeats has landed on at least two different days: two deposits on one day (pay and a bonus) say nothing about when the next one comes
+    const repeats = l => new Set(l.map(t => t.date)).size >= 2;
+    let list = null; for (const l of by.values()) if (repeats(l) && (!list || l.reduce((s, t) => s + t.a, 0) > list.reduce((s, t) => s + t.a, 0))) list = l;
     if (!list) return null;
     list.sort((a, b) => a.date.localeCompare(b.date));
     const dates = [...new Set(list.map(t => t.date))], amount = round2(list.reduce((s, t) => s + t.a, 0) / list.length);

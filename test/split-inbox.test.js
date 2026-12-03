@@ -85,3 +85,30 @@ test('the assistant can move a charge, and one removed in Split it is all mine a
   const now = (await me.state()).txns.find(x => x.id === t.id);
   assert.equal(now.inbox, undefined); assert.equal(now.sentTo, undefined); assert.equal(now.a, t.a);
 });
+
+test('a charge waiting in Split it can’t be split by category here, and Undo can’t forget that it waits there', async () => {
+  const t = (await me.state()).txns.find(x => x.a <= -20 && !x.other && !x.split && !x.inbox && !x.sentTo && x.c === 'shopping');
+  assert.ok(t, 'the sample has a shopping charge');
+  // a change from before, so there is something to undo
+  assert.equal((await me.call('POST', '/api/op', { op: 'txn.update', args: { id: t.id, note: 'for the house' } })).status, 200);
+  assert.match((await tool('move_to_split_it', { id: t.id })).text, /Moved to Split it/);
+  // Split here first and the share Split it sends back later would no longer fit, so all of it would keep counting
+  const sp = await tool('split_charge', { id: t.id, amount: 5, category: 'home' });
+  assert.ok(sp.error); assert.match(sp.text, /waiting in Split it/);
+  const op = await me.call('POST', '/api/op', { op: 'txn.split', args: { id: t.id, amount: 5, c: 'home' } });
+  assert.equal(op.status, 400); assert.match(op.data.error, /waiting in Split it/);
+  // It is in Split it now: undoing here must not take the mark off and leave it there
+  const un = await tool('undo_last_change');
+  assert.ok(un.error, un.text); assert.match(un.text, /Nothing to undo/);
+  let now = (await me.state()).txns.find(x => x.id === t.id);
+  assert.equal(now.inbox, t.id); assert.equal(now.note, 'for the house');
+  // divided there: half is mine, and the part owed back doesn't carry the waiting mark
+  const total = Math.round(-t.a * 100), mine = Math.round(total / 2);
+  Object.assign(inbox.get(t.id), { state: 'split', group: 'House', totalCents: total, yourShareCents: mine });
+  assert.equal((await me.call('POST', '/api/splitit/inbox/check', {})).data.n, 1);
+  const st = await me.state(); now = st.txns.find(x => x.id === t.id);
+  assert.equal(Math.round(-now.a * 100), mine);
+  const owed = st.txns.find(x => x.splitOf === t.id && x.owed);
+  assert.equal(owed.inbox, undefined); assert.equal(owed.sentTo, undefined);
+  assert.ok((await tool('undo_last_change')).error, 'what Split it divided can’t be undone from here');
+});

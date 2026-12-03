@@ -14,6 +14,19 @@
 
 ### Improved
 - `new_charges` says why each category was picked (your rule, same as last time there, or only a guess) and what that place usually costs, flags possible double charges, unusually big charges and new subscriptions, and also answers as data.
+- After a restart, banks that missed their turn are updated within a minute. Before, every restart (an update, the laptop waking up) pushed the next scheduled bank update a full six hours out.
+
+### Fixed
+- **A new bank's older history no longer piles up in "New from your bank".** Plaid sends the last month first and up to two years of history on a later update, and all of that history was marked new: hundreds of old charges waiting to be checked one by one. Now only charges from the two weeks before the bank was connected, or newer, wait there. History that already piled up leaves the list when the app starts; the charges themselves stay, with their categories.
+- A bank update no longer fails, or shows the bank as broken, because the bills lookup or a phone notification didn't go through. Transfers in that update are matched as usual.
+- Bank webhooks: one bad answer from Plaid while its signing key was looked up made Budget it refuse every bank message until it was restarted. That answer is no longer remembered, and a message signed with a key Plaid has retired is refused.
+- A purchase on a credit card is no longer matched with an equal deposit in another account and counted as a transfer (dinner on the card, and a friend paying you the same amount back).
+- Home no longer shows "Invalid Date" and no amount per day when your only pay so far is two deposits on the same day.
+- A charge waiting in Split it can't be split into two categories here until it's divided there. Doing both left the whole amount counting in your budget.
+- An assistant's Undo can no longer take the Split it mark off a charge that Split it still has.
+- Disconnecting a bank while one of its pending charges was matched as a transfer: the other side stops being a transfer.
+- `budget_status` says when a bill is late instead of listing it as still to come.
+- On a phone browser with its address bar showing, the top of a sheet is no longer cut off. Long numbers in the Home and Activity tiles ($115,902.79) shrink to fit instead of running out of the tile, the tab bar keeps all four places on screen on narrow phones, and the "Can't reach Budget it" page has the new look.
 
 ## v1.3.0 · December 3, 2026
 

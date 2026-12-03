@@ -301,7 +301,7 @@ They go in `budget-it.env` next to `server.js` (with Docker, next to `compose.ya
 - **Behind a proxy or in a container:** `TZ`, `TRUSTED_PROXY`, `SPLIT_IT_URL`. See "Running behind a proxy".
 - **Where it runs (plain install):** `PORT` (8090), `HOST` (`127.0.0.1`, this computer only), `DATA_DIR` (`data/` next to `server.js`). The Docker image sets these itself.
 - **Other:** `UPDATE_CHECK=off` stops the owner's page asking GitHub for the newest version. `PUSH_CONTACT` is a `mailto:` address sent to the phone push services, in case they need to reach whoever runs it.
-- **Only for the tests:** `PLAID_URL`, `RESEND_URL`, `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `BOC_URL`, `FX_URL` and `RELEASES_URL` point Budget it at stand-ins, and `PLAID_HOOK_WAIT_MS` shortens the wait after a bank webhook. Leave them out.
+- **Only for the tests:** `PLAID_URL`, `RESEND_URL`, `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `BOC_URL`, `FX_URL` and `RELEASES_URL` point Budget it at stand-ins, `PLAID_HOOK_WAIT_MS` shortens the wait after a bank webhook, and `PLAID_START_SYNC_MS` the wait before overdue banks are updated after a start. Leave them out.
 
 ## The look
 

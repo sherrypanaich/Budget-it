@@ -239,6 +239,23 @@ function carryOn(s, it, a, id, type) {
 // What a bank charge was for in full, in the money it was in: a split one adds its parts back.
 const fullAmount = (s, t) => t.orig ? t.orig.a : B.round2(t.a + s.txns.reduce((n, u) => u.splitOf === t.id ? n + u.a : n, 0));
 const edited = t => !!(t.set || t.note || t.tags || t.split || t.sentTo || t.hidden || t.receipt);
+// The day from which a bank's charges count as new: two weeks before it was connected.
+const freshSince = it => it.at ? B.ymd(new Date(it.at - 14 * 864e5)) : it.cursor ? '' : B.ymd(new Date(Date.now() - 14 * 864e5));
+// Before 1.4 the older history of a new bank landed in "New from your bank" too, when it arrived on a later update than
+// the first: hundreds of charges from up to two years back, each waiting to be checked. Those stop waiting. Charges
+// from since the bank was connected are left alone, however long they have waited. Done once per database (a backup
+// from before 1.4 that is restored gets it too).
+function settleOldHistory() {
+  if (db.historySettled) return 0;
+  db.historySettled = Date.now(); saveDb();
+  let n = 0;
+  for (const [itemId, it] of Object.entries(db.items)) {
+    const s = db.people[it.uid]; if (!s || !it.at) continue;
+    const from = freshSince(it), mine = new Set((s.accounts || []).filter(a => a.item === itemId).map(a => a.id));
+    for (const t of s.txns || []) if (t.fresh && t.plaidId && mine.has(t.acct) && t.date < from) { t.fresh = false; n++; }
+  }
+  return n;
+}
 async function syncItem(itemId) {
   const it = db.items[itemId]; if (!it) return { added: 0 };
   const s = stateOf(it.uid), token = plaid.open(it.token);
@@ -271,6 +288,7 @@ async function syncItem(itemId) {
       } catch (e) { if (e.code === 'NETWORK' || plaid.needsLogin(e.code)) throw e; }
     }
     if (gone()) return { added: 0 };
+    B.useCats(s);
     const before = B.budgetStatus(s, B.ymOf(today()), today());
     const r = await plaid.sync(token, it.cursor);
     if (gone()) return { added: 0 };
@@ -286,8 +304,11 @@ async function syncItem(itemId) {
       if (hit) list.splice(list.indexOf(hit), 1);
       return hit;
     };
-    // A new bank brings up to two years at once: only the last two weeks wait in "New from your bank"
-    const freshFrom = it.cursor ? '' : B.ymd(new Date(Date.now() - 14 * 864e5));
+    B.useCats(s);   // while Plaid was answering, someone else's request may have switched the category list to theirs
+    // A new bank brings up to two years, and not in one go: the first update holds about a month and the older history
+    // follows on a later one. Only charges from the two weeks before the bank was connected, or newer, wait in
+    // "New from your bank". (A bank from before connections had a date keeps the old rule: its first update's last two weeks.)
+    const freshFrom = freshSince(it);
     let added = 0;
     for (const p of [...r.added, ...r.modified]) {
       let old = byPlaid.get(p.transaction_id) || (p.pending_transaction_id && byPlaid.get(p.pending_transaction_id));
@@ -323,8 +344,11 @@ async function syncItem(itemId) {
     // Undo holds copies of the budget from before this: going back to one would lose what the bank just sent for good
     if (r.added.length || r.modified.length || drop.size) undo.delete(it.uid);
     // Bills Plaid found, kept per bank and put together for the person
-    try { it.bills = B.plaidBills(await plaid.recurring(token)); } catch (e) { if (e.code === 'NETWORK') throw e; }
+    // (Never fails the update: the charges above are already in, and stopping here would bring them in again next time
+    // without matching transfers or telling anyone. The bills are asked for again on the next update.)
+    try { it.bills = B.plaidBills(await plaid.recurring(token)); } catch {}
     if (gone()) return { added };
+    B.useCats(s);
     s.plaidBills = Object.values(db.items).filter(x => x.uid === it.uid).flatMap(x => x.bills || []);
     it.cursor = r.cursor; it.syncedAt = Date.now();
     // a bank that warned its sign-in runs out soon (webhook) still updates until then, but keeps asking for Reconnect
@@ -334,8 +358,8 @@ async function syncItem(itemId) {
     saveDb();
     if (added) B.matchTransfers(s);
     saveDb();
-    await nudge(it.uid, before);
-    await headsUp(it.uid);
+    // The update itself worked: a notification that can't be sent is no reason to show the bank as broken
+    try { await nudge(it.uid, before); await headsUp(it.uid); } catch (e) { console.error(`Notifications after a bank update (${it.inst}):`, e.message); }
     return { added };
   } catch (e) {
     it.error = plaid.needsLogin(e.code) ? 'login' : e.message;
@@ -393,6 +417,17 @@ async function syncAll(uid) {
   }
   return { added, errors, banks };
 }
+// Banks whose last update is older than SYNC_HOURS (the app was off, or restarted before their turn). Ones waiting
+// for a sign-in are left for Reconnect.
+const START_SYNC = Math.max(0, +process.env.PLAID_START_SYNC_MS || 30e3);   // only the tests change it
+async function syncOverdue() {
+  const due = Object.entries(db.items).filter(([, it]) => it.error !== 'login' && Date.now() - (it.syncedAt || 0) > SYNC_HOURS * 3600e3);
+  for (const [id, it] of due) {
+    if (db.items[id] !== it) continue;
+    try { await syncItem(id); changed(householdOf(it.uid)); } catch (e) { console.error(`Bank sync (${it.inst}):`, e.message); changed([it.uid]); }
+  }
+  return due.length;
+}
 async function removeItem(uid, itemId) {
   const it = db.items[itemId]; if (!it || it.uid !== uid) bad('That bank isn’t connected.');
   try { await plaid.remove(plaid.open(it.token)); } catch (e) { if (e.code !== 'ITEM_NOT_FOUND' && e.code !== 'INVALID_ACCESS_TOKEN') throw e; }
@@ -401,7 +436,11 @@ async function removeItem(uid, itemId) {
   const s = stateOf(uid), ids = new Set(s.accounts.filter(a => a.item === itemId).map(a => a.id));
   for (const a of s.accounts) if (ids.has(a.id)) { a.disconnected = true; a.disconnectedOn = today(); delete a.carry; }
   // A pending charge would never post now. The ones nobody touched go, so a reconnect can't double them.
-  s.txns = s.txns.filter(t => !(ids.has(t.acct) && t.pending && !edited(t)));
+  const drop = new Set(s.txns.filter(t => ids.has(t.acct) && t.pending && !edited(t)).map(t => t.id));
+  s.txns = s.txns.filter(t => !drop.has(t.id));
+  // The other side of a transfer one of them matched stops being one (as when the bank takes a pending charge back)
+  B.useCats(s);
+  for (const t of s.txns) if (t.pair && drop.has(t.pair)) { delete t.pair; if (!t.set) t.c = B.pickCat(s, t.m, t.a > 0 ? 'income' : null); }
   delete db.items[itemId];
   s.plaidBills = Object.values(db.items).filter(x => x.uid === uid).flatMap(x => x.bills || []);
   undo.delete(uid);   // an Undo from before would bring back accounts that look connected to a bank that isn't
@@ -483,6 +522,7 @@ async function moveToSplitIt(uid, id) {
   const { result } = await splitItCall(uid, 'inbox_add', { title: text(B.baseName(t.m), 60), amount: amt, currency: cur, date: t.date, ref: t.id, note: 'From Budget it', from: 'Budget it' });
   const sc = result?.structuredContent || {};
   applyOp(uid, 'txn.inbox', { id: t.id, ref: typeof sc.ref === 'string' && sc.ref ? sc.ref : t.id }, true);
+  undo.delete(uid);   // it waits in Split it now: an Undo here would only forget that, and leave it there
   changed([uid]);
   return { msg: `Moved to Split it. Divide it there under To split, and only your share will count here` };
 }
@@ -506,7 +546,7 @@ async function checkSplitInbox(uid, force) {
     applyOp(uid, 'txn.inboxDone', { id: t.id, to }, true);
     countMyShare(uid, t.id, amt, share, to); n++;
   }
-  if (n) changed([uid]);
+  if (n) { undo.delete(uid); changed([uid]); }   // Split it has divided or dropped them: Undo can't take that back
   return n;
 }
 // The group names in Split it's list_groups answer, one a line. Split it 2.2 puts each name in quotes
@@ -782,7 +822,7 @@ function restoreBackup(buf, pass) {
   if (nextUsers) { const now = users.sessions || {}; users = nextUsers; users.sessions = {}; users.sessionsHashed = true;
     for (const [t, x] of Object.entries(now)) if (users.users[x.uid]) users.sessions[t] = x;
     saveUsers(); }
-  migrateShares(); flushDb();   // a backup from before 1.1 can share an account with "everyone": that's the people who are here now
+  migrateShares(); settleOldHistory(); flushDb();   // a backup from before 1.1 can share an account with "everyone": that's the people who are here now
   if (nextPush) { pushes = nextPush; pushes.subs = pushes.subs || {}; savePushes(); }
   if (files['push-keys.json']) { try { const k = JSON.parse(files['push-keys.json'].toString('utf8')); if (k.publicKey && k.privateJwk) { fs.writeFileSync(PUSH_KEYS_FILE, files['push-keys.json'], { mode: 0o600 }); pushKeys = push.loadKeys(PUSH_KEYS_FILE); } } catch {} }
   if (files['oauth.json']) fs.writeFileSync(path.join(DATA_DIR, 'oauth.json'), files['oauth.json'], { mode: 0o600 });
@@ -1293,6 +1333,7 @@ async function handle(req, res) {
     applyOp(uid, 'txn.sent', { id, to, ref }, true);
     // "Count only my share": the part housemates owe back stops counting as my spending
     const extra = mine ? countMyShare(uid, id, amt, myShareFrom(msg, said, { amount: amt, cur }), to) : '';
+    undo.delete(uid);   // the expense is in Split it now: an Undo here would only forget that it was sent
     changed([uid]);
     // A second tap (or a retry after a slow answer) finds it already there: Split it didn't add it twice, and neither does the budget
     const said1 = sc.duplicate === true ? `It’s already in Split it (${to}), so it wasn’t added twice` : msg.split(' paid by')[0].replace(/[.,]$/, '');
@@ -1543,6 +1584,7 @@ if (require.main === module) {
     try { claimLock(); } catch (e) { console.error('Couldn’t write data/server.lock, so laptop commands can’t reach the running app:', e.message); }
     process.on('exit', dropLock);
     migrateShares();
+    { const n = settleOldHistory(); if (n) console.log(`${n} older charge${n === 1 ? '' : 's'} from before a bank was connected no longer wait${n === 1 ? 's' : ''} in “New from your bank”.`); }
     if (!plaid.configured) console.log('Plaid isn’t set up, so banks can’t connect yet. Add PLAID_CLIENT_ID and PLAID_SECRET to budget-it.env (see README). CSV import and cash still work.');
     safetyCopy('start');
     const safely = (what, fn) => () => { try { fn(); } catch (e) { console.error(what + ':', e.message); } };
@@ -1556,6 +1598,9 @@ if (require.main === module) {
     setInterval(() => weeklyCheckIn().catch(e => console.error('Weekly check-in:', e.message)), 15 * 60e3);
     if (plaid.configured && plaid.webhook) pointBanksAtWebhook().catch(e => console.error('Bank webhook:', e.message));
     if (plaid.configured) setInterval(() => syncAll().then(r => r.errors.length && console.error('Bank sync:', r.errors.join(' '))).catch(e => console.error('Bank sync:', e.message)), SYNC_HOURS * 3600e3);
+    // The timer above starts over with every restart, so an update or a laptop that was off could push the next bank
+    // update a whole SYNC_HOURS out, again and again. Banks that are already overdue are updated shortly after the start.
+    if (plaid.configured) setTimeout(() => syncOverdue().catch(e => console.error('Bank sync:', e.message)), START_SYNC).unref?.();
     http.createServer((req, res) => handle(req, res).catch(e => {   // the log gets the path only, never a ?key=
       if (!e.status) console.error(e);
       if (!res.headersSent) { if (DISK_CODES.has(e.code)) { noteDisk(e, String(req.url).split('?')[0]); return send(res, 507, { error: diskMsg(e) }); }

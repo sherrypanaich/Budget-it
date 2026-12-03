@@ -105,8 +105,9 @@ module.exports = function makePlaid({ keyFile }) {
   // What an investment account holds. Banks without investments (or before you allow it) answer with an error, which is fine.
   // Bills and subscriptions Plaid found. Needs the Recurring Transactions product; without it Plaid says no, which is fine.
   const recurring = accessToken => call('/transactions/recurring/get', { access_token: accessToken, options: { include_personal_finance_category: true } });
-  // Point a bank that was connected before (or with another address) at this app's webhook. '' stops the messages.
-  const setWebhook = (accessToken, url) => call('/item/webhook/update', { access_token: accessToken, webhook: url });
+  // Point a bank that was connected before (or with another address) at this app's webhook. No address stops the
+  // messages: Plaid wants null for that, and answers an empty string with an error.
+  const setWebhook = (accessToken, url) => call('/item/webhook/update', { access_token: accessToken, webhook: url || null });
   const holdings = accessToken => call('/investments/holdings/get', { access_token: accessToken });
   // All changes since the cursor: { added, modified, removed, cursor }. Follows has_more for you.
   async function sync(accessToken, cursor, retried) {
@@ -125,21 +126,34 @@ module.exports = function makePlaid({ keyFile }) {
   // ---------- checking that a webhook really came from Plaid ----------
   // Plaid signs each message: the Plaid-Verification header is a JWT (ES256) whose key we ask Plaid for by its id, and it
   // carries the SHA-256 of the exact body and when it was sent. Anything that doesn't check out is ignored.
-  const keys = new Map();          // key id -> public key, or null for an id Plaid said it doesn't know
+  // key id -> { key, expires, at }. key is null for an id Plaid said it doesn't know, or whose key has expired.
+  const keys = new Map();
   let lookups = [];                // when we last asked Plaid for a key: a flood of made-up key ids can't make us ask it a lot
+  const KEY_RECHECK = 24 * 3600e3, KEY_UNKNOWN = 3600e3;   // Plaid retires keys now and then: a good one is asked for again after a day, an unknown id after an hour
   const b64json = part => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
   async function keyFor(kid) {
-    if (keys.has(kid)) { const k = keys.get(kid); if (!k || !k.expires || k.expires > Date.now()) return k && k.key; }
-    const now = Date.now(); lookups = lookups.filter(t => now - t < 10 * 60e3);
-    if (lookups.length >= 20) return null;
+    const now = Date.now(), had = keys.get(kid);
+    if (had) {
+      if (had.expires && had.expires <= now) return null;   // signed with a key Plaid has retired: never accepted
+      if (now - had.at < (had.key ? KEY_RECHECK : KEY_UNKNOWN)) return had.key;
+    }
+    lookups = lookups.filter(t => now - t < 10 * 60e3);
+    if (lookups.length >= 20) return had ? had.key : null;
     lookups.push(now);
-    let j; try { j = await call('/webhook_verification_key/get', { key_id: kid }); } catch (e) { if (e.code === 'NETWORK') throw e; keys.set(kid, null); return null; }
+    const keep = (key, expires) => { if (keys.size > 50) keys.clear(); keys.set(kid, { key, expires: expires || 0, at: now }); return key; };
+    let j;
+    try { j = await call('/webhook_verification_key/get', { key_id: kid }); }
+    catch (e) {
+      // Plaid couldn't be reached, is having a bad minute or says slow down: that says nothing about the key, so nothing
+      // is remembered and Plaid sends the message again. (Remembering "unknown" here would refuse every message until a restart.)
+      if (e.code === 'NETWORK' || e.status >= 500 || e.status === 429) { if (had && had.key) return had.key; throw e; }
+      return keep(null);
+    }
     const jwk = j.key || {};
-    if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.x || !jwk.y) { keys.set(kid, null); return null; }
-    const key = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y }, format: 'jwk' });
-    if (keys.size > 50) keys.clear();
-    keys.set(kid, { key, expires: jwk.expired_at ? jwk.expired_at * 1000 : 0 });
-    return key;
+    if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || !jwk.x || !jwk.y) return keep(null);
+    const expires = jwk.expired_at ? jwk.expired_at * 1000 : 0;
+    if (expires && expires <= now) return keep(null, expires);
+    return keep(crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y }, format: 'jwk' }), expires);
   }
   // -> true when this body, with this header, came from Plaid in the last 5 minutes.
   async function verifyWebhook(rawBody, header) {

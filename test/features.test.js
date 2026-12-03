@@ -27,6 +27,31 @@ test('a card payment is matched as a transfer, not spending', () => {
   assert.equal(B.matchTransfers(st), 0);   // running again changes nothing
 });
 
+test('a purchase on a card is never the sending side of a transfer', () => {
+  // $50 for dinner on the card, and a friend's $50 arriving in chequing two days later: spending and money in
+  const st = base({ accounts: ACCTS, txns: [
+    T(daysAgo(3), 'Pho Hoa', -50, 'dining', { id: 'dinner', acct: 'cc' }),
+    T(daysAgo(1), 'E-transfer from Mika', 50, 'income', { id: 'mika', acct: 'chk' }),
+    // moving money to savings still pairs
+    T(daysAgo(2), 'Transfer to savings', -200, 'shopping', { id: 'tosav', acct: 'chk' }),
+    T(daysAgo(2), 'Transfer from chequing', 200, 'income', { id: 'insav', acct: 'sav' })] });
+  assert.equal(B.matchTransfers(st), 1);
+  const by = id => st.txns.find(t => t.id === id);
+  assert.equal(by('dinner').c, 'dining'); assert.equal(by('dinner').pair, undefined);
+  assert.equal(by('mika').c, 'income'); assert.equal(by('tosav').pair, 'insav');
+});
+
+test('two deposits on one day are not a payday yet', () => {
+  // first pay at a new job, with a bonus the same day: nothing to tell the next payday from
+  const one = base({ accounts: ACCTS, txns: [T('2026-11-06', 'PAYROLL ACME 123', 2000, 'income'), T('2026-11-06', 'PAYROLL ACME 124', 500, 'income')] });
+  assert.equal(B.payday(one, '2026-11-09'), null);
+  assert.equal(B.safeToSpend(one, '2026-11-09'), null);
+  // pay that does repeat is still found next to it
+  const two = base({ accounts: ACCTS, txns: [...one.txns, T('2026-10-01', 'Side gig', 300, 'income'), T('2026-11-01', 'Side gig', 300, 'income')] });
+  const p = B.payday(two, '2026-11-09');
+  assert.equal(p.name, 'Side gig'); assert.equal(p.every, 'monthly'); assert.equal(p.next, '2026-12-01'); assert.ok(Number.isFinite(p.days));
+});
+
 test('payday twice a month and safe to spend', () => {
   const st = base({ accounts: ACCTS, txns: [
     T('2026-09-15', 'PAYROLL ACME 123', 2000, 'income'), T('2026-09-30', 'PAYROLL ACME 456', 2000, 'income'),

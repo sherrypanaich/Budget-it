@@ -445,8 +445,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         if (!st.length) return 'No budgets set yet. Set them in the app under Budgets.';
         const T = B.totals(s, ym);
         const rows = st.map(b => `${b.name}: ${$(b.spent)} of ${$(b.limit)}, ${b.left >= 0 ? $(b.left) + ' left' : $(-b.left) + ' OVER'}${b.perDay != null && b.left > 0 ? ` (${$(b.perDay)}/day)` : ''}${b.state === 'near' ? ' - nearly used up' : ''}`);
-        const bills = ym === B.ymOf(t) ? B.upcoming(s, t).filter(b => !b.paid).slice(0, 5).map(b => `${said(b.n)} ${$(b.a)} on ${b.due}`) : [];
-        return `${ym}: ${$(T.left)} left of ${$(T.limit)}. ${ym === B.ymOf(t) ? `About ${$(B.perDay(s, t))} a day for everyday spending.` : ''}\n\n${rows.join('\n')}${bills.length ? '\n\nBills still to come: ' + bills.join(', ') : ''}`;
+        const bills = ym === B.ymOf(t) ? B.upcoming(s, t).filter(b => !b.paid).slice(0, 5).map(b => `${said(b.n)} ${$(b.a)} on ${b.due}${b.late ? ' (late: not seen yet this month)' : ''}`) : [];
+        return `${ym}: ${$(T.left)} left of ${$(T.limit)}. ${ym === B.ymOf(t) ? `About ${$(B.perDay(s, t))} a day for everyday spending.` : ''}\n\n${rows.join('\n')}${bills.length ? '\n\nBills not paid yet: ' + bills.join(', ') : ''}`;
       } },
     { name: 'list_goals', title: 'Savings goals', annotations: { readOnlyHint: true },
       description: 'Savings goals with how much is saved and how much to put away each month to finish on time.',

@@ -58,7 +58,7 @@
         if (t.a >= 0 || t.split || !(amt > 0 && amt < -t.a)) return '';
         t.a = B.round2(t.a + amt); t.split = true; t.fresh = false;
         delete t.orig; delete t.norate;
-        const { receipt, pair, sentTo, sentRef, plaidId, ...rest } = t;
+        const { receipt, pair, sentTo, sentRef, inbox, changed, plaidId, ...rest } = t;
         s.txns.push({ ...rest, id: t.id + '-2', a: -amt, c: 'transfer', splitOf: t.id, set: true, owed: text(a.to, 60) || true, note: 'Owed back by housemates' + (a.to ? ' (' + text(a.to, 60) + ')' : '') });
         return `Only your share ($${(-t.a).toFixed(2)}) counts in your budget`;
       },
@@ -66,12 +66,16 @@
         const t = find(s, a.id);
         const amt = num(a.amount);
         if (t.a >= 0 || t.split) bad('Only one-off spending can be split.');
+        // Waiting in Split it for its whole amount: once it's divided there, your share is worked out from that amount.
+        // Split here first and that sum no longer fits, so nothing would be taken off and all of it would keep counting.
+        if (t.inbox) bad('This charge is waiting in Split it to be divided. Divide it there first, or remove it from To split.');
         if (!(amt > 0 && amt < -t.a)) bad(`Enter an amount between $0 and $${(-t.a).toFixed(2)}.`);
         okCat(a.c) || bad('Pick the second category.');
         t.a = B.round2(t.a + amt); t.split = true; t.fresh = false;
         delete t.orig; delete t.norate;   // split parts are in home money from here on
-        // The second part is its own line: it doesn't take the receipt, the transfer match or the Split it mark with it.
-        const { receipt, pair, sentTo, sentRef, plaidId, ...rest } = t;
+        // The second part is its own line: it doesn't take the receipt, the transfer match, the Split it marks or a
+        // "the bank changed this" note with it.
+        const { receipt, pair, sentTo, sentRef, inbox, changed, plaidId, ...rest } = t;
         s.txns.push({ ...rest, id: t.id + '-2', a: -amt, c: a.c, splitOf: t.id, set: true });
         return `Moved $${amt.toFixed(2)} to ${B.catName(a.c)}`;
       },
