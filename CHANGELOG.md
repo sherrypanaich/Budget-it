@@ -1,5 +1,34 @@
 # What's new in Budget it
 
+## v1.4.0 · December 3, 2026
+
+**Let your assistant check your charges, more categories, and split charges later.** Instead of going through new bank charges yourself, ask your AI assistant (Muse, Claude) to do it. And move a charge to Split it now, to divide between friends there later.
+
+### New
+- **Move to Split it, divide later.** On a charge, tap Move to Split it: it waits in Split it under To split until you divide it between friends or a group. Then only your share counts in your budget, and if you remove it there it's all yours again. Your assistant can do it too (`move_to_split_it`). Needs the matching Split it update.
+- `review_charges` checks many new charges in one go, each with its own decision: keep or change the category, make a rule for that place, add a note or #tags, or hide it from totals.
+- `split_charge` moves part of a charge into a second category.
+- **More categories, and smaller ones inside them.** New main categories: Personal care, Travel, Pets, Gifts & giving, Education, and Fees & interest. Inside the main ones: Coffee, Takeout & delivery and Bars (Dining out); Gas, Transit, Taxi & rideshare, Parking and Car care (Transport); Rent or mortgage, Utilities, Phone & internet, Insurance and Household (Home & bills); Clothes, Electronics and Online orders (Shopping); Streaming & apps, Movies & events and Hobbies (Fun); Pharmacy, Doctor & dental and Fitness (Health). Spending in a smaller one also counts in the main one, so a budget can be on Dining out as a whole or just on Coffee. Pick a main category and its smaller ones appear under it. You can add your own inside a main one too.
+- Bank charges land in the smaller categories where the bank says what they are (coffee shops, gas, rent, phone, streaming...), and your old charges stay where they are.
+- Your assistant can add categories (`add_category`), and its spending summary shows the smaller ones under each main one.
+
+### Improved
+- `new_charges` says why each category was picked (your rule, same as last time there, or only a guess) and what that place usually costs, flags possible double charges, unusually big charges and new subscriptions, and also answers as data.
+- After a restart, banks that missed their turn are updated within a minute. Before, every restart (an update, the laptop waking up) pushed the next scheduled bank update a full six hours out.
+
+### Fixed
+- **A new bank's older history no longer piles up in "New from your bank".** Plaid sends the last month first and up to two years of history on a later update, and all of that history was marked new: hundreds of old charges waiting to be checked one by one. Now only charges from the two weeks before the bank was connected, or newer, wait there. History that already piled up leaves the list when the app starts; the charges themselves stay, with their categories.
+- A bank update no longer fails, or shows the bank as broken, because the bills lookup or a phone notification didn't go through. Transfers in that update are matched as usual.
+- Bank webhooks: one bad answer from Plaid while its signing key was looked up made Budget it refuse every bank message until it was restarted. That answer is no longer remembered, and a message signed with a key Plaid has retired is refused.
+- A purchase on a credit card is no longer matched with an equal deposit in another account and counted as a transfer (dinner on the card, and a friend paying you the same amount back).
+- Home no longer shows "Invalid Date" and no amount per day when your only pay so far is two deposits on the same day.
+- A charge waiting in Split it can't be split into two categories here until it's divided there. Doing both left the whole amount counting in your budget.
+- An assistant's Undo can no longer take the Split it mark off a charge that Split it still has.
+- Disconnecting a bank while one of its pending charges was matched as a transfer: the other side stops being a transfer.
+- `budget_status` says when a bill is late instead of listing it as still to come.
+- With the new smaller categories: rent, utilities, phone and insurance are still left out of everyday spending (this week's number, the day-by-day chart, big-charge alerts, top places and budget nudges), like Home & bills itself. A budget on a smaller category is no longer counted twice in Plan your pay or the chart's budget line, and a coffee sent to Split it goes in as food.
+- On a phone browser with its address bar showing, the top of a sheet is no longer cut off. Long numbers in the Home and Activity tiles ($115,902.79) shrink to fit instead of running out of the tile, the tab bar keeps all four places on screen on narrow phones, and the "Can't reach Budget it" page has the new look.
+
 ## v1.3.1 · December 3, 2026
 
 **A security update.** Nothing looks different. Opening Budget it from your other apps is safer.

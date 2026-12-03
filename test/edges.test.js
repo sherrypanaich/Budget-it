@@ -80,7 +80,7 @@ test('ops: amounts that aren’t money and days that don’t exist', () => {
 
 test('ops: removing a category moves your own bills too, and a goal keeps its account’s balance in home money', () => {
   const s = blank(), O = ops();
-  O['cat.add'](s, { name: 'Pets' }); const id = s.cats[0].id;
+  O['cat.add'](s, { name: 'Kids' }); const id = s.cats[0].id;
   O['bill.add'](s, { n: 'Vet plan', amount: 30, d: 5, c: id });
   O['cat.delete'](s, { id, to: 'health' });
   assert.equal(s.myBills[0].c, 'health');

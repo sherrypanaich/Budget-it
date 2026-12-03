@@ -428,8 +428,11 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       inputSchema: { type: 'object', properties: { month: { type: 'string', description: MONTH_HELP } } },
       run(uid, a) {
         const s = h.stateOf(uid), t = h.today(), ym = ymArg(a.month, t), prev = B.prevYm(ym);
-        const lines = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id)).map(c => ({ c, now: B.spent(s, c.id, ym), was: B.spent(s, c.id, prev) })).filter(x => x.now || x.was)
-          .sort((x, y) => y.now - x.now).map(x => `${x.c.name}: ${$(x.now)} (${prev}: ${$(x.was)})`);
+        // Main categories, each with the smaller ones inside it (Coffee under Dining out) that had spending
+        const row = c => ({ c, now: B.spent(s, c.id, ym), was: B.spent(s, c.id, prev) });
+        const lines = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id) && !c.parent).map(row).filter(x => x.now || x.was)
+          .sort((x, y) => y.now - x.now).flatMap(x => [`${x.c.name}: ${$(x.now)} (${prev}: ${$(x.was)})`,
+            ...B.kids(x.c.id).map(k => row(B.CATS.find(c => c.id === k))).filter(y => y.now || y.was).sort((p, q) => q.now - p.now).map(y => `  - ${y.c.name}: ${$(y.now)} (${prev}: ${$(y.was)})`)]);
         const top = B.topMerchants(s, ym, 5).map(m => `${said(m.name)} ${$(m.total)} (${m.count} charge${m.count === 1 ? '' : 's'})`).join(', ');
         return `${ym}${ym === B.ymOf(t) ? ' so far' : ''}\nMoney in: ${$(B.moneyIn(s, ym))}\nMoney out: ${$(B.moneyOut(s, ym))} (transfers left out)\n\n${lines.join('\n') || 'No spending.'}${top ? '\n\nMost money went to: ' + top : ''}`;
       } },
@@ -442,8 +445,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         if (!st.length) return 'No budgets set yet. Set them in the app under Budgets.';
         const T = B.totals(s, ym);
         const rows = st.map(b => `${b.name}: ${$(b.spent)} of ${$(b.limit)}, ${b.left >= 0 ? $(b.left) + ' left' : $(-b.left) + ' OVER'}${b.perDay != null && b.left > 0 ? ` (${$(b.perDay)}/day)` : ''}${b.state === 'near' ? ' - nearly used up' : ''}`);
-        const bills = ym === B.ymOf(t) ? B.upcoming(s, t).filter(b => !b.paid).slice(0, 5).map(b => `${said(b.n)} ${$(b.a)} on ${b.due}`) : [];
-        return `${ym}: ${$(T.left)} left of ${$(T.limit)}. ${ym === B.ymOf(t) ? `About ${$(B.perDay(s, t))} a day for everyday spending.` : ''}\n\n${rows.join('\n')}${bills.length ? '\n\nBills still to come: ' + bills.join(', ') : ''}`;
+        const bills = ym === B.ymOf(t) ? B.upcoming(s, t).filter(b => !b.paid).slice(0, 5).map(b => `${said(b.n)} ${$(b.a)} on ${b.due}${b.late ? ' (late: not seen yet this month)' : ''}`) : [];
+        return `${ym}: ${$(T.left)} left of ${$(T.limit)}. ${ym === B.ymOf(t) ? `About ${$(B.perDay(s, t))} a day for everyday spending.` : ''}\n\n${rows.join('\n')}${bills.length ? '\n\nBills not paid yet: ' + bills.join(', ') : ''}`;
       } },
     { name: 'list_goals', title: 'Savings goals', annotations: { readOnlyHint: true },
       description: 'Savings goals with how much is saved and how much to put away each month to finish on time.',
@@ -552,7 +555,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const prior = []; let m = ym; for (let i = 0; i < 6; i++) { m = B.prevYm(m); if (s.txns.some(x => B.ymOf(x.date) === m)) prior.push(m); }
         const avg = f => prior.length ? prior.reduce((x, mm) => x + f(mm), 0) / prior.length : null;
         const out = B.moneyOut(s, ym), inc = B.moneyIn(s, ym), T = B.totals(s, ym), usual = avg(mm => B.moneyOut(s, mm));
-        const changes = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id)).map(c => ({ c, now: B.spent(s, c.id, ym), was: avg(mm => B.spent(s, c.id, mm)) }))
+        const changes = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id) && !c.parent).map(c => ({ c, now: B.spent(s, c.id, ym), was: avg(mm => B.spent(s, c.id, mm)) }))
           .filter(x => x.was > 20).map(x => ({ ...x, ch: (x.now - x.was) / x.was })).sort((x, y) => Math.abs(y.ch) - Math.abs(x.ch)).slice(0, 3);
         return `${ym}: money in ${$(inc)}, money out ${$(out)}, ${inc - out >= 0 ? 'kept ' + $(inc - out) : 'short ' + $(out - inc)}.` +
           (T.limit ? `\nBudgets: ${$(T.spent)} of ${$(T.limit)} (${T.left >= 0 ? $(T.left) + ' under' : $(-T.left) + ' over'}). Over: ${B.budgetStatus(s, ym, t).filter(b => b.state === 'over').map(b => b.name).join(', ') || 'none'}.` : '') +
@@ -605,7 +608,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), ym = B.ymOf(t);
-        const fresh = s.txns.filter(x => x.fresh && !x.other), over = B.budgetStatus(s, ym, t).filter(b => b.cat !== 'home' && b.state !== 'ok');
+        const fresh = s.txns.filter(x => x.fresh && !x.other), over = B.budgetStatus(s, ym, t).filter(b => !B.isHome(b.cat) && b.state !== 'ok');
         const al = B.alerts(s, t), soon = B.upcoming(s, t).filter(b => !b.paid && (b.late || b.days <= 3));
         const lines = [];
         if (fresh.length) lines.push(`${fresh.length} new charge${fresh.length === 1 ? '' : 's'} from the bank to check (new_charges lists them).`);
@@ -618,12 +621,30 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
           billsSoon: soon.map(b => ({ name: b.n, amount: b.a, due: b.due, late: !!b.late })), safe: safe ? safe.amount : null, currency: B.homeCur(s) } };
       } },
     { name: 'new_charges', title: 'New charges to check', annotations: { readOnlyHint: true },
-      description: 'Lists the charges that came in from the bank and haven’t been checked yet, with the category Budget it guessed. Each line starts with an id for check_charges.',
+      description: 'Lists the charges that came in from the bank and haven’t been checked yet, so you can go through them for the person. Each line starts with an id, then the date, place, amount and the category Budget it picked and why (the person’s rule, the same as last time at that place, or only a guess), what that place usually costs, and flags: possible double charge, much bigger than usual, a new subscription, pending. Decide each one with review_charges; ask the person about the flagged ones and the guesses you aren’t sure of.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
-        const list = h.stateOf(uid).txns.filter(x => x.fresh && !x.other).sort((x, y) => y.date.localeCompare(x.date));
-        if (!list.length) return 'No new charges to check.';
-        return list.map(x => `${x.id} | ${x.date} | ${said(x.m)} | ${$(x.a)} | guessed ${B.catName(x.c)}${x.pending ? ' | pending' : ''}`).join('\n');
+        const s = h.stateOf(uid), t = h.today(), list = s.txns.filter(x => x.fresh && !x.other).sort((x, y) => y.date.localeCompare(x.date));
+        if (!list.length) return { text: 'No new charges to check.', data: { currency: B.homeCur(s), charges: [] } };
+        const mine = s.txns.filter(x => !x.other && !x.hidden && x.a < 0), byName = new Map();
+        for (const x of mine) { const k = B.norm(x.m); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(x); }
+        const al = B.alerts(s, t), bigIds = new Set(al.filter(a => a.kind === 'big').map(a => a.id)), subs = al.filter(a => a.kind === 'newsub').map(a => B.norm(a.title.replace(/^New subscription:\s*/i, '')));
+        const day = d => new Date(d + 'T12:00:00').getTime() / 864e5;
+        const rows = list.map(x => {
+          const same = (byName.get(B.norm(x.m)) || []).filter(y => y !== x);
+          const why = B.ruleCat(s.rules, x.m) ? 'your rule' : x.set ? 'set by hand' : same.some(y => !y.fresh && y.c === x.c) ? 'same as last time here' : 'a guess';
+          const before = same.filter(y => !y.fresh).map(y => -y.a).sort((a, b) => a - b), usual = before.length >= 2 ? before[Math.floor(before.length / 2)] : null;
+          const flags = [];
+          if (same.some(y => y.a === x.a && Math.abs(day(y.date) - day(x.date)) <= 3)) flags.push('possible double charge');
+          if (bigIds.has(x.id)) flags.push('much bigger than usual');
+          if (subs.includes(B.norm(B.baseName(x.m)))) flags.push('new subscription');
+          if (x.pending) flags.push('pending');
+          if (x.changed) flags.push('the bank changed the amount');
+          return { id: x.id, date: x.date, name: x.m, amount: x.a, category: x.c, categoryName: B.catName(x.c), why, usual: usual == null ? null : B.round2(usual), flags };
+        });
+        const text = rows.map(r => `${r.id} | ${r.date} | ${said(r.name)} | ${$(r.amount)} | ${r.categoryName} (${r.why})${r.usual != null ? ` | usually ${$(r.usual)}` : ''}${r.flags.length ? ' | ' + r.flags.join(', ') : ''}`).join('\n') +
+          `\n\n${rows.length} to check, ${rows.filter(r => r.why === 'a guess').length} only guessed, ${rows.filter(r => r.flags.some(f => f !== 'pending')).length} flagged.`;
+        return { text, data: { currency: B.homeCur(s), charges: rows } };
       } },
     { name: 'check_charges', title: 'Check new charges', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Marks new charges as checked, like the Check button in the app. Give ids from new_charges (or all=true for every new charge), and a category to move them to if the guess was wrong; always=true also makes a rule for that place. Confirm with the user first.',
@@ -636,6 +657,51 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const bad = ids.filter(id => !fresh.some(x => x.id === id)); if (bad.length) throw new Error(`Not a new charge: ${bad.map(said).join(', ')}. Ids come from new_charges.`);
         for (const id of ids) h.applyOp(uid, 'review.done', { id, c, rule: !!a.always });
         return `Checked ${ids.length} charge${ids.length === 1 ? '' : 's'}${c ? ', in ' + B.catName(c) : ''}.${a.always && c ? ' Charges from the same place go there from now on.' : ''}`;
+      } },
+    { name: 'review_charges', title: 'Go through new charges', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Checks many new charges in one go, each with its own decision: keep or change the category, make a rule so that place always goes there, add a note or #tags, or hide it from totals (like a refund pair or a transfer the bank didn’t match). Ids come from new_charges. Show the person your plan (especially changed categories, flagged charges and hidden ones). Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { charges: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'object', properties: {
+        id: { type: 'string' }, category: { type: 'string', description: CAT_HELP + ' Leave out to keep it.' }, always: { type: 'boolean', description: 'Also make a rule for this place' },
+        note: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' } }, required: ['id'] } } }, required: ['charges'] },
+      run(uid, a) {
+        if (!Array.isArray(a.charges) || !a.charges.length) throw new Error('charges has to be a list like [{"id":"…","category":"groceries"}].');
+        const fresh = new Set(h.stateOf(uid).txns.filter(x => x.fresh && !x.other).map(x => x.id));
+        const plan = a.charges.map(c => { const id = String(c && c.id || ''); if (!fresh.has(id)) throw new Error(`Not a new charge: ${said(id)}. Ids come from new_charges.`);
+          const cat = c.category ? findCat(c.category) : undefined; if (c.category && !cat) throw new Error(`Unknown category ${said(c.category)}. ` + catList()); return { id, cat, c }; });
+        const moved = {}; let rules = 0, hidden = 0, noted = 0;
+        for (const { id, cat, c } of plan) {
+          const args = { id }; if (cat) args.c = cat; if (c.note !== undefined) { args.note = c.note; noted++; } if (c.tags !== undefined) args.tags = c.tags; if (c.hidden !== undefined) { args.hidden = !!c.hidden; if (c.hidden) hidden++; }
+          if (c.always && cat) { args.rule = true; rules++; }
+          if (Object.keys(args).length > 1) h.applyOp(uid, 'txn.update', args); else h.applyOp(uid, 'review.done', { id });
+          if (cat) moved[B.catName(cat)] = (moved[B.catName(cat)] || 0) + 1;
+        }
+        const left = h.stateOf(uid).txns.filter(x => x.fresh && !x.other).length;
+        return `Checked ${plan.length} charge${plan.length === 1 ? '' : 's'}.` + (Object.keys(moved).length ? ' Put in: ' + Object.entries(moved).map(([k, v]) => `${k} ${v}`).join(', ') + '.' : '') +
+          (rules ? ` ${rules} new rule${rules === 1 ? '' : 's'}.` : '') + (hidden ? ` ${hidden} hidden from totals.` : '') + (noted ? ` ${noted} with notes.` : '') + (left ? ` ${left} still to check.` : ' Nothing left to check.');
+      } },
+    { name: 'split_charge', title: 'Split a charge across two categories', annotations: { destructiveHint: false },
+      description: 'Moves part of one charge into a second category, like a Costco run that was part groceries and part home. Confirm the amounts with the user first.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'From new_charges or list_transactions' }, amount: { type: 'number', exclusiveMinimum: 0, description: 'How much goes to the second category. ' + AMOUNT }, category: { type: 'string', description: SPEND_HELP } }, required: ['id', 'amount', 'category'] },
+      run(uid, a) {
+        const c = findCat(a.category); if (!c || B.NOT_SPENDING.includes(c)) throw new Error('Split into a spending category. ' + catList(true));
+        const t = h.stateOf(uid).txns.find(x => x.id === String(a.id || '') && !x.other); if (!t) throw new Error('No transaction with that id.');
+        const msg = h.applyOp(uid, 'txn.split', { id: t.id, amount: amountArg(a.amount), c }).msg, s = h.stateOf(uid), n = s.txns.find(x => x.id === t.id);
+        return `${msg}. ${said(n.m)} is now ${money(-n.a, s)} in ${B.catName(n.c)} and ${money(amountArg(a.amount), s)} in ${B.catName(c)}.`;
+      } },
+    { name: 'move_to_split_it', title: 'Move a charge to Split it to divide later', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Sends a charge to Split it’s “To split” list, so the person (or you, with Split it’s own tools) can divide it between friends or a group there later. Once it’s divided, only the person’s share counts in Budget it. Works when Split it is linked in Budget it’s Settings. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'From new_charges or list_transactions' } }, required: ['id'] },
+      async run(uid, a) {
+        if (!h.moveToSplitIt || !h.splitItLinked(uid)) return 'Split it isn’t linked to Budget it yet. The person links it in Budget it, Settings, Split it.';
+        const r = await h.moveToSplitIt(uid, String(a.id || '')); return r.msg + '.';
+      } },
+    { name: 'add_category', title: 'Add a category', annotations: { destructiveHint: false },
+      description: 'Adds the person’s own category, as a main one or as a smaller one inside a main one (like "Lunch at work" inside Dining out, which then counts in Dining out too). Check the categories that already exist first: there are smaller ones built in, like Coffee, Gas, Rent or mortgage, Streaming & apps and Pharmacy. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' }, inside: { type: 'string', description: 'A main category to put it in. ' + SPEND_HELP + ' Leave out for a main category.' } }, required: ['name'] },
+      run(uid, a) {
+        let parent; if (a.inside) { parent = findCat(a.inside); if (!parent || B.NOT_SPENDING.includes(parent) || B.parentOf(parent)) throw new Error('inside has to be a main spending category. ' + catList(true)); }
+        h.applyOp(uid, 'cat.add', { name: a.name, parent }); const s = h.stateOf(uid), c = s.cats[s.cats.length - 1];
+        return `Added ${said(c.name)}${parent ? ` inside ${B.catName(parent)}` : ''}. Its id is ${c.id}.`;
       } },
     { name: 'edit_transaction', title: 'Note, tag or hide a transaction', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Changes one transaction (id from list_transactions): its name, a note, tags like japan-trip (replaces the tags; an empty list removes them), or hidden=true to leave it out of every total. Use set_category for its category. Confirm with the user first.',
@@ -683,7 +749,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       description: 'Sets the person’s take-home pay a month, used on Budgets to plan where it goes (0 goes back to using what came in last month). Confirm with the user first.',
       inputSchema: { type: 'object', properties: { amount: { type: 'number', minimum: 0, description: AMOUNT } }, required: ['amount'] },
       run(uid, a) { const v = amountArg(a.amount); if (!(v >= 0)) throw new Error('amount has to be 0 or more.'); h.applyOp(uid, 'income.set', { amount: v });
-        const s = h.stateOf(uid), planned = B.budgeted(s).reduce((x, c) => x + s.budgets[c], 0);
+        const s = h.stateOf(uid), planned = B.counted(s).reduce((x, c) => x + s.budgets[c], 0);
         return v ? `Take-home pay is ${money(v, s)} a month. Budgets plan ${money(planned, s)} of it.` : 'Cleared. Budgets plan from what came in last month.'; } },
     { name: 'update_balance', title: 'Update an account balance', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Sets today’s balance of an account kept by hand or imported from a CSV (bank accounts update by themselves). For a card or loan, give what is owed. Confirm with the user first.',
@@ -717,7 +783,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const months = []; let m = now; for (let i = 0; i < 24 && months.length < want; i++) { m = B.prevYm(m); if (s.txns.some(x => B.ymOf(x.date) === m)) months.push(m); }
         if (!months.length) return { text: 'No full month of spending in Budget it yet, so there’s nothing to plan from. Add a few weeks of spending or connect a bank first.', data: { categories: [] } };
         const FIXED = ['home', 'bills', 'utilities', 'housing', 'rent', 'insurance', 'debt'];
-        const cats = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id)).map(c => {
+        const cats = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id) && !c.parent).map(c => {
           const usual = months.reduce((x, mm) => x + B.spent(s, c.id, mm), 0) / months.length;
           const cut = FIXED.includes(c.id) ? 0 : trim;
           const plan = usual > 0 ? Math.ceil(usual * (1 - cut) / 10) * 10 : 0;
@@ -777,9 +843,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), ym = B.ymOf(t), d = B.dayOf(t), dim = B.daysIn(ym);
         const prior = []; let m = ym; for (let i = 0; i < 6; i++) { m = B.prevYm(m); if (s.txns.some(x => B.ymOf(x.date) === m)) prior.push(m); }
-        const soFar = mm => B.round2(-s.txns.filter(x => !x.other && !x.hidden && B.ymOf(x.date) === mm && +x.date.slice(8) <= d && x.a < 0 && !B.NOT_SPENDING.includes(x.c) && x.c !== 'home').reduce((y, x) => y + x.a, 0));
+        const soFar = mm => B.round2(-s.txns.filter(x => !x.other && !x.hidden && B.ymOf(x.date) === mm && +x.date.slice(8) <= d && x.a < 0 && B.everyday(x.c)).reduce((y, x) => y + x.a, 0));
         const now = soFar(ym), usual = prior.length ? B.round2(prior.reduce((x, mm) => x + soFar(mm), 0) / prior.length) : null;
-        const pace = B.budgetStatus(s, ym, t).filter(b => b.cat !== 'home').map(b => ({ ...b, end: B.round2(b.spent / d * dim) })).filter(b => b.end > b.limit).sort((x, y) => (y.end - y.limit) - (x.end - x.limit));
+        const pace = B.budgetStatus(s, ym, t).filter(b => !B.isHome(b.cat)).map(b => ({ ...b, end: B.round2(b.spent / d * dim) })).filter(b => b.end > b.limit).sort((x, y) => (y.end - y.limit) - (x.end - x.limit));
         const safe = B.safeToSpend(s, t);
         const text = `Day ${d} of ${dim}. Everyday spending so far: ${$(now)}` + (usual != null ? `, ${now > usual ? $(now - usual) + ' more' : $(usual - now) + ' less'} than by this day in a usual month (${$(usual)}).` : '.') +
           (pace.length ? '\nOn pace to go over: ' + pace.map(b => `${b.name} (${$(b.spent)} of ${$(b.limit)}, heading for ${$(b.end)})`).join('; ') + '.' : '\nNo budget is on pace to go over.') +

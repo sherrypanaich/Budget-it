@@ -5,22 +5,43 @@
 // Dates are 'YYYY-MM-DD' strings in the laptop's local time. A month is 'YYYY-MM'.
 (function (root) {
   'use strict';
+  // Top-level categories, then smaller ones inside them (parent). Spending in a smaller one also counts in the one
+  // it's inside, so a budget can sit on Dining out as a whole or just on Coffee.
   const BASE = [
-    { id: 'groceries', name: 'Groceries' }, { id: 'dining', name: 'Dining out' }, { id: 'transport', name: 'Transport' },
-    { id: 'home', name: 'Home & bills' }, { id: 'shopping', name: 'Shopping' }, { id: 'fun', name: 'Fun' },
-    { id: 'health', name: 'Health' }, { id: 'income', name: 'Income' }, { id: 'transfer', name: 'Transfer' }
+    { id: 'groceries', name: 'Groceries' },
+    { id: 'dining', name: 'Dining out' }, { id: 'coffee', name: 'Coffee', parent: 'dining' }, { id: 'delivery', name: 'Takeout & delivery', parent: 'dining' }, { id: 'bars', name: 'Bars', parent: 'dining' },
+    { id: 'transport', name: 'Transport' }, { id: 'gas', name: 'Gas', parent: 'transport' }, { id: 'transit', name: 'Transit', parent: 'transport' }, { id: 'rideshare', name: 'Taxi & rideshare', parent: 'transport' }, { id: 'parking', name: 'Parking', parent: 'transport' }, { id: 'carcare', name: 'Car care', parent: 'transport' },
+    { id: 'home', name: 'Home & bills' }, { id: 'rent', name: 'Rent or mortgage', parent: 'home' }, { id: 'utilities', name: 'Utilities', parent: 'home' }, { id: 'phone', name: 'Phone & internet', parent: 'home' }, { id: 'insurance', name: 'Insurance', parent: 'home' }, { id: 'household', name: 'Household', parent: 'home' },
+    { id: 'shopping', name: 'Shopping' }, { id: 'clothes', name: 'Clothes', parent: 'shopping' }, { id: 'electronics', name: 'Electronics', parent: 'shopping' }, { id: 'online', name: 'Online orders', parent: 'shopping' },
+    { id: 'fun', name: 'Fun' }, { id: 'subs', name: 'Streaming & apps', parent: 'fun' }, { id: 'events', name: 'Movies & events', parent: 'fun' }, { id: 'hobbies', name: 'Hobbies', parent: 'fun' },
+    { id: 'health', name: 'Health' }, { id: 'pharmacy', name: 'Pharmacy', parent: 'health' }, { id: 'doctor', name: 'Doctor & dental', parent: 'health' }, { id: 'fitness', name: 'Fitness', parent: 'health' },
+    { id: 'personal', name: 'Personal care' }, { id: 'travel', name: 'Travel' }, { id: 'pets', name: 'Pets' }, { id: 'gifts', name: 'Gifts & giving' }, { id: 'education', name: 'Education' }, { id: 'fees', name: 'Fees & interest' },
+    { id: 'income', name: 'Income' }, { id: 'transfer', name: 'Transfer' }
   ];
   const CATS = BASE.map(c => ({ ...c })), CAT_IDS = CATS.map(c => c.id);
   // Each person can rename categories and add their own (st.catNames, st.cats). Call this with their state before
   // anything else: it fills CATS and CAT_IDS in place, so code holding those arrays sees the person's list.
   function useCats(st) {
     const names = (st && st.catNames) || {}, extra = ((st && st.cats) || []).filter(c => c && c.id && !BASE.some(b => b.id === c.id));
-    const out = BASE.filter(c => !NOT_SPENDING.includes(c.id)).map(c => ({ ...c, name: names[c.id] || c.name }))
-      .concat(extra.map(c => ({ id: c.id, name: c.name, icon: c.icon || 'star', color: c.color || '--c5', custom: true })))
-      .concat(BASE.filter(c => NOT_SPENDING.includes(c.id)).map(c => ({ ...c })));
-    CATS.length = 0; CATS.push(...out); CAT_IDS.length = 0; CAT_IDS.push(...out.map(c => c.id));
+    const top = BASE.filter(c => !NOT_SPENDING.includes(c.id) && !c.parent), mineX = extra.map(c => ({ id: c.id, name: c.name, icon: c.icon || 'star', color: c.color || '--c5', custom: true, ...(c.parent ? { parent: c.parent } : {}) }));
+    const kidsOf = id => BASE.filter(c => c.parent === id).map(c => ({ ...c, name: names[c.id] || c.name })).concat(mineX.filter(c => c.parent === id));
+    const out = [];
+    for (const c of top) out.push({ ...c, name: names[c.id] || c.name }, ...kidsOf(c.id));
+    for (const c of mineX.filter(c => !c.parent || !top.some(t => t.id === c.parent))) { const { parent, ...x } = c; out.push(x, ...mineX.filter(k => k.parent === c.id)); }
+    out.push(...BASE.filter(c => NOT_SPENDING.includes(c.id)).map(c => ({ ...c })));
+    const seen = new Set(); const uniq = out.filter(c => !seen.has(c.id) && seen.add(c.id));
+    CATS.length = 0; CATS.push(...uniq); CAT_IDS.length = 0; CAT_IDS.push(...uniq.map(c => c.id));
     return CATS;
   }
+  // The category a smaller one is inside (or itself), and the smaller ones inside a category
+  const parentOf = id => (CATS.find(c => c.id === id) || {}).parent || null;
+  const topOf = id => parentOf(id) || id;
+  const kids = id => CATS.filter(c => c.parent === id).map(c => c.id);
+  const groupOf = id => [id, ...kids(id)];
+  // Home & bills and the smaller ones inside it (rent, utilities, phone...) are fixed costs. Everyday spending is
+  // everything else that is spending: the weekly number, the day-by-day chart, alerts and top places leave the rest out.
+  const isHome = id => topOf(id) === 'home';
+  const everyday = id => !isHome(id) && !NOT_SPENDING.includes(id);
   // Not everyday spending: kept out of budgets' "left to spend", the per-day amount and the chart.
   const NOT_SPENDING = ['income', 'transfer'];
   const catName = id => (CATS.find(c => c.id === id) || { name: 'Other' }).name;
@@ -53,8 +74,8 @@
   // Only your own transactions count toward your budgets. Accounts someone shared with you are view only.
   const mine = st => (st.txns || []).filter(t => !t.other && !t.hidden);
   function spent(st, cat, ym) {
-    let s = 0;
-    for (const t of mine(st)) if (t.c === cat && ymOf(t.date) === ym) s -= t.a;
+    let s = 0; const g = groupOf(cat);
+    for (const t of mine(st)) if (g.includes(t.c) && ymOf(t.date) === ym) s -= t.a;
     return round2(s);
   }
   // spent() for many categories and months at once (the Trends page): one pass instead of one per category and month.
@@ -62,7 +83,7 @@
   function spentBy(st) {
     const m = new Map();
     for (const t of mine(st)) { const k = t.c + '|' + ymOf(t.date); m.set(k, (m.get(k) || 0) - t.a); }
-    return (cat, ym) => round2(m.get(cat + '|' + ym) || 0);
+    return (cat, ym) => round2(groupOf(cat).reduce((x, c) => x + (m.get(c + '|' + ym) || 0), 0));
   }
   // A budget's limit this month: the monthly amount, plus last month's leftover when rollover is on.
   function limit(st, cat, ym) {
@@ -75,18 +96,20 @@
     return round2(Math.max(0, b + (left > 0 ? (roll ? left : 0) : (carry ? left : 0))));
   }
   const budgeted = st => Object.keys(st.budgets || {}).filter(c => (st.budgets[c] || 0) > 0);
+  // The budgets that add up to the total: a smaller one inside a category that has its own budget is already in it
+  const counted = st => { const ids = budgeted(st); return ids.filter(c => !(parentOf(c) && ids.includes(parentOf(c)))); };
   function totals(st, ym) {
-    const ids = budgeted(st);
+    const ids = counted(st);
     const lim = round2(ids.reduce((s, c) => s + limit(st, c, ym), 0)), sp = round2(ids.reduce((s, c) => s + spent(st, c, ym), 0));
     return { limit: lim, spent: sp, left: round2(lim - sp) };
   }
   // Per day for the rest of the month, leaving out home & bills (fixed costs that are already planned).
   function perDay(st, today) {
     const ym = ymOf(today), left = daysIn(ym) - dayOf(today) + 1;
-    const ids = budgeted(st).filter(c => c !== 'home');
+    const ids = counted(st).filter(c => topOf(c) !== 'home');
     const free = ids.reduce((s, c) => s + Math.max(0, limit(st, c, ym) - spent(st, c, ym)), 0);
     // Bills still to come this month in those budgets (Netflix in Fun) are set aside first.
-    const later = upcoming(st, today).filter(b => !b.paid && !b.late && ids.includes(b.c) && ymOf(b.due) === ym).reduce((s, b) => s + b.a, 0);
+    const later = upcoming(st, today).filter(b => !b.paid && !b.late && (ids.includes(b.c) || ids.includes(parentOf(b.c))) && ymOf(b.due) === ym).reduce((s, b) => s + b.a, 0);
     return round2(Math.max(0, free - later) / left);
   }
   const moneyOut = (st, ym) => round2(-mine(st).filter(t => ymOf(t.date) === ym && t.a < 0 && t.c !== 'transfer').reduce((s, t) => s + t.a, 0));
@@ -101,7 +124,7 @@
     const left = ymOf(today) === ym ? daysIn(ym) - dayOf(today) + 1 : 0;
     return budgeted(st).map(c => {
       const l = limit(st, c, ym), s = spent(st, c, ym);
-      return { cat: c, name: catName(c), limit: l, spent: s, left: round2(l - s), perDay: left && c !== 'home' ? round2(Math.max(0, l - s) / left) : null, state: budgetState(st, c, ym), rollover: !!(st.rollover || {})[c] };
+      return { cat: c, name: catName(c), limit: l, spent: s, left: round2(l - s), perDay: left && topOf(c) !== 'home' ? round2(Math.max(0, l - s) / left) : null, state: budgetState(st, c, ym), rollover: !!(st.rollover || {})[c] };
     });
   }
 
@@ -123,7 +146,29 @@
     return r ? r.cat : null;
   }
   const GUESS = [
-    [/\b(coffee|starbucks|tim hortons|tims|latte|cafe|café|second cup)\b/i, 'dining'],
+    [/\b(coffee|starbucks|tim hortons|tims|latte|cafe|café|second cup)\b/i, 'coffee'],
+    [/\b(uber eats|doordash|skip ?the ?dishes|takeout)\b/i, 'delivery'],
+    [/\b(lcbo|beer store|saq|bar|pub|brewery|wine)\b/i, 'bars'],
+    [/\b(shell|esso|petro[- ]?canada|ultramar|pioneer|gas station)\b/i, 'gas'],
+    [/\b(presto|ttc|go transit|transit|oc transpo|stm|translink|bus)\b/i, 'transit'],
+    [/\b(uber|lyft|taxi|beck)\b/i, 'rideshare'],
+    [/\b(parking|impark|green p|honk)\b/i, 'parking'],
+    [/\b(netflix|spotify|disney|crave|apple\.com|icloud|youtube premium|prime video)\b/i, 'subs'],
+    [/\b(movie|cineplex|concert|ticketmaster)\b/i, 'events'],
+    [/\b(pharmacy|shoppers drug|rexall|drug mart)\b/i, 'pharmacy'],
+    [/\b(gym|goodlife|fitness|yoga|climbing)\b/i, 'fitness'],
+    [/\b(doctor|dentist|dental|clinic|physio|optometr)\b/i, 'doctor'],
+    [/\b(hydro|enbridge|utilities|water bill)\b/i, 'utilities'],
+    [/\b(rogers|bell|telus|fido|koodo|freedom mobile|virgin plus|internet)\b/i, 'phone'],
+    [/\b(insurance|intact|aviva|td insurance)\b/i, 'insurance'],
+    [/\b(rent|mortgage)\b/i, 'rent'],
+    [/\b(airbnb|expedia|air canada|westjet|porter|hotel|booking\.com)\b/i, 'travel'],
+    [/\b(petsmart|pet valu|vet|veterinary)\b/i, 'pets'],
+    [/\b(salon|barber|spa|sephora)\b/i, 'personal'],
+    [/\b(winners|h&m|hm|uniqlo|zara|old navy|gap)\b/i, 'clothes'],
+    [/\b(best buy|apple store|memory express)\b/i, 'electronics'],
+    [/\b(amazon|temu|shein|aliexpress)\b/i, 'online'],
+    [/\b(fee|interest charge|nsf)\b/i, 'fees'],
     [/\b(lunch|dinner|breakfast|pizza|sushi|burger|restaurant|uber eats|doordash|skip ?the ?dishes|takeout|mcdonald'?s|subway|a&w|izakaya)\b/i, 'dining'],
     [/\b(grocer(y|ies)?|loblaws|costco|no frills|metro|sobeys|freshco|food basics|farm boy|walmart supercentre|market|safeway|whole foods|t&t)\b/i, 'groceries'],
     [/\b(gas|shell|esso|petro|presto|uber|lyft|taxi|bus|transit|parking|go transit|ttc)\b/i, 'transport'],
@@ -139,12 +184,25 @@
   function plaidCat(pfc, name, amount) {
     const p = (pfc && pfc.primary) || '', d = (pfc && pfc.detailed) || '';
     if (/GROCERIES/.test(d)) return 'groceries';
+    const DETAIL = { FOOD_AND_DRINK_COFFEE: 'coffee', FOOD_AND_DRINK_BEER_WINE_AND_LIQUOR: 'bars', TRANSPORTATION_GAS: 'gas', TRANSPORTATION_PUBLIC_TRANSIT: 'transit',
+      TRANSPORTATION_TAXIS_AND_RIDE_SHARES: 'rideshare', TRANSPORTATION_PARKING: 'parking', TRANSPORTATION_TOLLS: 'transport', GENERAL_SERVICES_AUTOMOTIVE: 'carcare',
+      RENT_AND_UTILITIES_RENT: 'rent', LOAN_PAYMENTS_MORTGAGE_PAYMENT: 'rent', RENT_AND_UTILITIES_GAS_AND_ELECTRICITY: 'utilities', RENT_AND_UTILITIES_WATER: 'utilities', RENT_AND_UTILITIES_SEWAGE_AND_WASTE_MANAGEMENT: 'utilities',
+      RENT_AND_UTILITIES_TELEPHONE: 'phone', RENT_AND_UTILITIES_INTERNET_AND_CABLE: 'phone', GENERAL_SERVICES_INSURANCE: 'insurance',
+      GENERAL_MERCHANDISE_CLOTHING_AND_ACCESSORIES: 'clothes', GENERAL_MERCHANDISE_ELECTRONICS: 'electronics', GENERAL_MERCHANDISE_ONLINE_MARKETPLACES: 'online',
+      GENERAL_MERCHANDISE_PET_SUPPLIES: 'pets', GENERAL_MERCHANDISE_GIFTS_AND_NOVELTIES: 'gifts', GOVERNMENT_AND_NON_PROFIT_DONATIONS: 'gifts', GENERAL_SERVICES_EDUCATION: 'education',
+      ENTERTAINMENT_TV_AND_MOVIES: 'subs', ENTERTAINMENT_MUSIC_AND_AUDIO: 'subs', ENTERTAINMENT_SPORTING_EVENTS_AMUSEMENT_PARKS_AND_MUSEUMS: 'events',
+      MEDICAL_PHARMACIES_AND_SUPPLEMENTS: 'pharmacy', MEDICAL_DENTAL_CARE: 'doctor', MEDICAL_PRIMARY_CARE: 'doctor', MEDICAL_EYE_CARE: 'doctor', PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS: 'fitness',
+      HOME_IMPROVEMENT_HARDWARE: 'household', HOME_IMPROVEMENT_FURNITURE: 'household', BANK_FEES_INTEREST_CHARGE: 'fees', LOAN_PAYMENTS_CREDIT_CARD_PAYMENT: 'transfer' };
+    if (DETAIL[d]) return DETAIL[d];
+    if (p === 'TRAVEL') return 'travel';
+    if (p === 'PERSONAL_CARE') return 'personal';
+    if (p === 'BANK_FEES') return 'fees';
     if (p === 'FOOD_AND_DRINK') return 'dining';
-    if (p === 'TRANSPORTATION' || p === 'TRAVEL') return 'transport';
+    if (p === 'TRANSPORTATION') return 'transport';
     if (p === 'RENT_AND_UTILITIES' || p === 'HOME_IMPROVEMENT' || p === 'LOAN_PAYMENTS' && !/CREDIT_CARD/.test(d)) return 'home';
     if (p === 'GENERAL_MERCHANDISE') return 'shopping';
     if (p === 'ENTERTAINMENT') return 'fun';
-    if (p === 'MEDICAL' || p === 'PERSONAL_CARE') return 'health';
+    if (p === 'MEDICAL') return 'health';
     if (p === 'INCOME') return 'income';
     if (p === 'TRANSFER_IN' || p === 'TRANSFER_OUT' || /CREDIT_CARD/.test(d)) return 'transfer';
     return guessCat(name) || (amount > 0 ? 'income' : 'shopping');
@@ -169,12 +227,15 @@
   // Charges you put in a category yourself are left alone. Returns how many pairs it found.
   function matchTransfers(st) {
     const own = new Set((st.accounts || []).filter(a => !a.other).map(a => a.id));
+    // Money going out on a credit card is a purchase, never the sending side of a transfer: a $50 dinner on the card
+    // and a friend's $50 arriving in chequing the same week are spending and money in, not one transfer.
+    const card = new Set((st.accounts || []).filter(a => a.type === 'Credit card').map(a => a.id));
     const since = ymd(new Date(Date.now() - 150 * 864e5));
     const pool = mine(st).filter(t => own.has(t.acct) && !t.pair && !t.set && !t.split && !t.splitOf && t.date >= since && t.a !== 0);
     const ins = pool.filter(t => t.a > 0);
     let n = 0;
     for (const t of pool) {
-      if (t.a >= 0 || t.pair) continue;
+      if (t.a >= 0 || t.pair || card.has(t.acct)) continue;
       const days = d => Math.abs(new Date(d + 'T12:00:00') - new Date(t.date + 'T12:00:00')) / 864e5;
       const u = ins.find(x => !x.pair && x.acct !== t.acct && Math.abs(x.a + t.a) < 0.005 && days(x.date) <= 4);
       if (!u) continue;
@@ -188,7 +249,9 @@
   function payday(st, today) {
     const since = ymd(new Date(new Date(today + 'T12:00:00').getTime() - 100 * 864e5)), by = new Map();
     for (const t of mine(st)) if (t.c === 'income' && t.a >= 100 && t.date >= since && t.date <= today) { const k = norm(t.m); if (!by.has(k)) by.set(k, []); by.get(k).push(t); }
-    let list = null; for (const l of by.values()) if (l.length >= 2 && (!list || l.reduce((s, t) => s + t.a, 0) > list.reduce((s, t) => s + t.a, 0))) list = l;
+    // Pay that repeats has landed on at least two different days: two deposits on one day (pay and a bonus) say nothing about when the next one comes
+    const repeats = l => new Set(l.map(t => t.date)).size >= 2;
+    let list = null; for (const l of by.values()) if (repeats(l) && (!list || l.reduce((s, t) => s + t.a, 0) > list.reduce((s, t) => s + t.a, 0))) list = l;
     if (!list) return null;
     list.sort((a, b) => a.date.localeCompare(b.date));
     const dates = [...new Set(list.map(t => t.date))], amount = round2(list.reduce((s, t) => s + t.a, 0) / list.length);
@@ -404,7 +467,7 @@
   // Everyday spending in the last 7 days, and in a usual week (the 8 weeks before).
   function week(st, today) {
     const T = new Date(today + 'T12:00:00').getTime(), back = n => ymd(new Date(T - n * 864e5));
-    const every = (from, to) => round2(mine(st).filter(t => t.date > from && t.date <= to && t.a < 0 && !['home', 'transfer', 'income'].includes(t.c)).reduce((s, t) => s - t.a, 0));
+    const every = (from, to) => round2(mine(st).filter(t => t.date > from && t.date <= to && t.a < 0 && everyday(t.c)).reduce((s, t) => s - t.a, 0));
     const spentNow = every(back(7), today), first = mine(st).reduce((m, t) => t.date < m ? t.date : m, today);
     const weeks = Math.min(8, Math.floor((T - new Date(first + 'T12:00:00').getTime()) / (7 * 864e5)) - 1);
     const usual = weeks > 0 ? round2(every(back(7 * (weeks + 1)), back(7)) / weeks) : null;
@@ -420,7 +483,7 @@
     const byName = new Map();   // every charge by name, once, instead of a pass over everything for each one
     for (const x of list) if (x.a < 0) { const k = norm(x.m); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(x); }
     for (const t of list) {
-      if (t.a >= 0 || t.date < back(3) || ['home', 'transfer', 'income'].includes(t.c) || t.manual) continue;
+      if (t.a >= 0 || t.date < back(3) || !everyday(t.c) || t.manual) continue;
       const k = norm(t.m), before = (byName.get(k) || []).filter(x => x !== t && x.date < t.date).map(x => -x.a).sort((a, b) => a - b);
       const usual = before.length >= 2 ? before[Math.floor(before.length / 2)] : null;
       if (-t.a >= 150 && (usual ? -t.a > usual * 3 : -t.a >= 400)) out.push({ key: 'big:' + t.id, kind: 'big', id: t.id, title: `${fmt(t.a)} at ${baseName(t.m)}`, body: usual ? `About ${Math.round(-t.a / usual)} times what it usually is. Was this you?` : 'A bigger charge than usual. Was this you?' });
@@ -456,7 +519,7 @@
   function topMerchants(st, ym, n = 3) {
     const m = new Map();
     for (const t of mine(st)) {
-      if (ymOf(t.date) !== ym || t.a >= 0 || ['home', 'transfer', 'income'].includes(t.c)) continue;
+      if (ymOf(t.date) !== ym || t.a >= 0 || !everyday(t.c)) continue;
       const k = baseName(t.m), x = m.get(k) || { name: k, total: 0, count: 0, cat: t.c };
       x.total = round2(x.total - t.a); x.count++; m.set(k, x);
     }
@@ -539,7 +602,7 @@
     for (const t of list) if (t.c === 'income') earned += t.a;
     for (const t of out) {
       spentAll -= t.a; byCat[t.c] = (byCat[t.c] || 0) - t.a; byMonth[ymOf(t.date)] = (byMonth[ymOf(t.date)] || 0) - t.a;
-      if (!['home', 'income'].includes(t.c)) { const k = baseName(t.m), x = byPlace.get(k) || { name: k, total: 0, count: 0, cat: t.c }; x.total -= t.a; x.count++; byPlace.set(k, x); }
+      if (!isHome(t.c) && t.c !== 'income') { const k = baseName(t.m), x = byPlace.get(k) || { name: k, total: 0, count: 0, cat: t.c }; x.total -= t.a; x.count++; byPlace.set(k, x); }
     }
     const cats = Object.entries(byCat).map(([c, v]) => ({ cat: c, name: catName(c), spent: round2(v) })).sort((a, b) => b.spent - a.spent);
     const months = Object.entries(byMonth).map(([ym, v]) => ({ ym, spent: round2(v) })).sort((a, b) => a.ym.localeCompare(b.ym));
@@ -567,7 +630,7 @@
     if (t.orig) { t.a = t.orig.a; delete t.orig; delete t.norate; }
     return convertTxn(st, t, cur);
   }
-  const api = { CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
+  const api = { parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Budget = api;

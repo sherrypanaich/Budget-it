@@ -27,6 +27,46 @@ test('a card payment is matched as a transfer, not spending', () => {
   assert.equal(B.matchTransfers(st), 0);   // running again changes nothing
 });
 
+test('a purchase on a card is never the sending side of a transfer', () => {
+  // $50 for dinner on the card, and a friend's $50 arriving in chequing two days later: spending and money in
+  const st = base({ accounts: ACCTS, txns: [
+    T(daysAgo(3), 'Pho Hoa', -50, 'dining', { id: 'dinner', acct: 'cc' }),
+    T(daysAgo(1), 'E-transfer from Mika', 50, 'income', { id: 'mika', acct: 'chk' }),
+    // moving money to savings still pairs
+    T(daysAgo(2), 'Transfer to savings', -200, 'shopping', { id: 'tosav', acct: 'chk' }),
+    T(daysAgo(2), 'Transfer from chequing', 200, 'income', { id: 'insav', acct: 'sav' })] });
+  assert.equal(B.matchTransfers(st), 1);
+  const by = id => st.txns.find(t => t.id === id);
+  assert.equal(by('dinner').c, 'dining'); assert.equal(by('dinner').pair, undefined);
+  assert.equal(by('mika').c, 'income'); assert.equal(by('tosav').pair, 'insav');
+});
+
+test('the smaller categories inside Home & bills are fixed costs too, left out of everyday spending', () => {
+  const today = '2026-11-09';
+  const st = base({ accounts: ACCTS, budgets: { dining: 200, coffee: 40, home: 1900, rent: 1650 }, txns: [
+    T('2026-11-08', 'Maple Property Mgmt', -1650, 'rent'), T('2026-11-06', 'Toronto Hydro', -91, 'utilities'),
+    T('2026-11-07', 'Loblaws', -80, 'groceries'), T('2026-11-08', 'Starbucks', -6, 'coffee')] });
+  assert.equal(B.isHome('rent'), true); assert.equal(B.isHome('home'), true); assert.equal(B.isHome('coffee'), false);
+  assert.equal(B.everyday('coffee'), true); assert.equal(B.everyday('utilities'), false); assert.equal(B.everyday('transfer'), false);
+  assert.equal(B.week(st, today).spent, 86, 'rent and hydro are not everyday spending');
+  assert.deepEqual(B.topMerchants(st, '2026-11', 5).map(m => m.name), ['Loblaws', 'Starbucks']);
+  assert.ok(!B.alerts(st, today).some(a => a.kind === 'big'), 'rent is not an unusually big charge');
+  // a budget on Coffee is already inside the one on Dining out, and Rent inside Home & bills
+  assert.deepEqual(B.counted(st).sort(), ['dining', 'home']);
+  assert.equal(B.totals(st, '2026-11').limit, 2100);
+});
+
+test('two deposits on one day are not a payday yet', () => {
+  // first pay at a new job, with a bonus the same day: nothing to tell the next payday from
+  const one = base({ accounts: ACCTS, txns: [T('2026-11-06', 'PAYROLL ACME 123', 2000, 'income'), T('2026-11-06', 'PAYROLL ACME 124', 500, 'income')] });
+  assert.equal(B.payday(one, '2026-11-09'), null);
+  assert.equal(B.safeToSpend(one, '2026-11-09'), null);
+  // pay that does repeat is still found next to it
+  const two = base({ accounts: ACCTS, txns: [...one.txns, T('2026-10-01', 'Side gig', 300, 'income'), T('2026-11-01', 'Side gig', 300, 'income')] });
+  const p = B.payday(two, '2026-11-09');
+  assert.equal(p.name, 'Side gig'); assert.equal(p.every, 'monthly'); assert.equal(p.next, '2026-12-01'); assert.ok(Number.isFinite(p.days));
+});
+
 test('payday twice a month and safe to spend', () => {
   const st = base({ accounts: ACCTS, txns: [
     T('2026-09-15', 'PAYROLL ACME 123', 2000, 'income'), T('2026-09-30', 'PAYROLL ACME 456', 2000, 'income'),
@@ -78,10 +118,10 @@ test('bills you add, monthly and yearly', () => {
 test('custom categories: add, rename, use, delete', () => {
   const st = base({ txns: [T('2026-11-02', 'Pet Valu', -45, 'shopping', { id: 'p' })] });
   const O = ops(); B.useCats(st);
-  O['cat.add'](st, { name: 'Pets', icon: 'paw' });
+  O['cat.add'](st, { name: 'Kids', icon: 'paw' });
   const pets = st.cats[0];
-  assert.ok(B.CAT_IDS.includes(pets.id)); assert.equal(B.catName(pets.id), 'Pets');
-  assert.throws(() => O['cat.add'](st, { name: 'pets' }), /already/);
+  assert.ok(B.CAT_IDS.includes(pets.id)); assert.equal(B.catName(pets.id), 'Kids');
+  assert.throws(() => O['cat.add'](st, { name: 'kids' }), /already/);
   O['cat.update'](st, { id: 'fun', name: 'Going out' });
   assert.equal(B.catName('fun'), 'Going out');
   O['txn.update'](st, { id: 'p', c: pets.id });
@@ -90,6 +130,20 @@ test('custom categories: add, rename, use, delete', () => {
   O['cat.delete'](st, { id: pets.id, to: 'shopping' });
   assert.equal(st.txns[0].c, 'shopping'); assert.ok(!B.CAT_IDS.includes(pets.id));
   assert.throws(() => O['cat.delete'](st, { id: 'groceries' }));
+});
+
+test('smaller categories count in the one they are inside, and budgets on both are not counted twice', () => {
+  const st = base({ budgets: { dining: 300, coffee: 40 }, txns: [T('2026-11-02', 'Tims', -5, 'coffee'), T('2026-11-03', 'Sushi', -60, 'dining'), T('2026-11-04', 'Uber Eats', -25, 'delivery')] });
+  B.useCats(st);
+  assert.equal(B.parentOf('coffee'), 'dining'); assert.deepEqual(B.kids('dining'), ['coffee', 'delivery', 'bars']);
+  assert.equal(B.spent(st, 'dining', '2026-11'), 90); assert.equal(B.spent(st, 'coffee', '2026-11'), 5);
+  const T2 = B.totals(st, '2026-11'); assert.equal(T2.limit, 300); assert.equal(T2.spent, 90);
+  assert.equal(B.spentBy(st)('dining', '2026-11'), 90);
+  // your own smaller category inside one of ours
+  const O = ops(); O['cat.add'](st, { name: 'Lunch at work', parent: 'dining' });
+  const lunch = st.cats.find(c => c.name === 'Lunch at work'); assert.equal(B.parentOf(lunch.id), 'dining');
+  O['txn.add'](st, { amount: 12, m: 'Cafeteria', c: lunch.id, date: '2026-11-05' });
+  assert.equal(B.spent(st, 'dining', '2026-11'), 102);
 });
 
 test('carry overspending takes last month’s overspend off this month', () => {
