@@ -1,6 +1,6 @@
 # What's new in Budget it
 
-## v1.2.0 · Draft
+## v1.2.0 · December 3, 2026
 
 **Your apps, linked.** Budget it, Split it and Home it now know about each other and run together on one computer.
 
