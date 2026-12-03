@@ -1,5 +1,16 @@
 # What's new in Budget it
 
+## v1.4.0 · Draft
+
+**Let your assistant check your charges.** Instead of going through new bank charges yourself, ask your AI assistant (Muse, Claude) to do it. It shows you its plan first.
+
+### New
+- `review_charges` checks many new charges in one go, each with its own decision: keep or change the category, make a rule for that place, add a note or #tags, or hide it from totals.
+- `split_charge` moves part of a charge into a second category.
+
+### Improved
+- `new_charges` says why each category was picked (your rule, same as last time there, or only a guess) and what that place usually costs, flags possible double charges, unusually big charges and new subscriptions, and also answers as data.
+
 ## v1.3.0 · December 3, 2026
 
 **A calmer Budget it, and your bank live.** Budget it takes on the Budget iT design from the Home iT family, new transactions arrive within minutes, and you hear about bills days ahead.

@@ -618,12 +618,30 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
           billsSoon: soon.map(b => ({ name: b.n, amount: b.a, due: b.due, late: !!b.late })), safe: safe ? safe.amount : null, currency: B.homeCur(s) } };
       } },
     { name: 'new_charges', title: 'New charges to check', annotations: { readOnlyHint: true },
-      description: 'Lists the charges that came in from the bank and haven’t been checked yet, with the category Budget it guessed. Each line starts with an id for check_charges.',
+      description: 'Lists the charges that came in from the bank and haven’t been checked yet, so you can go through them for the person. Each line starts with an id, then the date, place, amount and the category Budget it picked and why (the person’s rule, the same as last time at that place, or only a guess), what that place usually costs, and flags: possible double charge, much bigger than usual, a new subscription, pending. Decide each one with review_charges; ask the person about the flagged ones and the guesses you aren’t sure of.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
-        const list = h.stateOf(uid).txns.filter(x => x.fresh && !x.other).sort((x, y) => y.date.localeCompare(x.date));
-        if (!list.length) return 'No new charges to check.';
-        return list.map(x => `${x.id} | ${x.date} | ${said(x.m)} | ${$(x.a)} | guessed ${B.catName(x.c)}${x.pending ? ' | pending' : ''}`).join('\n');
+        const s = h.stateOf(uid), t = h.today(), list = s.txns.filter(x => x.fresh && !x.other).sort((x, y) => y.date.localeCompare(x.date));
+        if (!list.length) return { text: 'No new charges to check.', data: { currency: B.homeCur(s), charges: [] } };
+        const mine = s.txns.filter(x => !x.other && !x.hidden && x.a < 0), byName = new Map();
+        for (const x of mine) { const k = B.norm(x.m); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(x); }
+        const al = B.alerts(s, t), bigIds = new Set(al.filter(a => a.kind === 'big').map(a => a.id)), subs = al.filter(a => a.kind === 'newsub').map(a => B.norm(a.title.replace(/^New subscription:\s*/i, '')));
+        const day = d => new Date(d + 'T12:00:00').getTime() / 864e5;
+        const rows = list.map(x => {
+          const same = (byName.get(B.norm(x.m)) || []).filter(y => y !== x);
+          const why = B.ruleCat(s.rules, x.m) ? 'your rule' : x.set ? 'set by hand' : same.some(y => !y.fresh && y.c === x.c) ? 'same as last time here' : 'a guess';
+          const before = same.filter(y => !y.fresh).map(y => -y.a).sort((a, b) => a - b), usual = before.length >= 2 ? before[Math.floor(before.length / 2)] : null;
+          const flags = [];
+          if (same.some(y => y.a === x.a && Math.abs(day(y.date) - day(x.date)) <= 3)) flags.push('possible double charge');
+          if (bigIds.has(x.id)) flags.push('much bigger than usual');
+          if (subs.includes(B.norm(B.baseName(x.m)))) flags.push('new subscription');
+          if (x.pending) flags.push('pending');
+          if (x.changed) flags.push('the bank changed the amount');
+          return { id: x.id, date: x.date, name: x.m, amount: x.a, category: x.c, categoryName: B.catName(x.c), why, usual: usual == null ? null : B.round2(usual), flags };
+        });
+        const text = rows.map(r => `${r.id} | ${r.date} | ${said(r.name)} | ${$(r.amount)} | ${r.categoryName} (${r.why})${r.usual != null ? ` | usually ${$(r.usual)}` : ''}${r.flags.length ? ' | ' + r.flags.join(', ') : ''}`).join('\n') +
+          `\n\n${rows.length} to check, ${rows.filter(r => r.why === 'a guess').length} only guessed, ${rows.filter(r => r.flags.some(f => f !== 'pending')).length} flagged.`;
+        return { text, data: { currency: B.homeCur(s), charges: rows } };
       } },
     { name: 'check_charges', title: 'Check new charges', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Marks new charges as checked, like the Check button in the app. Give ids from new_charges (or all=true for every new charge), and a category to move them to if the guess was wrong; always=true also makes a rule for that place. Confirm with the user first.',
@@ -636,6 +654,36 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const bad = ids.filter(id => !fresh.some(x => x.id === id)); if (bad.length) throw new Error(`Not a new charge: ${bad.map(said).join(', ')}. Ids come from new_charges.`);
         for (const id of ids) h.applyOp(uid, 'review.done', { id, c, rule: !!a.always });
         return `Checked ${ids.length} charge${ids.length === 1 ? '' : 's'}${c ? ', in ' + B.catName(c) : ''}.${a.always && c ? ' Charges from the same place go there from now on.' : ''}`;
+      } },
+    { name: 'review_charges', title: 'Go through new charges', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Checks many new charges in one go, each with its own decision: keep or change the category, make a rule so that place always goes there, add a note or #tags, or hide it from totals (like a refund pair or a transfer the bank didn’t match). Ids come from new_charges. Show the person your plan (especially changed categories, flagged charges and hidden ones). Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { charges: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'object', properties: {
+        id: { type: 'string' }, category: { type: 'string', description: CAT_HELP + ' Leave out to keep it.' }, always: { type: 'boolean', description: 'Also make a rule for this place' },
+        note: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' } }, required: ['id'] } } }, required: ['charges'] },
+      run(uid, a) {
+        if (!Array.isArray(a.charges) || !a.charges.length) throw new Error('charges has to be a list like [{"id":"…","category":"groceries"}].');
+        const fresh = new Set(h.stateOf(uid).txns.filter(x => x.fresh && !x.other).map(x => x.id));
+        const plan = a.charges.map(c => { const id = String(c && c.id || ''); if (!fresh.has(id)) throw new Error(`Not a new charge: ${said(id)}. Ids come from new_charges.`);
+          const cat = c.category ? findCat(c.category) : undefined; if (c.category && !cat) throw new Error(`Unknown category ${said(c.category)}. ` + catList()); return { id, cat, c }; });
+        const moved = {}; let rules = 0, hidden = 0, noted = 0;
+        for (const { id, cat, c } of plan) {
+          const args = { id }; if (cat) args.c = cat; if (c.note !== undefined) { args.note = c.note; noted++; } if (c.tags !== undefined) args.tags = c.tags; if (c.hidden !== undefined) { args.hidden = !!c.hidden; if (c.hidden) hidden++; }
+          if (c.always && cat) { args.rule = true; rules++; }
+          if (Object.keys(args).length > 1) h.applyOp(uid, 'txn.update', args); else h.applyOp(uid, 'review.done', { id });
+          if (cat) moved[B.catName(cat)] = (moved[B.catName(cat)] || 0) + 1;
+        }
+        const left = h.stateOf(uid).txns.filter(x => x.fresh && !x.other).length;
+        return `Checked ${plan.length} charge${plan.length === 1 ? '' : 's'}.` + (Object.keys(moved).length ? ' Put in: ' + Object.entries(moved).map(([k, v]) => `${k} ${v}`).join(', ') + '.' : '') +
+          (rules ? ` ${rules} new rule${rules === 1 ? '' : 's'}.` : '') + (hidden ? ` ${hidden} hidden from totals.` : '') + (noted ? ` ${noted} with notes.` : '') + (left ? ` ${left} still to check.` : ' Nothing left to check.');
+      } },
+    { name: 'split_charge', title: 'Split a charge across two categories', annotations: { destructiveHint: false },
+      description: 'Moves part of one charge into a second category, like a Costco run that was part groceries and part home. Confirm the amounts with the user first.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'From new_charges or list_transactions' }, amount: { type: 'number', exclusiveMinimum: 0, description: 'How much goes to the second category. ' + AMOUNT }, category: { type: 'string', description: SPEND_HELP } }, required: ['id', 'amount', 'category'] },
+      run(uid, a) {
+        const c = findCat(a.category); if (!c || B.NOT_SPENDING.includes(c)) throw new Error('Split into a spending category. ' + catList(true));
+        const t = h.stateOf(uid).txns.find(x => x.id === String(a.id || '') && !x.other); if (!t) throw new Error('No transaction with that id.');
+        const msg = h.applyOp(uid, 'txn.split', { id: t.id, amount: amountArg(a.amount), c }).msg, s = h.stateOf(uid), n = s.txns.find(x => x.id === t.id);
+        return `${msg}. ${said(n.m)} is now ${money(-n.a, s)} in ${B.catName(n.c)} and ${money(amountArg(a.amount), s)} in ${B.catName(c)}.`;
       } },
     { name: 'edit_transaction', title: 'Note, tag or hide a transaction', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Changes one transaction (id from list_transactions): its name, a note, tags like japan-trip (replaces the tags; an empty list removes them), or hidden=true to leave it out of every total. Use set_category for its category. Confirm with the user first.',
