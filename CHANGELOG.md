@@ -1,12 +1,33 @@
 # What's new in Budget it
 
-## v1.4.1 · Draft
+## v1.5.0 · Draft
 
-**Budget it never sits on "Opening your budget" for good.**
+**See what’s coming, and never count a purchase twice.** A money calendar for the weeks ahead, your card’s statement dates, money you’re owed back, Apple Pay purchases the moment you tap them, and a PIN when you open Budget it away from home.
+
+### New
+- **Money calendar.** Your chequing day by day for the next six weeks: pay coming in, bills and card payments going out, and your usual everyday spending from chequing. It shows the lowest point and warns when a day dips under $100. **Can I afford it?** checks a purchase on a given day, and **Put it on the calendar** keeps it there as a planned purchase. Home shows the lowest point under Coming up. Assistants: `money_calendar`, `can_i_afford`, `plan_purchase`, `remove_planned`.
+- **Card statement dates.** On a credit card, type the day its statement closes and the day the payment is due (only the due day works too: the statement is taken to close 21 days before). Budget it works out what the last statement asked for and what’s left of it. **Safe to spend** now only takes off a card payment that’s due before payday, instead of the whole balance, and you get a reminder before the due date. Assistants: `card_statements`, `set_card_dates`.
+- **Money coming back.** On a purchase, mark that money is coming back (a return, a refund, a work expense). It’s ticked off when the credit arrives: the same store, or exactly that amount, and the credit takes the purchase’s category so the two cancel out. Nothing after two weeks and it shows under Needs you. Assistant: `expect_money_back`.
+- **Return-by and warranty dates** on a purchase. You’re reminded two days before the last day to return it, and on the day. The warranty date stays with the receipt photo. Assistants: `set_return_dates`, `returns_and_refunds`.
+- **Catch Apple Pay purchases.** An iPhone Shortcut (Settings, Catch Apple Pay purchases has the steps) sends each purchase to Budget it the moment you tap, with its own key that can do nothing else. The purchase shows as “Waiting for the bank”. When the bank’s copy arrives (the same amount and card, within a few days, and a name that fits), it goes into the purchase you tapped instead of beside it, keeping your category and note. A tap the shortcut sent twice counts once, a tap that arrives after the bank’s copy is matched to it, and a pending charge that posts under a new id stays one purchase. If the bank never sends one within a week, Needs you asks whether to keep it or remove it, and you can put a tap together with a bank charge by hand.
+- **Home and away.** Set a PIN under Settings, Home and away. Opened from outside your home network, Budget it asks for it (once every 12 hours on that phone); at home it opens as usual. Connected to Home it, it follows who is home: it asks for the PIN when your phone isn’t home, uses Home it’s PIN for all your apps, and blurs amounts (and keeps them out of notifications) when someone else is home without you. Five wrong PINs and it waits 15 minutes.
+- **Reports.** Pick any dates (this month, last month, 90 days, this year, or your own). Money in, money out and what you kept; a picture of where it went; spending by category with the smaller ones inside; spending by store; and **needs, wants and savings** against the usual 50, 30 and 20. Assistant: `spending_report`.
+- **A recap on the 1st.** A short look at last month on Home and as a notification: what came in and went out, what you kept, the biggest category and store, and what moved most from the month before. Turn it off in Settings.
+- **Assistant routines.** Ready-made wording to give Muse, Claude or another assistant: Sunday money check-in, Month close, Morning brief to the Inbox and Check my new charges, each with a Copy button (Settings, Assistant routines). Connected assistants also find them by name. The same routines are in Split it and Home it.
+
+### Improved
+- **Exchange rates update every morning** from the Bank of Canada (or another source when your home currency isn’t the Canadian dollar). Turn it off under Currencies to keep your own rates.
+- **Updates for the same bank take turns.** The daily update, a bank’s own message and the Update button can no longer run at once for one bank, so the same charge can’t come in twice and updates stay in order.
+- Card payment reminders, return-by reminders and late refunds come with your usual bill reminders.
+- `what_needs_me` also lists late refunds, returns due, taps the bank never sent and card payments due.
+- **The newest assistant connector version (2026-07-28).** Assistants that use it can ask what Budget it offers (`server/discover`), list tools and routines with how long to keep them, and are refused clearly when a header doesn’t match. Assistants can sign in by giving a web address for themselves instead of registering first. Older assistants work as before.
 
 ### Fixed
-- If the laptop answers but never finishes, the phone stops waiting after 20 seconds and opens your last saved copy instead.
-- If something goes wrong while opening, Budget it says what went wrong, with Try again and "Clear this phone’s copy and try again" (your budget on the laptop is not touched), instead of staying on the loading screen.
+- **Budget it never sits on “Opening your budget” for good.** If the laptop answers but never finishes, the phone stops waiting after 20 seconds and opens your last saved copy instead. If something goes wrong while opening, Budget it says what went wrong, with Try again and “Clear this phone’s copy and try again” (your budget on the laptop is not touched).
+
+### Security
+- The Apple Pay shortcut’s key can only add a purchase: it can’t read your budget or change anything else, it’s stored hashed, and it’s limited to 40 purchases an hour. Remove it any time.
+- A PIN is stored hashed, and changing or turning it off needs the PIN you have now or your password.
 
 ## v1.4.0 · December 3, 2026
 
