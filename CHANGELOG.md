@@ -1,5 +1,13 @@
 # What's new in Budget it
 
+## v1.4.1 · Draft
+
+**Budget it never sits on "Opening your budget" for good.**
+
+### Fixed
+- If the laptop answers but never finishes, the phone stops waiting after 20 seconds and opens your last saved copy instead.
+- If something goes wrong while opening, Budget it says what went wrong, with Try again and "Clear this phone’s copy and try again" (your budget on the laptop is not touched), instead of staying on the loading screen.
+
 ## v1.4.0 · December 3, 2026
 
 **Let your assistant check your charges, more categories, and split charges later.** Instead of going through new bank charges yourself, ask your AI assistant (Muse, Claude) to do it. And move a charge to Split it now, to divide between friends there later.

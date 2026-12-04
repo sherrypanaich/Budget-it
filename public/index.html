@@ -429,7 +429,8 @@ async function boot() {
   let swCopy = null;
   try {
     if (window.BI_PREVIEW) throw new Error('preview');
-    const r = await fetch('/api/state', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    // a laptop that answers but never finishes must not leave the phone on "Opening your budget" for good
+    const r = await fetch('/api/state', { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined });
     if (r.status === 401) { try { localStorage.removeItem('bi-view'); } catch {} try { navigator.serviceWorker?.controller?.postMessage('clear-data'); } catch {} location.href = /(?:^#|&)add=/.test(location.hash) ? '/login?next=' + encodeURIComponent('/' + location.hash) : '/login'; return; }   // a friend link waits through signing in
     if (!r.ok || !/json/.test(r.headers.get('content-type') || '')) throw new Error('no laptop');
     // the service worker's copy, from when the laptop last answered: the one saved here can be newer (changes made offline)
@@ -476,7 +477,7 @@ async function cloudBoot() {
   if (!st) { document.getElementById('view').innerHTML = `<div class="empty" style="margin-top:30vh;flex-direction:column;text-align:center"><span><strong>Couldn’t open your budget</strong>Check your connection, then try again.</span><div class="btns" style="justify-content:center"><button class="btn primary" type="button" onclick="location.reload()">Try again</button></div></div>`; return true; }
   CLOUD = true; TODAY = B.ymd(new Date());
   DEMO_OPS = window.makeBudgetOps(B, { today: () => TODAY, rid: p => p + Math.random().toString(16).slice(2, 10), sample: window.budgetSample });
-  setView({ me: { id: uid, name: name.split(' ')[0] || 'there', owner: true }, today: TODAY, version: '1.4.0', plaid: { configured: false, env: 'sandbox' }, items: [], cloud: true, state: st });
+  setView({ me: { id: uid, name: name.split(' ')[0] || 'there', owner: true }, today: TODAY, version: '1.4.1', plaid: { configured: false, env: 'sandbox' }, items: [], cloud: true, state: st });
   if (B.noteWorth(S, TODAY)) cloudSave();
   // Open on a second device too: when the other one saves, this one catches up.
   CCOL.doc('state').onSnapshot(sn => {
@@ -539,7 +540,7 @@ function demoBoot() {
   TODAY = B.ymd(new Date());
   let st = store.get('bi-demo-v1');
   if (!st || st.day !== TODAY) st = { day: TODAY, state: { hiddenBills: [], seenNew: 0, ...window.budgetSample(TODAY) } };
-  setView({ me: { id: 'demo', name: 'Sherry', owner: true }, today: TODAY, version: '1.4.0', plaid: { configured: false, env: 'sandbox' }, items: [], demo: true, state: st.state });
+  setView({ me: { id: 'demo', name: 'Sherry', owner: true }, today: TODAY, version: '1.4.1', plaid: { configured: false, env: 'sandbox' }, items: [], demo: true, state: st.state });
 }
 async function api(op, args, quiet) {
   if (!LAPTOP) {
@@ -1931,7 +1932,21 @@ document.addEventListener('keydown', e => {
     else if (!e.shiftKey && (document.activeElement === last || !L.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
   }
 });
-boot();
+// If opening fails (a broken saved copy, a code error), say so with the reason instead of "Opening your budget" for ever
+function bootFailed(e) {
+  console.error('Budget it could not open:', e);
+  const v = document.getElementById('view'); if (!v || S && document.querySelector('#view > :not(p)')) return;
+  v.innerHTML = `<div class="empty" style="margin-top:24vh;flex-direction:column;text-align:center"><span><strong>Budget it couldn’t open</strong>${esc(String(e && e.message || e || 'Unknown error').slice(0, 200))}</span><div class="btns" style="justify-content:center"><button class="btn primary" type="button" id="bootAgain">Try again</button><button class="btn" type="button" id="bootFresh">Clear this phone’s copy and try again</button></div><span class="muted small">Your budget on the laptop is not touched.</span></div>`;
+  document.getElementById('bootAgain').onclick = () => location.reload();
+  document.getElementById('bootFresh').onclick = async () => {
+    try { localStorage.removeItem('bi-view'); } catch {}
+    try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
+    try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch {}
+    location.reload();
+  };
+}
+window.addEventListener('error', e => { if (document.querySelector('#view > p.pad')) bootFailed(e.error || e.message); });
+boot().catch(bootFailed);
 </script>
 </body>
 </html>
