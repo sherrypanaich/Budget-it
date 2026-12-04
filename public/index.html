@@ -241,6 +241,7 @@ nav.tabs .add svg{width:28px;height:28px}
 @keyframes up{from{transform:translateY(48px);opacity:.3}}
 @keyframes pop{from{transform:translate(-50%,-48%) scale(.98);opacity:.4}}
 label.f{display:flex;flex-direction:column;gap:8px;font:600 17px/22px var(--body)}
+label.f[hidden]{display:none}
 .inp{border:2px solid var(--line-strong);border-radius:16px;min-height:56px;padding:12px 16px;background:var(--surface-000);color:var(--ink);font:400 17px/24px var(--body);min-width:0;width:100%}
 .inp::placeholder{color:var(--ink-muted);opacity:1}
 .amtin{display:flex;align-items:center;justify-content:center;gap:8px;min-height:96px;border:2px solid var(--line-strong);border-radius:24px;background:var(--surface-000);padding:12px 16px}
@@ -788,13 +789,15 @@ function budgets() {
 /* ---------- Plans ---------- */
 function plans() {
   const up = B.upcoming(S, TODAY), monthly = up.filter(b => b.every !== 'year'), yearly = up.filter(b => b.every === 'year');
-  const subs = up.filter(b => b.sub), subY = subs.reduce((s, b) => s + b.a * (b.every === 'year' ? 1 : 12), 0);
-  const billM = monthly.reduce((s, b) => s + b.a, 0) + yearly.reduce((s, b) => s + b.a / 12, 0);
+  const subs = up.filter(b => b.sub), subY = subs.reduce((s, b) => s + b.a * B.perYear(b), 0);
+  const billM = up.reduce((s, b) => s + b.a * B.perYear(b) / 12, 0);   // weekly and every-2-weeks ones too, over a year
   const first = new Date(CUR + '-01T12:00:00').getDay(), dim = B.daysIn(CUR), byDay = {};
-  up.filter(b => b.every !== 'year' || B.ymOf(b.due) === CUR).forEach(b => { const d = Math.min(b.d, dim); (byDay[d] = byDay[d] || []).push(b); });
+  const onDay = (d, b) => (byDay[d] = byDay[d] || []).push(b);
+  up.forEach(b => B.GAP[b.every] ? B.dueDays(b, CUR + '-01', `${CUR}-${dim}`).forEach(x => onDay(+x.slice(8), { ...b, paid: b.paid && x < b.due }))
+    : (b.every !== 'year' || B.ymOf(b.due) === CUR) && onDay(Math.min(b.d, dim), b));
   let cal = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(d => `<span class="dn">${d}</span>`).join('') + Array(first).fill('<span></span>').join('');
   for (let d = 1; d <= dim; d++) { const bs = byDay[d], paid = bs && bs.every(b => b.paid); cal += `<span class="d${d === B.dayOf(TODAY) ? ' today' : ''}${bs ? ' has' : ''}${paid ? ' paid' : ''}" ${bs ? `title="${esc(bs.map(b => b.n + ' ' + money(b.a)).join(', '))}"` : ''}>${d}${bs && !paid ? '<i></i>' : ''}</span>`; }
-  const billRow = b => `<button class="row" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.paid ? 'paid' : b.late ? 'late' : '')}<span class="rt"><b>${esc(b.n)}</b><small${b.late && !b.paid ? ' class="late"' : ''}>${b.paid ? 'Paid' : b.days > 45 ? monName(b.due) + ' ' + b.due.slice(0, 4) : whenLabel(b)}${b.every === 'year' ? ' · yearly' : ''}${b.mine ? ' · added by you' : b.early ? ' · new' : ' · ' + esc(acct(b.acct).name)}</small></span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`;
+  const billRow = b => `<button class="row" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.paid ? 'paid' : b.late ? 'late' : '')}<span class="rt"><b>${esc(b.n)}</b><small${b.late && !b.paid ? ' class="late"' : ''}>${b.paid ? 'Paid' : b.days > 45 ? monName(b.due) + ' ' + b.due.slice(0, 4) : whenLabel(b)}${({ year: ' · yearly', '2weeks': ' · every 2 weeks', week: ' · weekly' })[b.every] || ''}${b.mine ? ' · added by you' : b.early ? ' · new' : ' · ' + esc(acct(b.acct).name)}</small></span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`;
   const goals = S.goals.length ? `<div class="card">${S.goals.map(g => { const sv = B.goalSaved(S, g), p = Math.min(1, sv / g.target); return `<div class="goal"><span class="ring" style="background:conic-gradient(${p >= 1 ? 'var(--cool-ink)' : 'var(--glow)'} ${p * 360}deg,var(--surface-200) 0)"><span>${Math.round(p * 100)}%</span></span>
     <span class="rt"><b>${esc(g.n)}</b><small>${money(sv, { round: true })} of ${money(g.target, { round: true })}${g.acct ? ' · follows ' + esc(acct(g.acct).name) : ''}</small><small>${p >= 1 ? 'Done!' : `${money(B.goalMonthly(g, TODAY, S), { round: true })} a month to finish by ${monName(g.by)} ${g.by.slice(0, 4)}`}</small></span>
     ${p >= 1 && !g.acct ? '<span class="pill good">Done</span>' : `<button class="btn sm${g.acct ? '' : ' primary'}" type="button" data-goal="${g.id}">${g.acct ? 'Edit' : 'Add to goal'}</button>`}</div>`; }).join('')}</div>`
@@ -1286,27 +1289,29 @@ function income() {
 function billSheet(key) {
   const b = B.upcoming(S, TODAY).find(x => x.key === key); if (!b) return;
   if (b.mine) return billForm((S.myBills || []).find(x => x.id === b.id));
-  const how = b.bank ? 'Your bank spotted this one as a bill that repeats.' : b.early ? 'This looks like a subscription from its first charge, so Budget it expects it again next month.' : 'Budget it found this from charges that repeat.';
-  sheet(`<h3>${esc(b.n)}</h3><p class="muted" style="margin:-8px 0 0">${b.varies ? 'About ' : ''}${money(b.a)} ${b.every === 'year' ? `once a year, in ${monName(b.due, 1)}` : `around the ${ordinal(b.d)} of each month`}${b.acct ? `, from ${esc(acct(b.acct).name)}` : ''}.</p>
-  <p class="note">${b.paid ? `Paid this month. Next one about ${monName(b.due, 1)} ${+b.due.slice(8)}.` : `Expected ${monName(b.due, 1)} ${+b.due.slice(8)}.`} ${how} Not a bill, or cancelled? Hide it.</p>
+  const how = b.bank ? 'Your bank spotted this one as a bill that repeats.' : b.early ? 'This looks like a subscription from its first charge, so Budget it expects it again next month.' : B.GAP[b.every] ? 'Budget it found this from charges that come every ' + (b.every === 'week' ? 'week.' : '2 weeks.') : 'Budget it found this from charges that repeat.';
+  sheet(`<h3>${esc(b.n)}</h3><p class="muted" style="margin:-8px 0 0">${b.varies ? 'About ' : ''}${money(b.a)} ${b.every === 'year' ? `once a year, in ${monName(b.due, 1)}` : B.GAP[b.every] ? B.everyText(b) : `around the ${ordinal(b.d)} of each month`}${b.acct ? `, from ${esc(acct(b.acct).name)}` : ''}.</p>
+  <p class="note">${b.paid ? `Paid${B.GAP[b.every] ? '' : ' this month'}. Next one about ${monName(b.due, 1)} ${+b.due.slice(8)}.` : `Expected ${monName(b.due, 1)} ${+b.due.slice(8)}.`} ${how} Not a bill, or cancelled? Hide it.</p>
   <div class="btns"><button class="btn" type="button" id="hide">Not a bill, hide it</button><button class="btn primary" type="button" data-close>Done</button></div>`, root => root.querySelector('#hide').onclick = () => { close(); api('bill.hide', { m: b.m }); });
 }
 function billForm(b) {
   b = b || { n: '', a: '', d: B.dayOf(TODAY), every: 'month', month: +CUR.slice(5), c: 'home', sub: false };
-  sheet(`<h3>${b.id ? esc(b.n) : 'Add a bill'}</h3><p class="muted" style="margin:-8px 0 0">For bills Budget it can’t spot by itself, like yearly insurance or a bill paid in cash.</p>
+  const gap = e => !!B.GAP[e], next = b.start ? (B.dueDays(b, TODAY, B.addDays(TODAY, 400))[0] || b.start) : TODAY;
+  sheet(`<h3>${b.id ? esc(b.n) : 'Add a bill'}</h3><p class="muted" style="margin:-8px 0 0">For bills Budget it can’t spot by itself, like yearly insurance, a loan paid every 2 weeks or a bill paid in cash.</p>
   <label class="f">Name<input class="inp" id="bn" value="${esc(b.n)}" placeholder="Car insurance"></label>
   <div class="amtin"><span>$</span><input id="ba" inputmode="decimal" value="${b.a}" placeholder="0.00" aria-label="Amount"></div>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="f">How often<select class="inp" id="be"><option value="month" ${b.every !== 'year' ? 'selected' : ''}>Every month</option><option value="year" ${b.every === 'year' ? 'selected' : ''}>Every year</option></select></label>
-  <label class="f">Day<input class="inp" id="bd" inputmode="numeric" value="${b.d}"></label></div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="f">How often<select class="inp" id="be">${[['month', 'Every month'], ['2weeks', 'Every 2 weeks'], ['week', 'Every week'], ['year', 'Every year']].map(([v, l]) => `<option value="${v}" ${(b.every || 'month') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+  <label class="f" id="bdw" ${gap(b.every) ? 'hidden' : ''}>Day<input class="inp" id="bd" inputmode="numeric" value="${b.d}"></label>
+  <label class="f" id="bsw" ${gap(b.every) ? '' : 'hidden'}>Next one due<input class="inp" id="bst" type="date" value="${esc(next)}"></label></div>
   <label class="f" id="bmw" ${b.every === 'year' ? '' : 'hidden'}>Month<select class="inp" id="bm">${MONL.map((m, i) => `<option value="${i + 1}" ${+b.month === i + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
   ${catButtons(b.c, 'cat', ['income', 'transfer'])}
   <label class="chk"><input type="checkbox" id="bs" ${b.sub ? 'checked' : ''}><span>It’s a subscription</span></label>
   <div class="btns"><button class="btn primary" type="button" id="ok">Save</button>${b.id ? '<button class="btn" type="button" id="rm">Remove</button>' : '<button class="btn" type="button" data-close>Cancel</button>'}</div>`, root => {
     const gc = pickable(root, 'cat');
-    root.querySelector('#be').onchange = e => root.querySelector('#bmw').hidden = e.target.value !== 'year';
+    root.querySelector('#be').onchange = e => { const v = e.target.value; root.querySelector('#bmw').hidden = v !== 'year'; root.querySelector('#bdw').hidden = gap(v); root.querySelector('#bsw').hidden = !gap(v); };
     const rm = root.querySelector('#rm'); if (rm) rm.onclick = () => { close(); api('bill.delete', { id: b.id }); };
     root.querySelector('#ok').onclick = () => { const amount = num(root.querySelector('#ba').value), n = root.querySelector('#bn').value.trim(); if (!n || !(amount > 0)) return toast('Add a name and an amount', false);
-      close(); api('bill.add', { id: b.id, n, amount, d: root.querySelector('#bd').value, every: root.querySelector('#be').value, month: root.querySelector('#bm').value, c: gc(), sub: root.querySelector('#bs').checked }); };
+      close(); api('bill.add', { id: b.id, n, amount, d: root.querySelector('#bd').value, every: root.querySelector('#be').value, month: root.querySelector('#bm').value, start: root.querySelector('#bst').value, c: gc(), sub: root.querySelector('#bs').checked }); };
   });
 }
 function safeSheet() {
@@ -2055,7 +2060,7 @@ function personSheet(p) {
 function whatsnew() {
   sheet(`<span><span class="ver">v1.5.0</span> <span class="muted small" style="font-weight:700">December 2026</span></span><h3>See what’s coming, and never count a purchase twice</h3>
   <p style="margin:-4px 0 0">A money calendar for the weeks ahead, your card’s statement dates, money you’re owed back, and Apple Pay purchases the moment you tap.</p>
-  <div class="rel"><h4>New</h4><ul><li>Money calendar: your chequing day by day for six weeks, with pay, bills and card payments, the lowest point, and “Can I afford it?” for a purchase on a given day. Put planned purchases on it.</li><li>Card statement dates: type when a card’s statement closes and when it’s due. Safe to spend then only takes off what’s due before payday, and you’re reminded before the due date.</li><li>Money coming back: mark a return or a refund you’re owed, and it’s ticked off when the credit arrives. Two weeks with nothing and it shows under Needs you.</li><li>Return-by and warranty dates on a purchase, with a reminder two days before the last day to return it.</li><li>Catch Apple Pay purchases: an iPhone Shortcut adds a purchase the moment you tap. It waits for the bank and becomes the bank’s charge when it arrives, so it never counts twice.</li><li>Home and away: set a PIN, and Budget it asks for it when you open it away from home. Connected to Home it, it also keeps amounts out of sight when someone else is home.</li><li>Reports: any dates, money in and out as a picture, by category and by store, and needs, wants and savings. A short recap of last month on the 1st.</li><li>Assistant routines: ready-made wording for Muse or Claude, like a Sunday money check-in or checking new charges. Connected assistants find them by name.</li></ul>
+  <div class="rel"><h4>New</h4><ul><li>Money calendar: your chequing day by day for six weeks, with pay, bills and card payments, the lowest point, and “Can I afford it?” for a purchase on a given day. Put planned purchases on it.</li><li>Card statement dates: type when a card’s statement closes and when it’s due. Safe to spend then only takes off what’s due before payday, and you’re reminded before the due date.</li><li>Money coming back: mark a return or a refund you’re owed, and it’s ticked off when the credit arrives. Two weeks with nothing and it shows under Needs you.</li><li>Return-by and warranty dates on a purchase, with a reminder two days before the last day to return it.</li><li>Catch Apple Pay purchases: an iPhone Shortcut adds a purchase the moment you tap. It waits for the bank and becomes the bank’s charge when it arrives, so it never counts twice.</li><li>Home and away: set a PIN, and Budget it asks for it when you open it away from home. Connected to Home it, it also keeps amounts out of sight when someone else is home.</li><li>Reports: any dates, money in and out as a picture, by category and by store, and needs, wants and savings. A short recap of last month on the 1st.</li><li>Assistant routines: ready-made wording for Muse or Claude, like a Sunday money check-in or checking new charges. Connected assistants find them by name.</li><li>Bills every 2 weeks or every week: add one with the day the next is due, and Budget it spots ones that come out every 2 weeks on its own. They show on the calendar, in safe to spend and in reminders.</li></ul>
   <h4>Improved</h4><ul><li>Exchange rates update every morning from the Bank of Canada.</li><li>Updates for the same bank take turns, so the daily update and the bank’s own message can’t bring the same charge in twice.</li><li>Assistants on the newest connector version (2026-07-28) work, and older ones work as before.</li></ul>
   <h4>Fixed</h4><ul><li>Budget it never sits on “Opening your budget” for good: after 20 seconds it opens your last saved copy, and if something goes wrong it says what, with Try again.</li></ul></div>
   <details class="rel"><summary><b>v1.4.0 · Check charges with your assistant, split them later</b></summary><div>

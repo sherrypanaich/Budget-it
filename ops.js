@@ -162,10 +162,13 @@
       },
       'bill.add'(s, a) {
         const n = text(a.n, 40), amt = num(a.amount); if (!n || !(amt > 0)) bad('Add a name and an amount.');
-        const every = a.every === 'year' ? 'year' : 'month', month = every === 'year' ? Math.min(12, Math.max(1, Math.round(num(a.month)) || 1)) : null;
+        const every = B.okEvery(a.every), month = every === 'year' ? Math.min(12, Math.max(1, Math.round(num(a.month)) || 1)) : null;
+        // every week or 2 weeks: counted from a day it's due (the next one, or any one before)
+        const start = B.GAP[every] ? (isDate(a.start) ? a.start : bad('Pick the day the next one is due.')) : null;
         s.myBills = s.myBills || [];
-        const b = { id: rid('b'), n, a: amt, d: day(a.d), every, month, c: okCat(a.c) ? a.c : 'home', sub: !!a.sub };
-        if (a.id) { const old = s.myBills.find(x => x.id === a.id) || bad('That bill isn’t there any more.'); Object.assign(old, { ...b, id: old.id }); return 'Bill saved'; }
+        const b = { id: rid('b'), n, a: amt, d: start ? +start.slice(8) : day(a.d), every, month, c: okCat(a.c) ? a.c : 'home', sub: !!a.sub };
+        if (start) b.start = start;
+        if (a.id) { const old = s.myBills.find(x => x.id === a.id) || bad('That bill isn’t there any more.'); Object.assign(old, { ...b, id: old.id }); if (!start) delete old.start; return 'Bill saved'; }
         s.myBills.push(b); return `Added ${n}`;
       },
       'bill.delete'(s, a) { s.myBills = (s.myBills || []).filter(b => b.id !== a.id); return 'Bill removed'; },

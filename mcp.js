@@ -536,16 +536,16 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due })) } };
       } },
     { name: 'list_bills', title: 'Bills and subscriptions', annotations: { readOnlyHint: true },
-      description: 'Bills and subscriptions Budget it found from repeat charges (plus ones the person added), with when each is due next and whether this month is paid. Good for warning the person before a charge comes out.',
+      description: 'Bills and subscriptions Budget it found from repeat charges (plus ones the person added), monthly, yearly, weekly or every 2 weeks, with when each is due next and whether the last one is paid. Good for warning the person before a charge comes out.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), up = B.upcoming(s, h.today());
         if (!up.length) return 'No bills found yet. They show up after a charge repeats in a second month.';
-        const subs = up.filter(b => b.sub), year = subs.reduce((x, b) => x + b.a * (b.every === 'year' ? 1 : 12), 0);
-        const text = up.map(b => `${said(b.n)}: ${b.varies ? 'about ' : ''}${$(b.a)} ${b.every === 'year' ? 'a year' : 'a month'}, ${b.paid ? 'paid this month, next ' + b.due : 'due ' + b.due}${b.sub ? ' (subscription)' : ''}`).join('\n') + (subs.length ? `\n\nSubscriptions cost ${$(year)} a year.` : '');
+        const subs = up.filter(b => b.sub), year = subs.reduce((x, b) => x + b.a * B.perYear(b), 0);
+        const text = up.map(b => `${said(b.n)}: ${b.varies ? 'about ' : ''}${$(b.a)} ${B.everyText(b)}, ${b.paid ? (B.GAP[b.every] ? 'just paid, next ' : 'paid this month, next ') + b.due : (b.late ? 'late, was due ' : 'due ') + b.due}${b.sub ? ' (subscription)' : ''}`).join('\n') + (subs.length ? `\n\nSubscriptions cost ${$(year)} a year.` : '');
         // the same list as data, in home currency, for apps that show it (Home it's Inbox page)
         return { text, data: { currency: B.homeCur(s), subsYearly: B.round2(year), remindDays: B.remindDays(s),
-          bills: up.map(b => ({ name: b.n, amount: b.a, due: b.due, days: b.days, paid: !!b.paid, late: !!b.late, sub: !!b.sub, every: b.every === 'year' ? 'year' : 'month', varies: !!b.varies })) } };
+          bills: up.map(b => ({ name: b.n, amount: b.a, due: b.due, days: b.days, paid: !!b.paid, late: !!b.late, sub: !!b.sub, every: b.every, perYear: B.perYear(b), varies: !!b.varies })) } };
       } },
     { name: 'year_review', title: 'Year in review', annotations: { readOnlyHint: true },
       description: 'A review of a calendar year (default this year so far): money in and out, how much was kept, spending by category, the top places, the biggest month and what subscriptions cost a year.',
@@ -760,14 +760,18 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       } },
     { name: 'add_bill', title: 'Add a bill', annotations: { destructiveHint: false },
       description: 'Adds a bill or subscription Budget it can’t spot by itself (like rent paid by e-transfer), so it shows on Plans, in safe to spend and in reminders. Confirm with the user first.',
-      inputSchema: { type: 'object', properties: { name: { type: 'string' }, amount: { type: 'number', exclusiveMinimum: 0, description: AMOUNT }, day: { type: 'integer', minimum: 1, maximum: 31, description: 'Day of the month it’s due' },
-        every: { type: 'string', enum: ['month', 'year'], default: 'month' }, month: { type: 'integer', minimum: 1, maximum: 12, description: 'For a yearly bill, the month it’s due (1 to 12)' }, category: { type: 'string', description: SPEND_HELP + ' Default home.' }, subscription: { type: 'boolean', default: false } }, required: ['name', 'amount', 'day'] },
+      inputSchema: { type: 'object', properties: { name: { type: 'string' }, amount: { type: 'number', exclusiveMinimum: 0, description: AMOUNT }, day: { type: 'integer', minimum: 1, maximum: 31, description: 'Day of the month it’s due (monthly and yearly bills)' },
+        every: { type: 'string', enum: ['month', 'year', '2weeks', 'week'], default: 'month', description: '2weeks is every two weeks (biweekly)' },
+        start: { type: 'string', description: 'For a weekly or every-2-weeks bill: the day the next one is due, YYYY-MM-DD' }, month: { type: 'integer', minimum: 1, maximum: 12, description: 'For a yearly bill, the month it’s due (1 to 12)' }, category: { type: 'string', description: SPEND_HELP + ' Default home.' }, subscription: { type: 'boolean', default: false } }, required: ['name', 'amount'] },
       run(uid, a) {
         const c = a.category ? findCat(a.category) : 'home'; if (!c) throw new Error('Unknown category. ' + catList(true));
         const amount = amountArg(a.amount); if (!(amount > 0)) throw new Error('amount has to be more than 0.');
-        h.applyOp(uid, 'bill.add', { n: a.name, amount, d: a.day, every: a.every, month: a.month, c, sub: !!a.subscription });
+        const every = B.okEvery(a.every);
+        if (B.GAP[every] && !a.start) throw new Error('A weekly or every-2-weeks bill needs start: the day the next one is due, YYYY-MM-DD.');
+        if (!B.GAP[every] && a.day == null) throw new Error('A monthly or yearly bill needs day: the day of the month it’s due.');
+        h.applyOp(uid, 'bill.add', { n: a.name, amount, d: a.day, every, month: a.month, start: a.start, c, sub: !!a.subscription });
         const s = h.stateOf(uid), b = B.upcoming(s, h.today()).find(x => x.mine && x.n === String(a.name).trim().slice(0, 40));
-        return `Added ${said(a.name)}: ${money(amount, s)} ${a.every === 'year' ? 'a year' : 'a month'}${b ? ', due ' + b.due : ''}.`;
+        return `Added ${said(a.name)}: ${money(amount, s)} ${B.everyText({ every })}${b ? ', due ' + b.due : ''}.`;
       } },
     { name: 'remove_bill', title: 'Remove a bill', annotations: { destructiveHint: true },
       description: 'Removes a bill by name: one the person added is deleted, one Budget it found from repeat charges is hidden from the bill list (the charges stay). Confirm with the user first.',
@@ -868,9 +872,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), up = B.upcoming(s, h.today()).filter(b => b.sub);
         if (!up.length) return { text: 'No subscriptions found. They show up after the same charge repeats, or when the person adds one as a subscription.', data: { subscriptions: [] } };
-        const rows = up.map(b => ({ name: b.n, amount: b.a, every: b.every === 'year' ? 'year' : 'month', yearly: B.round2(b.a * (b.every === 'year' ? 1 : 12)), due: b.due })).sort((x, y) => y.yearly - x.yearly);
+        const rows = up.map(b => ({ name: b.n, amount: b.a, every: b.every, yearly: B.round2(b.a * B.perYear(b)), due: b.due })).sort((x, y) => y.yearly - x.yearly);
         const year = B.round2(rows.reduce((x, r) => x + r.yearly, 0)), pay = +(s.expectIncome || 0);
-        const text = rows.map(r => `${said(r.name)}: ${$(r.amount)} a ${r.every}, ${$(r.yearly)} a year, next ${r.due}`).join('\n') +
+        const text = rows.map(r => `${said(r.name)}: ${$(r.amount)} ${B.everyText(r)}, ${$(r.yearly)} a year, next ${r.due}`).join('\n') +
           `\n\n${rows.length} subscription${rows.length === 1 ? '' : 's'}, ${$(year)} a year (${$(year / 12)} a month)` + (pay ? `, ${Math.round(year / 12 / pay * 100)}% of take-home pay.` : '.') +
           '\nTo stop one, the person cancels it with the company; remove_bill only takes it off this list.';
         return { text, data: { currency: B.homeCur(s), yearly: year, subscriptions: rows } };
