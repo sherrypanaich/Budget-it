@@ -51,7 +51,7 @@ module.exports = function presence({ internalIp, homeItUrl = '', homeIps = '', l
     try {
       const r = await call(homeItUrl, key, 'who_is_home', {});
       const sc = r && r.structuredContent;
-      if (sc && sc.rule === 'on' && ['open', 'house', 'locked'].includes(sc.level)) v = { level: sc.level, meHome: sc.me_home ?? null, partnerHome: sc.partner_home ?? null, partner: sc.partner_name || '', hideMoney: !!sc.hide_money };
+      if (sc && sc.rule === 'on' && ['open', 'house', 'locked'].includes(sc.level)) v = { level: sc.level, meHome: sc.me_home ?? null, partnerHome: sc.partner_home ?? null, partner: sc.partner_name || '', hideMoney: sc.level === 'house' && sc.hide_money !== false };   // only when someone else is home without you: away with your PIN, you see everything
       else if (sc && sc.rule === 'off') v = { off: true };
     } catch { v = null; }   // Home it silent: the home network decides
     cache.set(uid, { at: Date.now(), v });

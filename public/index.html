@@ -1670,7 +1670,7 @@ async function awaySheet() {
   <div class="btns"><button class="btn primary" type="button" id="ok">Save</button></div>
   <b>Home it</b><div class="card pad">${!L.canHomeIt ? '<p class="small muted" style="margin:0">To let Home it say who is home, add HOME_IT_URL to budget-it.env and restart.</p>'
     : L.homeIt ? `<p class="small" style="margin:0">Connected. Home it says who’s home.</p><div class="btns"><button class="btn sm" type="button" id="hd">Disconnect Home it</button></div>`
-    : `<p class="small muted" style="margin:0">In Home it, make a key for Budget it, then paste it here.</p><label class="f">Home it key<input class="inp" id="hk" autocomplete="off"></label><div class="btns"><button class="btn sm" type="button" id="hc">Connect</button></div>`}</div>
+    : `<p class="small muted" style="margin:0">On the laptop, in Home it’s folder, run <code>node server.js mcp-key ${esc(VIEW.me.name.split(' ')[0])}</code> and paste the key it prints here.</p><label class="f">Home it key<input class="inp" id="hk" autocomplete="off"></label><div class="btns"><button class="btn sm" type="button" id="hc">Connect</button></div>`}</div>
   <div class="btns"><button class="btn" type="button" data-close>Done</button></div>`, root => {
     root.querySelector('#ok').onclick = async () => { const pin = root.querySelector('#pin').value.trim(), on = root.querySelector('#on').checked, old = root.querySelector('#old')?.value || '';
       const body = { on, old }; if (pin) body.pin = pin;

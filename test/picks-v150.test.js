@@ -302,3 +302,22 @@ test('MCP 2026-07-28: discover, prompts, and headers that must match', async () 
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } } }) }).then(r => r.json());
   assert.ok(legacy.result.capabilities.prompts);
 });
+
+test('Home it decides home and away: amounts are hidden only when someone else is home without you', async () => {
+  let answer;
+  const P = require('../presence.js')({ internalIp: ip => /^10\./.test(ip), homeItUrl: 'http://home-it.test', learn: false, call: async () => ({ structuredContent: answer }) });
+  const ask = async (sc, ip, uid) => { answer = sc; return P.status(uid, ip, 'key'); };
+  const open = await ask({ rule: 'on', level: 'open', me_home: true, hide_money: false }, '10.0.0.5', 'u1');
+  assert.deepEqual([open.home, open.hideMoney, open.source], [true, false, 'homeit']);
+  // your phone is home but this visit comes from outside: the PIN is asked for
+  assert.equal((await ask({ rule: 'on', level: 'open', hide_money: false }, '203.0.113.9', 'u2')).home, false);
+  // only your partner is home: hidden
+  const house = await ask({ rule: 'on', level: 'house', partner_name: 'Mia', hide_money: true }, '10.0.0.5', 'u3');
+  assert.deepEqual([house.home, house.hideMoney, house.partner], [false, true, 'Mia']);
+  // nobody home (Home it says hide_money: true for anything not open): you, away, with your PIN see everything
+  assert.equal((await ask({ rule: 'on', level: 'locked', hide_money: true }, '203.0.113.9', 'u4')).hideMoney, false);
+  // Home it's rule off: the home network decides
+  assert.equal((await ask({ rule: 'off' }, '10.0.0.5', 'u5')).source, 'network');
+  assert.equal(P.goodPin('123'), false); assert.equal(P.goodPin('4321'), true);
+  assert.equal(P.pinOk(P.hashPin('4321'), '4321'), true); assert.equal(P.pinOk(P.hashPin('4321'), '1234'), false);
+});
