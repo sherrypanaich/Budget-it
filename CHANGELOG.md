@@ -1,5 +1,13 @@
 # What's new in Budget it
 
+## v1.5.1 · December 5, 2026
+
+**Feels like an app on your phone.** Screens stay put when you drag them.
+
+### Fixed
+- **Sheets no longer slide sideways on iPhone.** The date box in Money calendar’s “Can I afford it?” (and other date boxes) drew wider than the screen, so the whole sheet could be dragged left and right. Date boxes now fit, and no page or sheet moves sideways or bounces past its ends.
+- **A missing space in Money calendar.** “…two weeks from now.Add the statement dates” now reads “…two weeks from now. Add the statement dates”.
+
 ## v1.5.0 · December 4, 2026
 
 **See what’s coming, and never count a purchase twice.** A money calendar for the weeks ahead, your card’s statement dates, money you’re owed back, Apple Pay purchases the moment you tap them, and a PIN when you open Budget it away from home.
