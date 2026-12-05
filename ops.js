@@ -195,9 +195,13 @@
         // every week or 2 weeks: counted from a day it's due (the next one, or any one before)
         const start = B.GAP[every] ? (isDate(a.start) ? a.start : bad('Pick the day the next one is due.')) : null;
         s.myBills = s.myBills || [];
-        const b = { id: rid('b'), n, a: amt, d: start ? +start.slice(8) : day(a.d), every, month, c: okCat(a.c) ? a.c : 'home', sub: !!a.sub };
+        // every month, counted back from the month's end: 0 = the last day, 1 = the day before (rent due on the 30th)
+        const end = every === 'month' && a.end != null && a.end !== '' ? Math.round(num(a.end)) : null;
+        if (end != null && !(end >= 0 && end <= 9)) bad('Pick how many days before the end of the month.');
+        const b = { id: rid('b'), n, a: amt, d: start ? +start.slice(8) : end != null ? 31 - end : day(a.d), every, month, c: okCat(a.c) ? a.c : 'home', sub: !!a.sub };
         if (start) b.start = start;
-        if (a.id) { const old = s.myBills.find(x => x.id === a.id) || bad('That bill isn’t there any more.'); Object.assign(old, { ...b, id: old.id }); if (!start) delete old.start; return 'Bill saved'; }
+        if (end != null) b.end = end;
+        if (a.id) { const old = s.myBills.find(x => x.id === a.id) || bad('That bill isn’t there any more.'); Object.assign(old, { ...b, id: old.id }); if (!start) delete old.start; if (end == null) delete old.end; return 'Bill saved'; }
         if (s.myBills.length >= 100) bad('That’s 100 bills, the most there can be. Remove some first.');
         s.myBills.push(b); return `Added ${n}`;
       },
@@ -226,6 +230,35 @@
         if (s.goals.length >= 50) bad('That’s 50 goals, the most there can be. Remove some first.');
         s.goals.push({ id: rid('g'), n, target: t, saved: 0, by, ...(ac ? { acct: ac.id } : {}) });
         return `Goal created: ${n}`;
+      },
+      // The assistant's savings move. "set" comes from the assistant (MCP); "done" is Sherry: I moved it adds each
+      // part to its goal and takes it off a loan she keeps by hand; Not this time just puts the card away.
+      'savemove.set'(s, a) {
+        const amount = B.round2(num(a.amount)); if (!(amount > 0) || amount > 1e6) bad('Give an amount to move.');
+        const parts = (Array.isArray(a.parts) ? a.parts : []).slice(0, 8).map(p => {
+          const v = B.round2(num(p.amount)); if (!(v > 0)) bad('Each part needs an amount.');
+          const q = text(p.to, 60).toLowerCase(); if (!q) bad('Say where each part goes.');
+          const g = (s.goals || []).find(x => x.n.toLowerCase() === q) || (s.goals || []).find(x => x.n.toLowerCase().includes(q));
+          if (g) return { kind: 'goal', id: g.id, n: g.n, amount: v };
+          const d = B.debtsOf(s).find(x => x.name.toLowerCase() === q) || B.debtsOf(s).find(x => x.name.toLowerCase().includes(q));
+          if (d) return { kind: 'debt', id: d.id, n: d.name, amount: v };
+          return { kind: 'savings', id: null, n: text(p.to, 40), amount: v };
+        });
+        const sum = B.round2(parts.reduce((t, p) => t + p.amount, 0));
+        if (parts.length && Math.abs(sum - amount) > 0.5) bad(`The parts add up to $${sum.toFixed(2)}, not $${amount.toFixed(2)}.`);
+        s.saveMove = { amount, parts: parts.length ? parts : [{ kind: 'savings', id: null, n: 'Savings', amount }], note: text(a.note, 300), from: text(a.from, 30) || 'Your assistant', on: today(), at: Date.now() };
+        return `Set: move $${amount.toFixed(2)}`;
+      },
+      'savemove.done'(s, a) {
+        const m = B.saveMove(s, today()); if (!m) bad('There’s nothing to move right now.');
+        m.done = a.moved ? 'moved' : 'skipped'; m.doneOn = today();
+        if (!a.moved) return 'OK, not this time';
+        for (const x of m.parts) {
+          if (x.kind === 'debt') { const ac = s.accounts.find(y => y.id === x.id && !y.other); if (ac && !ac.item && ac.bal < 0) ac.bal = B.round2(Math.min(0, ac.bal + x.amount)); continue; }
+          const g = x.kind === 'goal' && (s.goals || []).find(y => y.id === x.id);
+          if (g && !g.acct) { g.saved = B.round2(g.saved + x.amount); if (g.saved >= g.target && !g.doneAt) g.doneAt = Date.now(); }
+        }
+        return `Nice. $${m.amount.toFixed(0)} moved`;
       },
       'goal.fund'(s, a) {
         const g = s.goals.find(x => x.id === a.id) || bad('That goal isn’t there any more.');

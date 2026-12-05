@@ -1,5 +1,20 @@
 # What's new in Budget it
 
+## v1.7.0 · December 5, 2026
+
+**Saving on autopilot.** Your assistant works out what you can put away this month, Budget it reminds you to move it, and your iPhone shows what’s safe to spend the moment you open a shopping app.
+
+### New
+- **Move what your assistant sets.** Muse (or any connected assistant) reads how your month ends with the new `month_end_outlook` tool: chequing now, pay still coming, bills and card payments, your usual everyday spending, the lowest point, and what’s free to move while keeping $200, plus every loan and open goal. It then sets the move with `set_savings_move`, split across goals, loans or plain savings by name. Home shows “Muse: move $300” at the top of Needs you and your phone gets a notification. Move the money in your bank’s app and tap **I moved it**: each part goes into its goal, and comes off a loan you keep by hand. **Not this time** puts it away. A move nobody answers goes away after two weeks. Budget it never picks a percentage for you.
+- **Debt first.** A loan (from your bank, or one you add under Accounts) with its interest rate and monthly payment shows when you’ll be debt-free, highest interest first, and your assistant sees it when it plans the move. A loan without them shows “Plan paying off Car loan” under Needs you.
+- **Before you shop.** An iPhone automation (Shortcuts, Automation, App) shows one line the moment you open Amazon, Shein, Temu, Uber Eats or any app you pick: “Safe to spend $1,725 until Tue, Dec 15, about $157 a day. Shopping is over by $513 this month.” When you’re over, it starts with “Stop” and reminds you which goal skipping it keeps on track. Settings, Before you shop has the steps and the key.
+
+### Improved
+- **Bills due before the month ends.** Add a bill (like rent) as “1 day before month end”, or any number up to 9, or the last day of the month. Rent 1 day before month end is due on the 30th in December, the 29th in November and the 27th in February. Plans, the money calendar, safe to spend and reminders all use the right day, and the form shows the next date (“Next: Wednesday, December 30”). Assistants can add one with `days_before_month_end`.
+
+### Security
+- The Before you shop key is its own key. It reads that one line and nothing else, and the Apple Pay shortcut’s key can’t read it.
+
 ## v1.6.0 · December 5, 2026
 
 **A new look, and only your share counts.** One glowing card for the number you open Budget it for, every bill of the month you pick, Settings in one place, and a Save more card on Home. With Split it linked, Budget it knows which bank lines are shared with housemates, and your share of the house bills a housemate pays is in your plan.

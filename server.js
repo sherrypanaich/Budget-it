@@ -23,7 +23,7 @@ const dns = require('dns');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const STARTED = Date.now();
 
 // Optional settings file next to this one: KEY=value per line (see budget-it.env.example).
@@ -1348,6 +1348,23 @@ function makeTapKey(uid) {
 }
 const tapKeyOf = uid => Object.values(db.tapKeys || {}).find(r => r.uid === uid) || null;
 const dropTapKey = uid => { const n = Object.keys(db.tapKeys || {}).length; db.tapKeys = Object.fromEntries(Object.entries(db.tapKeys || {}).filter(([, r]) => r.uid !== uid)); if (Object.keys(db.tapKeys).length !== n) saveDb(); };
+// The "Before you shop" key: its own key, kept hashed in db.checkKeys. It can only read the one line /api/check gives.
+function checkKeyOwner(req) {
+  const mm = /^Bearer\s+(\S+)/i.exec(req.headers.authorization || ''); if (!mm) return null;
+  const rec = (db.checkKeys || {})[sha(mm[1])]; if (!rec || !users.users[rec.uid]) return null;
+  if (Date.now() - (rec.used || 0) > 3600e3) { rec.used = Date.now(); saveDb(); }
+  return rec.uid;
+}
+function makeCheckKey(uid) {
+  db.checkKeys = Object.fromEntries(Object.entries(db.checkKeys || {}).filter(([, r]) => r.uid !== uid));
+  const k = 'bic_' + crypto.randomBytes(24).toString('base64url');
+  db.checkKeys[sha(k)] = { uid, at: Date.now() }; saveDb();
+  return k;
+}
+const checkKeyOf = uid => Object.values(db.checkKeys || {}).find(r => r.uid === uid) || null;
+const dropCheckKey = uid => { const n = Object.keys(db.checkKeys || {}).length; db.checkKeys = Object.fromEntries(Object.entries(db.checkKeys || {}).filter(([, r]) => r.uid !== uid)); if (Object.keys(db.checkKeys).length !== n) saveDb(); };
+const checkTimes = new Map();
+const tooManyChecks = uid => { const now = Date.now(), l = (checkTimes.get(uid) || []).filter(t => now - t < 3600e3); l.push(now); checkTimes.set(uid, l); return l.length > 120; };
 const tapTimes = new Map();
 const tooManyTaps = uid => { const now = Date.now(), l = (tapTimes.get(uid) || []).filter(t => now - t < 3600e3); l.push(now); tapTimes.set(uid, l); return l.length > 40; };
 // What Wallet hands the shortcut: "$12.50", "CA$1,234.56", "12,50 $" or a number
@@ -1385,6 +1402,16 @@ async function handle(req, res) {
     const s = stateOf(who), id = s.lastTap; delete s.lastTap;
     durable(); changed(householdOf(who));
     return send(res, 200, { ok: true, msg: r.msg, id, open: (process.env.PUBLIC_URL || '').replace(/\/$/, '') + '/?txn=' + encodeURIComponent(id || '') });
+  }
+  // "Before you shop": an iPhone automation that runs when a shopping app opens asks for one line to show.
+  // It signs in with its own key, which can read this line and nothing else. ?app=Amazon picks that app's budget.
+  if (p === '/api/check') {
+    if (m !== 'GET' && m !== 'POST') return send(res, 405, { error: 'GET only' });
+    const who = checkKeyOwner(req); if (!who) return send(res, 401, { error: 'That key doesn’t work any more. Make a new one in Budget it: Settings, Before you shop.' });
+    if (tooManyChecks(who)) return send(res, 429, { error: 'Too many checks in an hour.' });
+    const s = stateOf(who); B.useCats(s);
+    const line = B.spendCheck(s, today(), String(url.searchParams.get('app') || '').slice(0, 60));
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(line);
   }
   if (p.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(m) && otherSite(req)) return send(res, 403, { error: 'That came from another website, so Budget it didn’t do it. Open Budget it itself and try again.' });
   const uid = sessionUid(req);
@@ -1791,6 +1818,12 @@ async function handle(req, res) {
     return send(res, 200, { key: makeTapKey(uid), url: (process.env.PUBLIC_URL || mcp.address(req).replace(/\/mcp$/, '')).replace(/\/$/, '') + '/api/tap' });
   }
   if (p === '/api/tap/key/remove' && m === 'POST') { if (accounts.handedOver(req)) return send(res, 403, { error: accounts.handedMsg, need: 'signin' }); dropTapKey(uid); return send(res, 200, { ok: true, msg: 'The shortcut’s key is removed. Taps stop coming in.' }); }
+  if (p === '/api/check/key' && m === 'GET') { const k = checkKeyOf(uid); return send(res, 200, { has: !!k, at: k?.at || null, used: k?.used || null, url: (process.env.PUBLIC_URL || mcp.address(req).replace(/\/mcp$/, '')).replace(/\/$/, '') + '/api/check' }); }
+  if (p === '/api/check/key' && m === 'POST') {
+    if (accounts.handedOver(req)) return send(res, 403, { error: accounts.handedMsg, need: 'signin' });
+    return send(res, 200, { key: makeCheckKey(uid), url: (process.env.PUBLIC_URL || mcp.address(req).replace(/\/mcp$/, '')).replace(/\/$/, '') + '/api/check' });
+  }
+  if (p === '/api/check/key/remove' && m === 'POST') { if (accounts.handedOver(req)) return send(res, 403, { error: accounts.handedMsg, need: 'signin' }); dropCheckKey(uid); return send(res, 200, { ok: true, msg: 'The key is removed. The automation stops showing your numbers.' }); }
   if (p === '/api/assistants' && m === 'GET') return send(res, 200, { url: mcp.address(req), list: mcp.mine(uid), idleDays: mcp.idleDays });
   if (p === '/api/assistants/key' && m === 'POST') {
     const { name, readOnly } = await readBody(req);
