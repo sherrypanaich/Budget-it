@@ -1,5 +1,16 @@
 # What's new in Budget it
 
+## v1.7.0 · December 5, 2026
+
+**Saving on autopilot.** Budget it tells you what to save the day you’re paid, and your iPhone shows what’s safe to spend the moment you open a shopping app.
+
+### New
+- **Pay yourself first.** When your pay lands, Home shows “Payday: move $345 to savings” at the top of Needs you, and your phone gets the same as a notification (from 9 am). The amount is each goal’s share of this paycheque, so the goal finishes on time, rounded up to $5. Without goals it suggests 10% of your pay. It never asks for more than leaves $200 safe to spend, and on a tight paycheque it says nothing. Move the money in your bank’s app, tap **I moved it**, and each amount goes into its goal. **Not this time** puts the card away until the next pay. Settings, Payday saving turns it off.
+- **Before you shop.** An iPhone automation (Shortcuts, Automation, App) shows one line the moment you open Amazon, Shein, Temu, Uber Eats or any app you pick: “Safe to spend $1,725 until Tue, Dec 15, about $157 a day. Shopping is over by $513 this month.” When you’re over, it starts with “Stop” and reminds you which goal skipping it keeps on track. Settings, Before you shop has the steps and the key.
+
+### Security
+- The Before you shop key is its own key. It reads that one line and nothing else, and the Apple Pay shortcut’s key can’t read it.
+
 ## v1.6.0 · December 5, 2026
 
 **A new look.** One glowing card for the number you open Budget it for, and a tidier Activity page, on your phone and on the laptop.

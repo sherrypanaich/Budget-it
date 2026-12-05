@@ -185,6 +185,15 @@
         s.goals.push({ id: rid('g'), n, target: t, saved: 0, by, ...(ac ? { acct: ac.id } : {}) });
         return `Goal created: ${n}`;
       },
+      // Payday, pay yourself first: "I moved it" adds each goal's share to it (a goal that follows an account updates
+      // by itself); "Not this time" just puts the card away until the next pay.
+      'payday.saved'(s, a) {
+        const ps = B.paydaySave(s, today()); if (!ps) bad('That payday is already done.');
+        s.paySavedFor = ps.date;
+        if (!a.moved) return 'OK, not this paycheque';
+        for (const x of ps.parts) { const g = x.id && !x.follows && (s.goals || []).find(y => y.id === x.id); if (g) { g.saved = B.round2(g.saved + x.amount); if (g.saved >= g.target && !g.doneAt) g.doneAt = Date.now(); } }
+        return `Nice. $${ps.total.toFixed(0)} put away this payday`;
+      },
       'goal.fund'(s, a) {
         const g = s.goals.find(x => x.id === a.id) || bad('That goal isn’t there any more.');
         if (g.acct) bad('This goal follows an account’s balance, so it updates by itself.');
@@ -441,6 +450,7 @@
       },
       // ---------- exchange rates and the monthly recap ----------
       'rates.auto'(s, a) { s.autoRates = !!a.on; return a.on ? 'Rates update every morning from the Bank of Canada' : 'Rates stay as you set them'; },
+      'paysave.set'(s, a) { s.paydaySaveOff = !a.on; return a.on ? 'On payday, Budget it tells you what to move to savings' : 'No payday saving reminder'; },
       'recap.set'(s, a) { s.recapOff = !a.on; return a.on ? 'A recap on the 1st of each month' : 'No monthly recap'; },
       'sample.load'(s) {
         if (s.txns.length || s.accounts.length) bad('Sample data only goes into an empty budget.');

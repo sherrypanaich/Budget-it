@@ -492,6 +492,51 @@
     return round2((g.target - saved) / months);
   }
 
+  // ---------- saving on autopilot ----------
+  // Payday: pay yourself first. When the pay Budget it knows about lands, it works out what to move to savings
+  // right away: each goal's share of this paycheque (its monthly amount spread over the paycheques in a month),
+  // or 10% of the pay when there are no goals yet. It never asks for more than leaves $200 safe to spend.
+  const PAYS_A_MONTH = { monthly: 1, 'twice a month': 2, 'every 2 weeks': 26 / 12, 'every week': 52 / 12 };
+  const KEEP_SAFE = 200;
+  const up5 = v => Math.max(5, Math.ceil(v / 5) * 5);
+  function paydaySave(st, today) {
+    const p = payday(st, today); if (!p) return null;
+    const since = addDays(today, -2);   // pay can show up a day late at some banks
+    const pay = mine(st).filter(t => t.c === 'income' && t.a >= 100 && t.date >= since && t.date <= today && baseName(t.m) === p.name)
+      .sort((a, b) => b.date.localeCompare(a.date))[0];
+    if (!pay || st.paySavedFor === pay.date) return null;
+    const perMonth = PAYS_A_MONTH[p.every] || 30.4 / (p.gap || 14);
+    const open = (st.goals || []).filter(g => goalSaved(st, g) < g.target);
+    let parts = open.map(g => ({ id: g.id, n: g.n, follows: !!g.acct, amount: up5(goalMonthly(g, today, st) / perMonth) })).filter(x => x.amount > 0);
+    const suggested = !parts.length;
+    if (suggested) parts = [{ id: null, n: 'Savings', amount: up5(pay.a * 0.1) }];
+    const safe = safeToSpend(st, today), room = safe ? safe.amount - KEEP_SAFE : Infinity;
+    let total = parts.reduce((s, x) => s + x.amount, 0);
+    if (room < 25) return null;   // a tight paycheque: no nudge rather than one that can't be done
+    if (total > room) { const f = room / total; parts = parts.map(x => ({ ...x, amount: Math.max(5, Math.floor(x.amount * f / 5) * 5) })); total = parts.reduce((s, x) => s + x.amount, 0); }
+    return { date: pay.date, pay: round2(pay.a), from: p.name, every: p.every, parts, total: round2(total), suggested, left: safe ? round2(safe.amount - total) : null };
+  }
+
+  // "Before you shop": one line for an iPhone automation that runs when a shopping app opens.
+  // app is the app's name as the automation sends it; a few known ones point at their budget.
+  const APP_CATS = [[/amazon|shein|temu|walmart|best ?buy|etsy|ebay|aliexpress|costco|ikea|target|winners|sephora|zara|h&m|uniqlo|canadian tire|marketplace/i, 'shopping'],
+    [/uber ?eats|doordash|skip|instacart|ritual|starbucks|tim ?hortons|mcdonald/i, 'dining'], [/uber|lyft/i, 'transport'],
+    [/steam|playstation|xbox|nintendo|ticketmaster|cineplex/i, 'fun']];
+  function spendCheck(st, today, app) {
+    const out = [], safe = safeToSpend(st, today), ym = ymOf(today);
+    const day = d => new Date(d + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' });
+    const $ = v => '$' + Math.round(Math.abs(v)).toLocaleString('en-CA');
+    if (safe) out.push(safe.amount < 0 ? `Stop: you’re ${$(safe.amount)} over until payday (${day(safe.payday.next)}).` : `Safe to spend ${$(safe.amount)} until ${day(safe.payday.next)}, about ${$(safe.perDay)} a day.`);
+    const hit = app && APP_CATS.find(([re]) => re.test(String(app))), status = budgetStatus(st, ym, today);
+    const mineB = hit && status.find(b => b.cat === hit[1] || topOf(b.cat) === hit[1]);
+    const worst = status.filter(b => b.state === 'over' && !isHome(b.cat)).sort((a, b) => a.left - b.left)[0];
+    const b = mineB || worst;
+    if (b) out.push(b.left < 0 ? `${b.name} is over by ${$(b.left)} this month.` : `${b.name}: ${$(b.left)} left this month.`);
+    const g = (st.goals || []).find(x => goalSaved(st, x) < x.target);
+    if (g && ((safe && safe.amount < 0) || (b && b.left < 0))) out.push(`Skipping it keeps ${g.n} on track.`);
+    return out.join(' ') || 'Budget it needs a payday or a budget before it can say what’s safe to spend.';
+  }
+
   // ---------- tags ----------
   // "#japan" style tags across categories, with their totals. Newest first.
   function tagTotals(st) {
@@ -898,7 +943,7 @@
     return out;
   }
 
-  const api = { addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { paydaySave, spendCheck, KEEP_SAFE, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
