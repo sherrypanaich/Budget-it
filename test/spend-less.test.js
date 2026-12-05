@@ -57,9 +57,19 @@ test('week() gives each of the last 7 days, today last', () => {
 test('Home leads with spending less, and keeps safe to spend one tap away', () => {
   assert.match(PAGE, /Under your usual week by/);
   assert.match(PAGE, /Over your usual week by/);
-  assert.match(PAGE, /No-spend days/);
+  assert.match(PAGE, /Dining out and shopping · last 7 days/);
+  assert.match(PAGE, /cooked at home/);
+  assert.doesNotMatch(PAGE, /No-spend days/);
   assert.match(PAGE, /What’s left until then\?/);
   assert.doesNotMatch(PAGE, /<small>Spoken for<\/small>/);
   // bill rows never show the bank's raw account name
   assert.doesNotMatch(PAGE.slice(PAGE.indexOf('function payRow'), PAGE.indexOf('function payRow') + 1500), /acct\(b\.acct\)\.name/);
+});
+
+test('the card watches dining out and shopping only, and counts days cooked at home', () => {
+  const st = base({ txns: [T('2026-12-05', 'Loblaws', -150, 'groceries'), T('2026-12-04', 'Starbucks', -6, 'coffee'), T('2026-12-03', 'Uber Eats', -40, 'delivery'),
+    T('2026-12-02', 'Zara', -80, 'clothes'), T('2026-12-01', 'Hydro', -90, 'home')] });
+  const w = B.wantsWeek(st, '2026-12-05');
+  assert.equal(w.spent, 126); assert.equal(w.dining, 46); assert.equal(w.shopping, 80);
+  assert.equal(w.homeDays, 5); assert.equal(w.ateOutToday, false);
 });

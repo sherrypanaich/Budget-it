@@ -1,5 +1,18 @@
 # What's new in Budget it
 
+## v1.9.0 · December 5, 2026
+
+**Pay off debt as a goal.** Make paying off a loan or a card a goal that fills in by itself, and give a card just its statement day to see what to pay and when.
+
+### New
+- **Pay off a debt as a goal.** Plans, New goal, **Pay off a debt**: pick a loan or card and the month you want to be debt-free. The goal starts at what you owe and fills in as the balance goes down, so there’s nothing to add by hand, and it shows what to pay each month to get there, interest included when the rate is known. A savings move your assistant sets for the goal comes off the loan. Assistants: `create_goal` with `pay_off`.
+- **Card payments in Plans and Coming up.** Each card with a statement day shows what’s left on its last statement and when it’s due, and the next statement as it builds, worked out from the card’s balance and purchases.
+
+### Improved
+- **The Home card watches dining out and shopping.** It compares the last 7 days of dining out and shopping with your usual week. Groceries, bills and other needs no longer count against you. Two tiles show dining out and shopping, each with its usual week. It also counts the days you cooked at home (days with no eating out). This replaces the no-spend days tile.
+- **A card needs only its statement day.** Type the day your statement comes and the payment is taken as due 21 days later (the least a Canadian card gives). Type the due day too if your statement says another day. The money calendar, safe to spend and reminders use it. Assistants: `set_card_dates` with only `close_day`.
+- Goal names wrap instead of being cut off, and the Plans section is called Goals.
+
 ## v1.8.0 · December 5, 2026
 
 **Spend less, and every bill payment counted.** Home now shows how your last 7 days compare with your usual week, so the big number grows when you spend less. Bills that come every 2 weeks show and count each payment.

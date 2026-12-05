@@ -525,7 +525,19 @@
         out.push({ ...b, due: x, paid, days, late: !paid && days < 0, nth: i + 1, of: dates.length });
       });
     }
+    // card payments: the last statement's (paid or not) and the coming one's, when they fall in this month
+    for (const c of cardCycles(st, today)) for (const p of cardPays(c, today)) if (ymOf(p.due) === ym) out.push({ ...p, days: daysFrom(today, p.due), late: !p.paid && p.due < today && ym === cur, nth: 1, of: 1 });
     return out.sort((a, b) => a.due.localeCompare(b.due) || a.n.localeCompare(b.n));
+  }
+  // A card's payments as bill rows: the last statement while anything is left on it (or paid, in its month) and the
+  // next statement, an estimate from today's balance until it closes.
+  function cardPays(c, today) {
+    const row = (due, a, more) => ({ key: 'card:' + c.id, card: c.id, n: (c.name || 'Card') + ' payment', a: round2(a), due, every: 'month', ...more });
+    const out = [];
+    if (c.left >= 0.5) out.push(row(c.lastDue, c.left, { paid: false, stmtLeft: true }));
+    else if (c.stmt >= 0.5 && ymOf(c.lastDue) === ymOf(today)) out.push(row(c.lastDue, c.stmt, { paid: true }));
+    const nx = Math.max(0, c.owe - c.left); if (nx >= 0.5) out.push(row(c.nextDue, nx, { paid: false, varies: true }));
+    return out;
   }
   // Which payment of its month this is, for a bill that comes every week or 2 weeks: { nth, of }
   function repeatOf(b, day) {
@@ -543,13 +555,19 @@
       const n = b.every === 'year' ? b.due : (b.next || b.due);
       if (n >= today && n <= end && !(b.every === 'year' && b.paid)) put(b, n, false);
     }
+    for (const c of cardCycles(st, today)) for (const p of cardPays(c, today)) if (!p.paid && p.due <= end) out.push({ ...p, days: daysFrom(today, p.due), late: p.due < today, nth: 1, of: 1 });
     return out.sort((a, b) => (b.late - a.late) || a.due.localeCompare(b.due));
   }
 
   // ---------- goals ----------
   // How much to put away each month to finish by the goal's month (at least one month away).
   // A goal can follow a savings account: then what's saved is that account's balance.
+  // A pay-off goal follows a loan or a card (g.debt): its target is what you owed when you set it, and what's "saved"
+  // is how much of that you've paid off since. Paid off is done.
+  const debtAcct = (st, g) => g.debt && (st.accounts || []).find(x => x.id === g.debt);
+  const owedOn = (st, a) => round2(Math.max(0, -inHome(st, a)));
   function goalSaved(st, g) {
+    const d = debtAcct(st, g); if (d) return round2(Math.max(0, Math.min(g.target, g.target - owedOn(st, d))));
     const a = g.acct && (st.accounts || []).find(x => x.id === g.acct);
     return a ? round2(Math.max(0, inHome(st, a))) : g.saved;
   }
@@ -557,6 +575,8 @@
     const saved = st ? goalSaved(st, g) : g.saved;
     if (saved >= g.target) return 0;
     const months = Math.max(1, monthsBetween(ymOf(today), g.by || nextYm(ymOf(today))));
+    // paying off: what you pay each month to clear it by then, interest included when the rate is known
+    const d = st && debtAcct(st, g); if (d) return payFor(owedOn(st, d), +d.apr || 0, months);
     return round2((g.target - saved) / months);
   }
 
@@ -624,15 +644,23 @@
 
   // ---------- this week ----------
   // Everyday spending in the last 7 days, and in a usual week (the 8 weeks before).
-  function week(st, today) {
+  function week(st, today, pick = everyday) {
     const T = new Date(today + 'T12:00:00').getTime(), back = n => ymd(new Date(T - n * 864e5));
-    const every = (from, to) => round2(mine(st).filter(t => t.date > from && t.date <= to && t.a < 0 && everyday(t.c)).reduce((s, t) => s - t.a, 0));
+    const every = (from, to) => round2(mine(st).filter(t => t.date > from && t.date <= to && t.a < 0 && pick(t.c)).reduce((s, t) => s - t.a, 0));
     const spentNow = every(back(7), today), first = mine(st).reduce((m, t) => t.date < m ? t.date : m, today);
     const weeks = Math.min(8, Math.floor((T - new Date(first + 'T12:00:00').getTime()) / (7 * 864e5)) - 1);
     const usual = weeks > 0 ? round2(every(back(7 * (weeks + 1)), back(7)) / weeks) : null;
     // each of the last 7 days, oldest first, today last
     const days = Array.from({ length: 7 }, (_, i) => every(back(7 - i), back(6 - i)));
     return { spent: spentNow, usual, days };
+  }
+
+  // The spending Home's card watches: dining out and shopping (with their smaller categories). Groceries, bills and
+  // the rest are needs and don't count against you. Days without eating out are days you cooked at home.
+  const WANTS = ['dining', 'shopping'];
+  function wantsWeek(st, today) {
+    const all = week(st, today, c => WANTS.includes(topOf(c))), dining = week(st, today, c => topOf(c) === 'dining'), shopping = week(st, today, c => topOf(c) === 'shopping');
+    return { ...all, dining: dining.spent, shopping: shopping.spent, diningUsual: dining.usual, shoppingUsual: shopping.usual, homeDays: dining.days.filter(v => !v).length, ateOutToday: dining.days[6] > 0 };
   }
 
   // ---------- things worth a heads-up ----------
@@ -799,16 +827,17 @@
   const domOnOrAfter = (from, dom) => { let ym = ymOf(from); for (;;) { const d = onDom(ym, dom); if (d >= from) return d; ym = nextYm(ym); } };
   const domBefore = (before, dom) => { let ym = ymOf(before); for (;;) { const d = onDom(ym, dom); if (d < before) return d; ym = prevYm(ym); } };
   const okDay = v => { const n = Math.round(+v); return n >= 1 && n <= 31 ? n : null; };
+  const CARD_GRACE = 21;
 
   // ---------- card statement dates ----------
   // You type two days of the month for a card: when its statement closes and when the payment is due. With only the
   // due day, the statement is taken to close 21 days before it (the usual grace period in Canada).
   // What the last statement asked for is worked out from today's balance: what you owe now, less what you bought
   // since it closed, plus what you paid since. What is left of it is what you owe now less what you bought since.
+  // With only the statement day, the payment is due 21 days after the statement (the least a Canadian card gives).
   function cardCycle(st, a, today) {
-    const due = okDay(a.dueDay); if (!due || a.type !== 'Credit card') return null;
-    const dueOf = close => domOnOrAfter(addDays(close, 1), due);
-    let close = okDay(a.closeDay);
+    const due = okDay(a.dueDay), close = okDay(a.closeDay); if ((!due && !close) || a.type !== 'Credit card') return null;
+    const dueOf = c => due ? domOnOrAfter(addDays(c, 1), due) : addDays(c, CARD_GRACE);
     const lastClose = close ? domBefore(today, close) : addDays(domBefore(addDays(today, 21), due), -21);
     const nextClose = close ? domOnOrAfter(today, close) : addDays(domOnOrAfter(addDays(today, 21), due), -21);
     const owe = round2(Math.max(0, -inHome(st, a)));
@@ -817,7 +846,9 @@
     bought = round2(bought); paid = round2(paid);
     const stmt = round2(Math.max(0, owe - bought + paid)), left = round2(Math.max(0, owe - bought)), lastDue = close ? dueOf(lastClose) : domOnOrAfter(addDays(lastClose, 1), due);
     const nextDue = close ? dueOf(nextClose) : domOnOrAfter(addDays(nextClose, 1), due);
-    return { id: a.id, name: a.name, owe, stmt, left, paid: left < 0.5, lastClose, lastDue, late: left >= 0.5 && lastDue < today, nextClose, closesIn: daysFrom(today, nextClose), nextDue,
+    // the due dates of the statements after the next one, for the money calendar
+    const later = n => { let ym = ymOf(close ? nextClose : nextDue); for (let i = 0; i < n; i++) ym = nextYm(ym); return close ? dueOf(onDom(ym, close)) : onDom(ym, due); };
+    return { id: a.id, name: a.name, owe, stmt, left, paid: left < 0.5, lastClose, lastDue, late: left >= 0.5 && lastDue < today, nextClose, closesIn: daysFrom(today, nextClose), nextDue, dueGuessed: !due, later,
       // the payment to make next: the last statement's while it isn't paid, then the coming one's
       payNext: left >= 0.5 ? { due: lastDue, a: left, days: daysFrom(today, lastDue) } : { due: nextDue, a: owe, days: daysFrom(today, nextDue), estimate: true } };
   }
@@ -872,8 +903,7 @@
       if (c) {
         if (c.left >= 0.5) add(c.late ? today : c.lastDue, name, -c.left, 'card', { late: c.late });
         add(c.nextDue, name, -Math.max(0, c.owe - c.left), 'card', { estimate: true });
-        let ym = nextYm(ymOf(c.nextDue));
-        for (let i = 0; i < 2; i++, ym = nextYm(ym)) add(onDom(ym, okDay(a.dueDay)), name, -monthly, 'card', { estimate: true });
+        for (let i = 1; i <= 2; i++) add(c.later(i), name, -monthly, 'card', { estimate: true });
       } else {
         const owe = Math.max(0, -inHome(st, a)); if (!owe) continue;
         add(addDays(today, 14), name, -owe, 'card', { guess: true });
@@ -1020,7 +1050,7 @@
     return out;
   }
 
-  const api = { monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };

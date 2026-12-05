@@ -404,6 +404,7 @@ nav.tabs .brand,.addlbl,nav.tabs .railonly{display:none}
 h3+.setg{margin-top:4px}
 .amt .keep{color:var(--cool-ink)}
 .savemore .rt b{white-space:normal}
+.goal .rt b{white-space:normal}
 .row.bill .rt b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 
 .savemore .chev{transform:rotate(180deg);color:var(--ink-muted);width:20px;height:20px;flex:none}
@@ -534,7 +535,7 @@ async function cloudBoot() {
   if (!st) { document.getElementById('view').innerHTML = `<div class="empty" style="margin-top:30vh;flex-direction:column;text-align:center"><span><strong>Couldn’t open your budget</strong>Check your connection, then try again.</span><div class="btns" style="justify-content:center"><button class="btn primary" type="button" onclick="location.reload()">Try again</button></div></div>`; return true; }
   CLOUD = true; TODAY = B.ymd(new Date());
   DEMO_OPS = window.makeBudgetOps(B, { today: () => TODAY, rid: p => p + Math.random().toString(16).slice(2, 10), sample: window.budgetSample });
-  setView({ me: { id: uid, name: name.split(' ')[0] || 'there', owner: true }, today: TODAY, version: '1.8.0', plaid: { configured: false, env: 'sandbox' }, items: [], cloud: true, state: st });
+  setView({ me: { id: uid, name: name.split(' ')[0] || 'there', owner: true }, today: TODAY, version: '1.9.0', plaid: { configured: false, env: 'sandbox' }, items: [], cloud: true, state: st });
   if (B.noteWorth(S, TODAY)) cloudSave();
   // Open on a second device too: when the other one saves, this one catches up.
   CCOL.doc('state').onSnapshot(sn => {
@@ -597,7 +598,7 @@ function demoBoot() {
   TODAY = B.ymd(new Date());
   let st = store.get('bi-demo-v1');
   if (!st || st.day !== TODAY) st = { day: TODAY, state: { hiddenBills: [], seenNew: 0, ...window.budgetSample(TODAY) } };
-  setView({ me: { id: 'demo', name: 'Sherry', owner: true }, today: TODAY, version: '1.8.0', plaid: { configured: false, env: 'sandbox' }, items: [], demo: true, state: st.state });
+  setView({ me: { id: 'demo', name: 'Sherry', owner: true }, today: TODAY, version: '1.9.0', plaid: { configured: false, env: 'sandbox' }, items: [], demo: true, state: st.state });
 }
 async function api(op, args, quiet) {
   if (!LAPTOP) {
@@ -740,8 +741,9 @@ function payRow(b, thisMonth, tags = true) {
   const near = b.days >= 0 && b.days <= 1 ? (b.days ? 'Tomorrow' : 'Today') : null;
   const when = b.paid ? 'Paid ' + wdName(b.due) : b.late ? 'Late? Was due ' + wdName(b.due) : near || (b.days > 0 && b.days <= 31 ? `${wdName(b.due)} · in ${b.days} days` : wdName(b.due));
   const nth = b.of > 1 && (thisMonth || B.ymOf(b.due) === CUR) ? ` · ${b.nth} of ${b.of}` : '';
-  const how = [({ year: 'Once a year', '2weeks': 'Every 2 weeks' + nth, week: 'Every week' + nth })[b.every], !tags ? null : b.mine ? 'Added by you' : b.early ? 'New' : null].filter(Boolean).join(' · ');
-  return `<button class="row bill" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.paid ? 'paid' : b.late ? 'late' : '')}<span class="rt"><b>${esc(billName(b.n))}</b><small${b.late && !b.paid ? ' class="late"' : ''}>${when}</small>${how ? `<small>${how}</small>` : ''}</span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`;
+  const how = b.card ? (b.stmtLeft ? 'Card · left on the statement' : b.paid ? 'Card · statement' : 'Card · about this, until the statement closes')
+    : [({ year: 'Once a year', '2weeks': 'Every 2 weeks' + nth, week: 'Every week' + nth })[b.every], !tags ? null : b.mine ? 'Added by you' : b.early ? 'New' : null].filter(Boolean).join(' · ');
+  return `<button class="row bill" type="button" ${b.card ? `data-acct="${esc(b.card)}"` : `data-bill="${esc(b.key)}"`}>${dateTile(b.due, b.paid ? 'paid' : b.late ? 'late' : '')}<span class="rt"><b>${esc(billName(b.n))}</b><small${b.late && !b.paid ? ' class="late"' : ''}>${when}</small>${how ? `<small>${how}</small>` : ''}</span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`;
 }
 const sec = (t, right = '') => `<div class="sec-h"><h2>${t}</h2>${right}</div>`;
 const mpick = () => { const ms = months(), i = ms.indexOf(month);
@@ -769,22 +771,25 @@ function home() {
   const daysLeft = B.daysIn(CUR) - B.dayOf(TODAY) + 1, nw = B.worth(S);
   const nf = fresh().length, chev = svg('back', 'ico chev');
   const head = `<header class="top"><h1>Hi ${esc(VIEW.me.name.split(' ')[0])}</h1><span style="display:flex;gap:8px"><button class="icon-btn" type="button" data-apps style="display:none" aria-label="Your apps" aria-haspopup="menu" aria-expanded="false">${svg('apps')}</button><button class="icon-btn" type="button" data-act="private" aria-label="${PRIVATE ? 'Show amounts' : 'Hide amounts'}" aria-pressed="${!!PRIVATE}">${svg(PRIVATE ? 'eyeoff' : 'eye')}</button><button class="icon-btn" type="button" data-act="settings" aria-label="Settings"><span class="av">${esc(VIEW.me.name[0] || '?')}</span></button></span></header>`;
-  const safe = hasData() ? B.safeToSpend(S, TODAY) : null, wk = hasData() ? B.week(S, TODAY) : null;
-  // Your number: how your last 7 days of everyday spending compare with your usual week. It grows when you spend less.
+  const safe = hasData() ? B.safeToSpend(S, TODAY) : null, wk = hasData() ? B.wantsWeek(S, TODAY) : null;
+  // Your number: the last 7 days of dining out and shopping against your usual week. Groceries, bills and the rest are
+  // needs, so they don't count against you, and a day without eating out counts as a day you cooked at home.
   // Safe to spend stays one tap away (What's left until payday?), never the big number: a big number to spend invites spending.
   const hero = wk && (wk.usual != null || wk.spent > 0) ? (() => {
-    const diff = wk.usual == null ? null : B.round2(wk.usual - wk.spent), today0 = !wk.days[6], nos = wk.days.filter(v => !v).length;
-    const st = diff == null ? 'new' : diff >= 10 ? 'under' : diff <= -10 ? 'over' : 'same', M = v => money(v, { round: true });
+    const diff = wk.usual == null ? null : B.round2(wk.usual - wk.spent), M = v => money(v, { round: true });
+    const st = diff == null ? 'new' : diff >= 10 ? 'under' : diff <= -10 ? 'over' : 'same';
     const line = { under: 'Under your usual week by', over: 'Over your usual week by', same: 'Right at your usual week', new: 'Spent in the last 7 days' }[st];
     const big = st === 'under' ? diff : st === 'over' ? -diff : wk.spent;
-    let hl = st === 'new' ? 'Your usual week shows up after 2 weeks of history.' : st === 'same' ? `Your usual week is ${M(wk.usual)}. A quiet day gets you under.` : `${M(wk.spent)} spent. Your usual week is ${M(wk.usual)}.`;
-    if (today0) hl += st === 'over' ? ' Nothing spent today so far. Keep it there.' : ' Nothing spent today so far.';
+    let hl = st === 'new' ? 'Your usual week shows up after 2 weeks of history.' : st === 'same' ? `Your usual week is ${M(wk.usual)}. A night in gets you under.` : `${M(wk.spent)} spent. Your usual week is ${M(wk.usual)}.`;
+    const home = wk.homeDays === 7 ? 'You cooked at home all 7 days.' : wk.homeDays ? `You cooked at home ${wk.homeDays} of the last 7 days.` : '';
+    if (home) hl += ' ' + home + (wk.ateOutToday ? '' : ' Nothing eaten out today so far.');
     const top = Math.max(wk.spent, wk.usual || 0) * 1.25 || 1;
     const bar = st === 'new' ? '' : `<div class="pace" role="img" aria-label="${M(wk.spent)} spent, usual week ${M(wk.usual)}"><i class="${st === 'over' ? 'over' : ''}" style="width:${Math.min(100, wk.spent / top * 100)}%"></i><b style="left:${wk.usual / top * 100}%"></b></div>`;
-    return `<section class="hero${st === 'over' ? ' owing' : st === 'new' ? '' : ' glow'}" aria-label="Everyday spending, last 7 days"><p class="lbl">Everyday spending · last 7 days</p>
+    const tile = (k, v, u) => `<button type="button" data-bud="${k}"><small>${k === 'dining' ? 'Dining out' : 'Shopping'}</small><b>${M(v)}</b>${u != null ? `<small style="text-transform:none;letter-spacing:0">usual ${M(u)}</small>` : ''}</button>`;
+    return `<section class="hero${st === 'over' ? ' owing' : st === 'new' ? '' : ' glow'}" aria-label="Dining out and shopping, last 7 days"><p class="lbl">Dining out and shopping · last 7 days</p>
       <p class="line">${line}</p>${bigC(big)}${bar}<p class="hline">${hl}</p>
-      <div class="split"><button type="button" data-go="activity"><small>Today</small><b>${M(wk.days[6])}</b></button><button type="button" data-go="activity"><small>No-spend days</small><b>${nos} of 7</b></button></div>
-      ${safe ? `<p class="hline">Payday ${dOf(safe.payday.next).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })} · <button class="link" type="button" data-act="safe" style="margin:0;padding:0">What’s left until then?</button></p>` : ''}</section>`; })()
+      <div class="split">${tile('dining', wk.dining, wk.diningUsual)}${tile('shopping', wk.shopping, wk.shoppingUsual)}</div>
+      <p class="hline">Groceries and bills don’t count here.${safe ? ` Payday ${dOf(safe.payday.next).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })} · <button class="link" type="button" data-act="safe" style="margin:0;padding:0">What’s left until then?</button>` : ''}</p></section>`; })()
     : T.limit
     ? `<section class="hero${T.left < 0 ? ' owing' : ' glow'}" aria-label="This month"><p class="lbl">${monName(CUR, 1)} · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go</p>
       <p class="line">${T.left < 0 ? 'Over budget by' : 'Left to spend'}</p>${bigC(Math.abs(T.left))}
@@ -896,8 +901,8 @@ function plans() {
     : `<section class="hero"><div class="htext"><p class="lbl">Bills in ${mName}</p><p class="line">${PM > CUR ? 'Coming in ' : 'Paid in '}${mName}</p>${bigC(mTot)}<p class="hline">${pay(occ.length)}.</p></div></section>`;
   const billSum = occ.length ? `<p class="billsum"><b>${occ.length === nBills ? `${nBills} bill${nBills === 1 ? '' : 's'}` : `${pay(occ.length)} from ${nBills} bill${nBills === 1 ? '' : 's'}`}</b><span>${!mPaid.length ? (PM > CUR ? 'Nothing paid yet' : PM < CUR ? 'Not seen paid' : 'Nothing paid yet') : !nLeft ? 'All paid' : `${mPaid.length} paid · ${nLeft} to go`}</span></p>` : '';
   const goals = S.goals.length ? `<div class="card">${S.goals.map(g => { const sv = B.goalSaved(S, g), p = Math.min(1, sv / g.target); return `<div class="goal"><span class="ring" style="background:conic-gradient(${p >= 1 ? 'var(--cool-ink)' : 'var(--glow)'} ${p * 360}deg,var(--surface-200) 0)"><span>${Math.round(p * 100)}%</span></span>
-    <span class="rt"><b>${esc(g.n)}</b><small>${money(sv, { round: true })} of ${money(g.target, { round: true })}${g.acct ? ' · follows ' + esc(acct(g.acct).name) : ''}</small><small>${p >= 1 ? 'Done!' : `${money(B.goalMonthly(g, TODAY, S), { round: true })} a month to finish by ${monName(g.by)} ${g.by.slice(0, 4)}`}</small></span>
-    ${p >= 1 && !g.acct ? '<span class="pill good">Done</span>' : `<button class="btn sm${g.acct ? '' : ' primary'}" type="button" data-goal="${g.id}">${g.acct ? 'Edit' : 'Add to goal'}</button>`}</div>`; }).join('')}</div>`
+    <span class="rt"><b>${esc(g.n)}</b><small>${g.debt ? `${money(sv, { round: true })} paid off · ${money(g.target - sv, { round: true })} left` : `${money(sv, { round: true })} of ${money(g.target, { round: true })}${g.acct ? ' · follows ' + esc(acct(g.acct).name) : ''}`}</small><small>${p >= 1 ? (g.debt ? 'Paid off!' : 'Done!') : `${money(B.goalMonthly(g, TODAY, S), { round: true })} a month to ${g.debt ? 'be debt-free' : 'finish'} by ${monName(g.by)} ${g.by.slice(0, 4)}`}</small></span>
+    ${p >= 1 && !g.acct && !g.debt ? '<span class="pill good">Done</span>' : `<button class="btn sm${g.acct || g.debt ? '' : ' primary'}" type="button" data-goal="${g.id}">${g.acct || g.debt ? 'Edit' : 'Add to goal'}</button>`}</div>`; }).join('')}</div>`
     : emptyCard('No goals yet', 'Saving for a trip, a laptop or a rainy day? Budget it tells you how much to put away each month.', '<button class="btn primary" type="button" data-act="newgoal">New goal</button>');
   const tags = B.tagTotals(S);
   return cols(`<header class="top"><h1>Plans</h1></header>
@@ -907,7 +912,7 @@ function plans() {
   <p class="small muted" style="margin:8px 4px 0">About ${money(billM, { round: true })} a month across the year${yearly.length ? ', yearly bills included' : ''}. Found from charges that repeat${up.some(b => b.bank) ? ' and by your bank' : ''}${(S.myBills || []).length ? ', plus ones you added' : ''}. Reminders come ${B.remindDays(S) === 1 ? 'the evening before' : B.remindDays(S) + ' days before'} each bill. <button class="link" type="button" data-act="settings">Change in Settings</button></p>`
   : emptyCard('No bills found yet', 'Budget it spots bills from charges that repeat each month, like rent, your phone or Netflix. They show up here after a second month. You can add ones it can’t spot.', '<button class="btn" type="button" data-act="addbill">Add a bill</button>')}
 `, `${(() => { const f = hasData() ? B.forecast(S, TODAY, { days: 42 }) : null; if (!f || f.noChequing) return ''; return sec('Money calendar', '<button class="link" type="button" data-act="calendar">Open</button>') + `<button class="card pad" type="button" data-act="calendar" style="display:block;width:100%;text-align:left"><b class="${f.low.bal < 0 ? 'late' : ''}">${esc(lowLine(f))}</b>${calChart(f)}<span class="small muted">Can I afford it? Plan a purchase.</span></button>`; })()}
-  ${sec('Savings goals', S.goals.length ? '<button class="link" type="button" data-act="newgoal">New goal</button>' : '')}${goals}
+  ${sec('Goals', S.goals.length ? '<button class="link" type="button" data-act="newgoal">New goal</button>' : '')}${goals}
   ${sec('Tags and trips')}${tags.length ? `<div class="card">${tags.map(x => `<button class="row" type="button" data-search="#${esc(x.tag)}">${ticK('tag', '--c4')}<span class="rt"><b>#${esc(x.tag)}</b><small>${x.count} charge${x.count === 1 ? '' : 's'} · ${monName(B.ymOf(x.from))} ${+x.from.slice(8)}${x.from !== x.to ? ' to ' + monName(B.ymOf(x.to)) + ' ' + +x.to.slice(8) : ''}</small></span><span class="amt">${money(x.spent)}</span></button>`).join('')}</div>`
     : `<div class="card pad"><p class="small muted" style="margin:0">Tag charges like <b>#japan-trip</b> or <b>#wedding</b> to see what something cost across every category. Tap a charge to tag it, or use Select in Activity to tag many.</p></div>`}`, true);
 }
@@ -1349,6 +1354,14 @@ const acctOptions = sel => ownAccts().filter(a => a.type !== 'Credit card' && a.
 function addGoal(id) {
   const g = S.goals.find(x => x.id === id); if (!g) return;
   const saved = B.goalSaved(S, g);
+  if (g.debt) { const d = S.accounts.find(x => x.id === g.debt); const opts = []; let ym = CUR; for (let i = 0; i < 61; i++) { opts.push(ym); ym = B.nextYm(ym); }
+    return sheet(`<h3>${esc(g.n)}</h3><p style="margin:-6px 0 0">This goal follows what you owe on <b>${esc(d ? d.name : 'the loan')}</b>, so it fills in by itself as you pay it down. ${money(saved)} paid off of ${money(g.target)}.</p>
+    <label class="f">Debt-free by<select class="inp" id="gb">${opts.map(v => `<option value="${v}" ${v === g.by ? 'selected' : ''}>${monName(v, 1)} ${v.slice(0, 4)}</option>`).join('')}</select></label>
+    <p class="small muted" style="margin:0">${d && d.apr ? `At ${d.apr}% interest. ` : 'Add the interest rate on the loan to count interest too. '}Budget it works out what to pay each month.</p>
+    <div class="btns"><button class="btn primary" type="button" id="ok">Save</button><button class="btn" type="button" id="rm">Delete goal</button></div>`, root => {
+      root.querySelector('#rm').onclick = () => { close(); api('goal.delete', { id }); };
+      root.querySelector('#ok').onclick = () => { close(); api('goal.edit', { id, by: root.querySelector('#gb').value }); };
+    }); }
   if (g.acct) return sheet(`<h3>${esc(g.n)}</h3><p style="margin:-6px 0 0">This goal follows <b>${esc(acct(g.acct).name)}</b>. What’s saved is that account’s balance, ${money(saved)}, so it updates by itself.</p>
     <label class="f">Follow<select class="inp" id="ga"><option value="">Nothing, I’ll add savings myself</option>${acctOptions(g.acct)}</select></label>
     <div class="btns"><button class="btn primary" type="button" id="ok">Save</button><button class="btn" type="button" id="rm">Delete goal</button></div>`, root => {
@@ -1366,13 +1379,27 @@ function addGoal(id) {
       const a = num(root.querySelector('#ga').value); if (a > 0) api('goal.fund', { id, amount: a }); };
   });
 }
-function newGoal() {
-  const opts = []; let ym = B.nextYm(CUR); for (let i = 0; i < 24; i++) { opts.push(ym); ym = B.nextYm(ym); }
-  sheet(`<h3>New savings goal</h3><label class="f">Name<input class="inp" id="gn" placeholder="Winter tires"></label>
+function newGoal(kind) {
+  const debts = ownAccts().filter(a => (a.type === 'Loan' || a.type === 'Credit card') && B.inHome(S, a) < -1 && !S.goals.some(g => g.debt === a.id));
+  const opts = []; let ym = B.nextYm(CUR); for (let i = 0; i < (kind === 'debt' ? 60 : 24); i++) { opts.push(ym); ym = B.nextYm(ym); }
+  const pick = debts.length ? `<div class="chips" role="group" aria-label="Kind of goal" style="margin:-4px 0 4px"><button class="chip${kind === 'debt' ? '' : ' on'}" type="button" id="gkS" aria-pressed="${kind !== 'debt'}">Save up</button><button class="chip${kind === 'debt' ? ' on' : ''}" type="button" id="gkD" aria-pressed="${kind === 'debt'}">Pay off a debt</button></div>` : '';
+  if (kind === 'debt' && debts.length) return sheet(`<h3>Pay off a debt</h3>${pick}
+  <label class="f">Which one<select class="inp" id="gd">${debts.map(a => `<option value="${esc(a.id)}">${esc(a.name)}: ${money(-B.inHome(S, a), { round: true })} owed</option>`).join('')}</select></label>
+  <label class="f">Debt-free by<select class="inp" id="gb">${opts.map((v, i) => `<option value="${v}" ${i === 11 ? 'selected' : ''}>${monName(v, 1)} ${v.slice(0, 4)}</option>`).join('')}</select></label>
+  <p class="small muted" style="margin:0" id="gm" aria-live="polite"></p>
+  <div class="btns"><button class="btn primary" type="button" id="ok">Create</button><button class="btn" type="button" data-close>Cancel</button></div>`, root => {
+    const gS = root.querySelector('#gkS'); if (gS) gS.onclick = () => newGoal();
+    const show = () => { const a = S.accounts.find(x => x.id === root.querySelector('#gd').value), by = root.querySelector('#gb').value; if (!a) return;
+      const m = B.payFor(-B.inHome(S, a), +a.apr || 0, Math.max(1, B.monthsBetween(CUR, by))); root.querySelector('#gm').textContent = `About ${money(m)} a month${a.apr ? `, interest at ${a.apr}% included` : ''}. The goal fills in as what you owe goes down.`; };
+    root.querySelector('#gd').onchange = show; root.querySelector('#gb').onchange = show; show();
+    root.querySelector('#ok').onclick = () => { close(); api('goal.add', { debt: root.querySelector('#gd').value, by: root.querySelector('#gb').value }); };
+  });
+  sheet(`<h3>New goal</h3>${pick}<label class="f">Name<input class="inp" id="gn" placeholder="Winter tires"></label>
   <div class="amtin"><span>$</span><input id="gt" inputmode="decimal" placeholder="900" aria-label="Goal amount"></div>
   <label class="f">Finish by<select class="inp" id="gb">${opts.map((v, i) => `<option value="${v}" ${i === 5 ? 'selected' : ''}>${monName(v, 1)} ${v.slice(0, 4)}</option>`).join('')}</select></label>
   ${acctOptions() ? `<label class="f">Follow an account (optional)<select class="inp" id="gl"><option value="">No, I’ll add savings myself</option>${acctOptions()}</select></label>` : ''}
   <div class="btns"><button class="btn primary" type="button" id="ok">Create</button><button class="btn" type="button" data-close>Cancel</button></div>`, root => {
+    const gD = root.querySelector('#gkD'); if (gD) gD.onclick = () => newGoal('debt');
     root.querySelector('#ok').onclick = () => { const n = root.querySelector('#gn').value.trim(), t = num(root.querySelector('#gt').value); if (!n || !(t > 0)) return toast('Add a name and an amount', false); close(); api('goal.add', { n, target: t, by: root.querySelector('#gb').value, acct: root.querySelector('#gl')?.value || '' }); };
   });
 }
@@ -1588,9 +1615,9 @@ function editAcct(id) {
     : LAPTOP ? '<p class="small muted" style="margin:0">To share this account with someone, invite them first from Settings.</p>' : ''}
   ${a.manual || a.csv ? `<label class="f">Currency<select class="inp" id="acur">${B.CURRENCIES.map(c => `<option ${(a.cur || B.homeCur(S)) === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>` : a.cur ? `<p class="note">This account is in ${esc(a.cur)}. ${B.rate(S, a.cur) ? `It counts as about ${money(B.inHome(S, a), { abs: true })} in your totals.` : `Add a rate in Settings, Currencies, so it counts right in your totals.`}</p>` : ''}
   ${a.limit ? `<p class="note">${curMoney(-a.bal, a.cur)} owing of a ${curMoney(a.limit, a.cur, { round: true })} limit.</p>` : ''}
-  ${a.type === 'Credit card' ? (() => { const c = B.cardCycle(S, a, TODAY); return `<div class="card pad"><b>Statement dates</b><p class="small muted" style="margin:4px 0 8px">From your statement. Safe to spend then takes off only what’s due before payday, and you get a reminder before the due date.</p>
-    <div class="two"><label class="f">Statement closes on day<input class="inp" id="cd" inputmode="numeric" placeholder="28" value="${a.closeDay || ''}"></label><label class="f">Payment due on day<input class="inp" id="dd" inputmode="numeric" placeholder="21" value="${a.dueDay || ''}"></label></div>
-    ${c ? `<p class="small" style="margin:8px 0 0">${c.left >= 0.5 ? `<b${c.late ? ' class="late"' : ''}>${money(c.left)} left on the last statement, due ${esc(longDate(c.lastDue))}${c.late ? ' (late)' : ''}.</b> ` : 'Last statement paid. '}Closes in ${c.closesIn} day${c.closesIn === 1 ? '' : 's'} at about ${money(c.owe)}, due ${esc(longDate(c.nextDue))}.</p>` : ''}</div>`; })() : ''}
+  ${a.type === 'Credit card' ? (() => { const c = B.cardCycle(S, a, TODAY); return `<div class="card pad"><b>Statement and due date</b><p class="small muted" style="margin:4px 0 8px">Type the day your statement comes each month. The payment is then due 21 days later, unless your statement says another day. Plans and Coming up show what to pay and when, and you get a reminder before it’s due.</p>
+    <div class="two"><label class="f">Statement on day<input class="inp" id="cd" inputmode="numeric" placeholder="5" value="${a.closeDay || ''}"></label><label class="f">Due on day <span class="muted small">(optional)</span><input class="inp" id="dd" inputmode="numeric" placeholder="${a.closeDay ? ordinal(+B.addDays(`${CUR}-${String(Math.min(a.closeDay, 28)).padStart(2, '0')}`, 21).slice(8)) : '21 days later'}" value="${a.dueDay || ''}"></label></div>
+    ${c ? `<p class="small" style="margin:8px 0 0">${c.left >= 0.5 ? `<b${c.late ? ' class="late"' : ''}>${money(c.left)} left on the last statement, due ${esc(longDate(c.lastDue))}${c.late ? ' (late)' : ''}.</b> ` : 'Last statement paid. '}Next statement in ${c.closesIn} day${c.closesIn === 1 ? '' : 's'} at about ${money(c.owe)}, due ${esc(longDate(c.nextDue))}${c.dueGuessed ? ' (21 days after it)' : ''}.</p>` : ''}</div>`; })() : ''}
   ${holdingsCard(a)}
   ${a.bal < 0 ? `<div class="card pad payoff"><b>Pay it off</b><div class="two"><label class="f">Interest rate (APR %)<input class="inp" id="apr" inputmode="decimal" placeholder="20.99" value="${a.apr ?? ''}"></label>
     <label class="f">You pay each month<input class="inp" id="pay" inputmode="decimal" placeholder="${B.payFor(-a.bal, a.apr || 20, 12).toFixed(2)}" value="${a.pay ? a.pay.toFixed(2) : ''}"></label></div><p class="small" id="po" aria-live="polite" style="margin:10px 0 0"></p></div>` : ''}
@@ -1675,10 +1702,10 @@ function calendarSheet() {
   const f = B.forecast(S, TODAY, { days: 42 });
   if (f.noChequing) return sheet(`<h3>Money calendar</h3><p class="note">The calendar follows your chequing account. Connect your bank or add a chequing account first.</p><div class="btns"><button class="btn" type="button" data-close>OK</button></div>`);
   const ev = f.days.filter(d => d.items.length);
-  const nocards = ownAccts().filter(a => a.type === 'Credit card' && !a.dueDay && a.bal < 0);
+  const nocards = ownAccts().filter(a => a.type === 'Credit card' && !a.dueDay && !a.closeDay && a.bal < 0);
   sheet(`<h3>Money calendar</h3><p class="muted" style="margin:-6px 0 0">Your chequing for the next six weeks: pay coming in, bills and card payments going out${f.daily >= 1 ? `, and about ${money(f.daily, { round: true })} a day of everyday spending from chequing` : ''}.</p>
   <div class="card pad"><b class="${f.low.bal < 0 ? 'late' : ''}">${lowLine(f)}</b>${calChart(f)}${f.tight && f.low.bal >= 0 ? '<p class="small muted" style="margin:4px 0 0">Under $100 that day. Moving a planned purchase after payday would help.</p>' : ''}</div>
-  ${nocards.length ? `<p class="note">${nocards.map(a => esc(a.name)).join(', ')} ha${nocards.length === 1 ? 's' : 've'} no due date, so ${nocards.length === 1 ? 'its' : 'their'} payment is guessed at two weeks from now. <button class="link" type="button" data-acct="${esc(nocards[0].id)}" style="padding:0;margin:0">Add the statement dates</button></p>` : ''}
+  ${nocards.length ? `<p class="note">${nocards.map(a => esc(a.name)).join(', ')} ha${nocards.length === 1 ? 's' : 've'} no statement day, so ${nocards.length === 1 ? 'its' : 'their'} payment is guessed at two weeks from now. <button class="link" type="button" data-acct="${esc(nocards[0].id)}" style="padding:0;margin:0">Add the statement day</button></p>` : ''}
   <b>Can I afford it?</b><div class="two"><label class="f">How much<input class="inp" id="caA" inputmode="decimal" placeholder="300"></label><label class="f">When<input class="inp" id="caD" type="date" min="${TODAY}" value="${TODAY}"></label></div>
   <p id="caR" class="small" aria-live="polite" style="margin:0"></p>
   <label class="f">What is it? <span class="muted small">(to plan it)</span><input class="inp" id="caN" placeholder="Winter tires"></label>
@@ -2208,10 +2235,14 @@ function personSheet(p) {
   });
 }
 function whatsnew() {
-  sheet(`<span><span class="ver">v1.8.0</span> <span class="muted small" style="font-weight:700">December 5, 2026</span></span><h3>Spend less</h3>
+  sheet(`<span><span class="ver">v1.9.0</span> <span class="muted small" style="font-weight:700">December 5, 2026</span></span><h3>Pay off debt as a goal</h3>
+  <p style="margin:-4px 0 0">Make paying off a loan or a card a goal, and give a card just its statement day to see what to pay and when.</p>
+  <div class="rel"><h4>New</h4><ul><li>Pay off a debt as a goal: in Plans, New goal, Pay off a debt. Pick a loan or card and when you want to be debt-free. The goal starts at what you owe and fills in as it goes down, and shows what to pay each month, interest included.</li><li>Card payments in Plans and Coming up: what’s left on the last statement and when it’s due, and the next one as it builds.</li></ul>
+  <h4>Improved</h4><ul><li>The Home card watches dining out and shopping only, against your usual week. Groceries and bills don’t count against you, and it counts the days you cooked at home.</li><li>A card needs only its statement day. The payment is taken as due 21 days later, or type the due day if your statement says another.</li><li>Goal names wrap instead of being cut off.</li></ul></div>
+  <details class="rel"><summary><b>v1.8.0 · Spend less</b></summary><div>
   <p style="margin:-4px 0 0">Home shows how your last 7 days compare with your usual week, so the big number grows when you spend less. Bills every 2 weeks show and count each payment.</p>
   <div class="rel"><h4>New</h4><ul><li>Spend less card: how far under or over your usual week of everyday spending you are, what you spent today, and your no-spend days this week. It turns soft red only when you’re over. Safe to spend is one tap away under it.</li></ul>
-  <h4>Improved</h4><ul><li>A loan every 2 weeks shows both payments in a month, marked 1 of 2 and 2 of 2, and Plans counts payments so the month’s total matches the list.</li><li>Coming up on Home lists every payment in the next 3 weeks.</li><li>Bill names wrap instead of being cut off, read in normal case, and the bank’s raw account name is gone from bill rows.</li></ul></div>
+  <h4>Improved</h4><ul><li>A loan every 2 weeks shows both payments in a month, marked 1 of 2 and 2 of 2, and Plans counts payments so the month’s total matches the list.</li><li>Coming up on Home lists every payment in the next 3 weeks.</li><li>Bill names wrap instead of being cut off, read in normal case, and the bank’s raw account name is gone from bill rows.</li></ul></div></div></details>
   <details class="rel"><summary><b>v1.7.0 · Saving on autopilot</b></summary><div>
   <p style="margin:-4px 0 0">Your assistant works out what you can put away this month, and Budget it reminds you to move it. Your iPhone shows what’s safe to spend the moment you open a shopping app.</p>
   <div class="rel"><h4>New</h4><ul><li>Move what your assistant sets: Muse looks at how your month ends (pay still coming, bills, card payments, your usual spending, your loans and goals) and sets how much to move and where. It shows at the top of Home and on your phone. Tap I moved it and each part goes into its goal, or comes off a loan you keep yourself. No fixed percentage: the amount is yours each month.</li><li>Debt first: a loan with its interest rate and monthly payment shows when you’ll be debt-free, highest interest first, and your assistant sees it when it plans the move. A loan without them shows “Plan paying off” under Needs you.</li><li>Before you shop: an iPhone automation shows what’s safe to spend, and how that shop’s budget is doing, as soon as you open Amazon, Shein, Uber Eats or any app you pick. Settings, Before you shop has the steps.</li></ul><h4>Improved</h4><ul><li>Bills due before the month ends: add rent as “1 day before month end” (the 30th in December, the 27th in February), any number of days up to 9, or the last day.</li></ul></div></div></details>

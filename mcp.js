@@ -493,7 +493,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today();
         if (!s.goals.length) return 'No savings goals yet.';
-        return s.goals.map(g => { const sv = B.goalSaved(s, g); return `${said(g.n)}: ${$(sv)} of ${$(g.target)}${g.acct ? ' (follows an account balance)' : ''}${sv >= g.target ? ' (done)' : `, ${$(B.goalMonthly(g, t, s))} a month to finish by ${g.by}`}`; }).join('\n');
+        return s.goals.map(g => { const sv = B.goalSaved(s, g); return `${said(g.n)}: ${$(sv)} of ${$(g.target)}${g.acct ? ' (follows an account balance)' : g.debt ? ' paid off (a goal to pay off a loan or card; it follows what is owed)' : ''}${sv >= g.target ? ' (done)' : `, ${$(B.goalMonthly(g, t, s))} a month to finish by ${g.by}`}`; }).join('\n');
       } },
     { name: 'set_category', title: 'Change a category', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Changes the category of one transaction (ids come from list_transactions). Set always=true to also make a rule so that place always goes in this category, including past transactions. Confirm the change with the user first.',
@@ -652,9 +652,18 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return accts.map(x => { const n = st.accounts.find(y => y.id === x.id); return `${hits.filter(([y]) => y === x).map(([, y]) => y.sym || said(y.name)).join(', ')} now ${cur$(price, n.cur || home)} in ${said(n.name)}, which is worth ${cur$(n.bal, n.cur || home)}.`; }).join('\n');
       } },
     { name: 'create_goal', title: 'Create a savings goal', annotations: { destructiveHint: false },
-      description: 'Creates a savings goal with a target amount and the month to finish by (default two months from now). Confirm with the user first.',
-      inputSchema: { type: 'object', properties: { name: { type: 'string' }, target: { type: 'number', exclusiveMinimum: 0, description: AMOUNT }, by: { type: 'string', description: 'YYYY-MM, or a month’s name like “June” (the next one). This month or later.' } }, required: ['name', 'target'] },
+      description: 'Creates a savings goal with a target amount and the month to finish by (default two months from now). Or, with pay_off, a goal to pay off a loan or credit card by that month: its target is what is owed now and it fills in as the balance goes down. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string', description: 'Optional with pay_off (then “Pay off <loan>”)' }, target: { type: 'number', exclusiveMinimum: 0, description: AMOUNT + ' Not used with pay_off.' }, by: { type: 'string', description: 'YYYY-MM, or a month’s name like “June” (the next one). This month or later.' }, pay_off: { type: 'string', description: 'The name of a loan or credit card to pay off' } } },
       run(uid, a) {
+        if (a.pay_off != null && String(a.pay_off).trim()) {
+          const by = monthArg(a.by, undefined, 'by', true), now = B.ymOf(h.today()), q = norm(a.pay_off);
+          if (by && by < now) throw new Error(`by has to be this month (${now}) or later.`);
+          const ds = h.stateOf(uid).accounts.filter(x => !x.other && (x.type === 'Loan' || x.type === 'Credit card'));
+          const d = ds.find(x => norm(x.name) === q) || ds.find(x => norm(x.name).includes(q) || norm(x.inst || '').includes(q));
+          if (!d) throw new Error('No loan or card called that. Loans and cards: ' + (ds.map(x => said(x.name)).join(', ') || 'none'));
+          h.applyOp(uid, 'goal.add', { debt: d.id, n: String(a.name ?? '').trim(), by }); const s = h.stateOf(uid), g = s.goals[s.goals.length - 1];
+          return `Goal created: ${said(g.n)}, ${money(g.target, s)} owed now. Paying about ${money(B.goalMonthly(g, h.today(), s), s)} a month clears it by ${g.by}.`;
+        }
         const target = amountArg(a.target, 'target'), by = monthArg(a.by, undefined, 'by', true), now = B.ymOf(h.today());
         if (!String(a.name ?? '').trim()) throw new Error('Give the goal a name.');
         if (!(target > 0)) throw new Error('target has to be more than 0.');
@@ -998,12 +1007,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return { text: out.join('\n'), data: { currency: B.homeCur(s), cards: B.cardCycles(s, t) } };
       } },
     { name: 'set_card_dates', title: 'Set a card’s statement dates', annotations: { destructiveHint: false, idempotentHint: true },
-      description: 'Saves the day of the month a credit card’s statement closes and the day its payment is due (from the statement). Safe to spend then takes off only what is due before payday, and the person gets a reminder before the due date. Confirm with the user first.',
-      inputSchema: { type: 'object', properties: { card: { type: 'string', description: 'The card’s name' }, close_day: { type: 'number', description: '1 to 31' }, due_day: { type: 'number', description: '1 to 31' } }, required: ['card', 'due_day'] },
+      description: 'Saves the day of the month a credit card’s statement closes and the day its payment is due (from the statement). The statement day alone is enough: the payment is then taken as due 21 days later. Safe to spend then takes off only what is due before payday, and the person gets a reminder before the due date. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { card: { type: 'string', description: 'The card’s name' }, close_day: { type: 'number', description: '1 to 31, the statement day' }, due_day: { type: 'number', description: '1 to 31. Optional with close_day: then due 21 days after the statement.' } }, required: ['card'] },
       run(uid, a) { const s = h.stateOf(uid), q = norm(a.card), cards = s.accounts.filter(x => !x.other && x.type === 'Credit card');
         const c = cards.find(x => norm(x.name) === q) || cards.find(x => norm(x.name).includes(q) || norm(x.inst).includes(q));
         if (!c) throw new Error('No credit card called that. Cards: ' + (cards.map(x => said(x.name)).join(', ') || 'none'));
-        return h.applyOp(uid, 'card.dates', { id: c.id, closeDay: a.close_day ?? null, dueDay: a.due_day }).msg; } },
+        if (a.close_day == null && a.due_day == null) throw new Error('Give close_day (the statement day), due_day, or both.');
+        return h.applyOp(uid, 'card.dates', { id: c.id, closeDay: a.close_day ?? null, dueDay: a.due_day ?? null }).msg; } },
     // ---------- money coming back, returns and warranties ----------
     { name: 'expect_money_back', title: 'Expect money back on a charge', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Marks a charge (id from list_transactions) as money coming back: a return, a work expense, a deposit. Budget it ticks it off when the credit arrives and says so under Needs you if nothing comes in two weeks. amount is how much is coming back (all of it if left out). off=true stops waiting. Confirm with the user first.',
@@ -1054,7 +1064,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   const SAME = {
     add_cash_purchase: (a, s) => { const date = tryArg(dayArg, a.date);
       return { key: [norm(a.what), tryArg(amountArg, a.amount), date, 'cash'], what: `${said(String(a.what ?? '').trim())}, ${money(tryArg(amountArg, a.amount), s)} on ${date}` }; },
-    create_goal: (a, s) => ({ key: [norm(a.name), tryArg(amountArg, a.target), a.by || ''], what: `the goal ${said(String(a.name ?? '').trim())}, ${money(tryArg(amountArg, a.target), s)}` }),
+    create_goal: (a, s) => a.pay_off ? ({ key: ['payoff', norm(a.pay_off), a.by || ''], what: `a goal to pay off ${said(String(a.pay_off).trim())}` })
+      : ({ key: [norm(a.name), tryArg(amountArg, a.target), a.by || ''], what: `the goal ${said(String(a.name ?? '').trim())}, ${money(tryArg(amountArg, a.target), s)}` }),
     add_to_goal: (a, s) => ({ key: [norm(a.goal), tryArg(amountArg, a.amount)], what: `${money(tryArg(amountArg, a.amount), s)} to ${said(String(a.goal ?? '').trim())}` })
   };
   for (const t of tools) if (SAME[t.name]) t.inputSchema.properties.again = { type: 'boolean', description: 'Only when the person says this really is a second one, the same as one just added.' };
