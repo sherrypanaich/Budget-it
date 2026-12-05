@@ -1177,8 +1177,8 @@ async function paydaySaveNudge() {
       const ps = B.paydaySave(s, t); if (!ps || s.payNudgedFor === ps.date) continue;
       s.payNudgedFor = ps.date; saveDb();
       const f = v => '$' + Math.round(v).toLocaleString('en-CA');
-      await notify(uid, { title: `Payday: move ${f(ps.total)} to savings now`, tag: 'payday-save', url: '/?do=paysave',
-        body: (ps.suggested ? '10% of your pay, before it gets spent.' : ps.parts.map(x => `${x.n} ${f(x.amount)}`).join(', ') + '.') + (ps.left != null ? ` You’ll still have ${f(ps.left)} safe to spend.` : '') });
+      await notify(uid, { title: ps.parts.some(x => x.debt) ? `Payday: ${f(ps.total)} to debt and savings` : `Payday: move ${f(ps.total)} to savings now`, tag: 'payday-save', url: '/?do=paysave',
+        body: ps.parts.map(x => `${x.n} ${f(x.amount)}`).join(', ') + '.' + (ps.left != null ? ` You’ll still have ${f(ps.left)} safe to spend.` : '') });
     } catch (e) { console.error('Payday save:', e.message); }
   }
 }

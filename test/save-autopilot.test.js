@@ -29,10 +29,9 @@ test('payday: each goal’s share of this paycheque, and what is still safe to s
   assert.equal(B.paydaySave(fresh('2026-12-10'), '2026-12-10'), null, 'nothing between paydays');
 });
 
-test('payday with no goals suggests 10% of the pay, and a tight paycheque gets no card', () => {
+test('payday with no goals has no card (no made-up 10%), and a tight paycheque gets no card', () => {
   const s = fresh('2026-12-15'); s.goals = [];
-  const ps = B.paydaySave(s, '2026-12-15');
-  assert.equal(ps.suggested, true); assert.equal(ps.total, 285);
+  assert.equal(B.paydaySave(s, '2026-12-15'), null, 'Sherry: the amount comes from her own goals, not a rule of thumb');
   // almost nothing in chequing: there is no room to save without going under $200 safe to spend
   const t = fresh('2026-12-15'); for (const a of t.accounts) if (a.type === 'Chequing') a.bal = 300;
   assert.equal(B.paydaySave(t, '2026-12-15'), null);
@@ -61,6 +60,30 @@ test('“I moved it” adds each share to its goal; “Not this time” puts the
   assert.equal(B.paydaySave(t, T), null);
   OPS['paysave.set'](t, { on: false }); assert.equal(t.paydaySaveOff, true);
   OPS['paysave.set'](t, { on: true }); assert.equal(t.paydaySaveOff, false);
+});
+
+test('debt first: a loan with a monthly payment comes before the goals, highest interest first, never twice', () => {
+  const T = '2026-12-15', OPS = makeOps(B, { today: () => T, rid: p => p + Math.random().toString(16).slice(2, 8), sample }).OPS;
+  const s = fresh(T);
+  s.accounts.push({ id: 'car', name: 'Car loan', type: 'Loan', bal: -8400, apr: 7.9, pay: 400 }, { id: 'stu', name: 'Student loan', type: 'Loan', bal: -12000, apr: 5.5, pay: 300 });
+  const d = B.debtsOf(s);
+  assert.deepEqual(d.filter(x => x.type === 'Loan').map(x => x.name), ['Car loan', 'Student loan'], 'highest interest first');
+  assert.equal(d.find(x => x.id === 'car').months, 23);
+  const ps = B.paydaySave(s, T);
+  assert.deepEqual(ps.parts.slice(0, 2).map(x => [x.n, x.amount, x.debt]), [['Car loan', 200, true], ['Student loan', 150, true]], 'half the monthly payment, twice a month');
+  assert.equal(ps.parts[2].n, 'Emergency fund', 'goals after debt');
+  // a loan you keep by hand goes down by what you paid; goals get theirs
+  OPS['payday.saved'](s, { moved: true });
+  assert.equal(s.accounts.find(a => a.id === 'car').bal, -8200);
+  // a loan already paid by a bill before payday isn't asked for again
+  const t = fresh(T); t.accounts.push({ id: 'car', name: 'Car loan', type: 'Loan', bal: -8400, apr: 7.9, pay: 400 });
+  for (const m of ['2026-09', '2026-10', '2026-11']) t.txns.push({ id: 'cl' + m, acct: 'chq', date: m + '-20', a: -400, m: 'Car loan payment', c: 'home' });
+  assert.ok(B.safeToSpend(t, T).bills.some(b => /car loan/i.test(b.n)), 'the bank shows it as a bill');
+  assert.ok(!B.paydaySave(t, T).parts.some(x => x.debt), 'already a bill: not asked for twice');
+  // no rate or no payment yet: no debt line (Home asks for the plan instead)
+  const u = fresh(T); u.accounts.push({ id: 'new', name: 'Line of credit', type: 'Loan', bal: -3000 });
+  assert.ok(!B.paydaySave(u, T).parts.some(x => x.debt));
+  assert.equal(B.debtsOf(u).find(x => x.id === 'new').hasApr, false);
 });
 
 test('before you shop: safe to spend, then the budget of the app you opened (or the one that is over)', () => {

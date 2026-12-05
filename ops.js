@@ -191,8 +191,12 @@
         const ps = B.paydaySave(s, today()); if (!ps) bad('That payday is already done.');
         s.paySavedFor = ps.date;
         if (!a.moved) return 'OK, not this paycheque';
-        for (const x of ps.parts) { const g = x.id && !x.follows && (s.goals || []).find(y => y.id === x.id); if (g) { g.saved = B.round2(g.saved + x.amount); if (g.saved >= g.target && !g.doneAt) g.doneAt = Date.now(); } }
-        return `Nice. $${ps.total.toFixed(0)} put away this payday`;
+        for (const x of ps.parts) {
+          // a loan you keep by hand goes down by what you paid; one from your bank updates by itself
+          if (x.debt) { const ac = s.accounts.find(y => y.id === x.id && !y.other); if (ac && !ac.item && ac.bal < 0) ac.bal = B.round2(Math.min(0, ac.bal + x.amount)); continue; }
+          const g = x.id && !x.follows && (s.goals || []).find(y => y.id === x.id); if (g) { g.saved = B.round2(g.saved + x.amount); if (g.saved >= g.target && !g.doneAt) g.doneAt = Date.now(); }
+        }
+        return `Nice. $${ps.total.toFixed(0)} ${ps.parts.some(x => x.debt) ? 'to debt and savings' : 'put away'} this payday`;
       },
       'goal.fund'(s, a) {
         const g = s.goals.find(x => x.id === a.id) || bad('That goal isn’t there any more.');

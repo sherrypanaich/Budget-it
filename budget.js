@@ -495,7 +495,8 @@
   // ---------- saving on autopilot ----------
   // Payday: pay yourself first. When the pay Budget it knows about lands, it works out what to move to savings
   // right away: each goal's share of this paycheque (its monthly amount spread over the paycheques in a month),
-  // or 10% of the pay when there are no goals yet. It never asks for more than leaves $200 safe to spend.
+  // Only what your own goals need (no rule of thumb like 10%: a personal amount can come later, e.g. from your
+  // assistant). No open goals, no card. It never asks for more than leaves $200 safe to spend.
   const PAYS_A_MONTH = { monthly: 1, 'twice a month': 2, 'every 2 weeks': 26 / 12, 'every week': 52 / 12 };
   const KEEP_SAFE = 200;
   const up5 = v => Math.max(5, Math.ceil(v / 5) * 5);
@@ -507,14 +508,26 @@
     if (!pay || st.paySavedFor === pay.date) return null;
     const perMonth = PAYS_A_MONTH[p.every] || 30.4 / (p.gap || 14);
     const open = (st.goals || []).filter(g => goalSaved(st, g) < g.target);
-    let parts = open.map(g => ({ id: g.id, n: g.n, follows: !!g.acct, amount: up5(goalMonthly(g, today, st) / perMonth) })).filter(x => x.amount > 0);
-    const suggested = !parts.length;
-    if (suggested) parts = [{ id: null, n: 'Savings', amount: up5(pay.a * 0.1) }];
+    // Debt first: each loan's share of the monthly payment you set on it (Accounts, the loan, Pay it off), highest
+    // interest first. A loan whose payment already comes out as a bill before payday isn't asked for twice.
+    const safe0 = safeToSpend(st, today), billed = safe0 ? safe0.bills : [];
+    const debts = debtsOf(st).filter(d => d.pay > 0 && !billed.some(b => nameLike(b.n, d.name)))
+      .map(d => ({ id: d.id, n: d.name, debt: true, apr: d.apr, amount: up5(Math.min(d.pay, d.owe) / perMonth) }));
+    let parts = debts.concat(open.map(g => ({ id: g.id, n: g.n, follows: !!g.acct, amount: up5(goalMonthly(g, today, st) / perMonth) })).filter(x => x.amount > 0));
+    if (!parts.length) return null;
     const safe = safeToSpend(st, today), room = safe ? safe.amount - KEEP_SAFE : Infinity;
     let total = parts.reduce((s, x) => s + x.amount, 0);
     if (room < 25) return null;   // a tight paycheque: no nudge rather than one that can't be done
     if (total > room) { const f = room / total; parts = parts.map(x => ({ ...x, amount: Math.max(5, Math.floor(x.amount * f / 5) * 5) })); total = parts.reduce((s, x) => s + x.amount, 0); }
-    return { date: pay.date, pay: round2(pay.a), from: p.name, every: p.every, parts, total: round2(total), suggested, left: safe ? round2(safe.amount - total) : null };
+    return { date: pay.date, pay: round2(pay.a), from: p.name, every: p.every, parts, total: round2(total), left: safe ? round2(safe.amount - total) : null };
+  }
+
+  // What you owe on loans (and cards with an interest rate), highest interest first, with the payoff at the payment you set.
+  function debtsOf(st) {
+    return (st.accounts || []).filter(a => !a.other && !a.disconnected && (a.type === 'Loan' || (a.type === 'Credit card' && a.apr > 0)) && inHome(st, a) < -0.5)
+      .map(a => { const owe = round2(-inHome(st, a)), apr = +a.apr || 0, pay = +a.pay || 0, r = pay ? payoff(owe, apr, pay) : null;
+        return { id: a.id, name: a.name, type: a.type, owe, apr, hasApr: a.apr != null, pay, months: r && !r.never ? r.months : null, interest: r && !r.never ? r.interest : null, never: !!(r && r.never) }; })
+      .sort((a, b) => b.apr - a.apr || b.owe - a.owe);
   }
 
   // "Before you shop": one line for an iPhone automation that runs when a shopping app opens.
@@ -943,7 +956,7 @@
     return out;
   }
 
-  const api = { paydaySave, spendCheck, KEEP_SAFE, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { paydaySave, spendCheck, debtsOf, KEEP_SAFE, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };

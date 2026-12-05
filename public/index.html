@@ -775,6 +775,7 @@ function home() {
   for (const x of B.needsYou(S, TODAY)) needs.push(`<button class="needs" type="button" ${x.kind === 'card' ? `data-acct="${esc(x.id)}"` : `data-txn="${esc(x.id)}"`}>${ni(x.kind === 'card' ? 'credit' : x.kind === 'tap' ? 'question' : x.kind === 'return' ? 'cal' : 'swap', x.kind === 'return')}<span><b>${esc(x.title)}</b><small>${esc(x.body)}</small></span>${chev}</button>`);
   const rc = recapCard(); if (rc) needs.unshift(rc);
   const pc = paydayCard(); if (pc) needs.unshift(pc);
+  for (const d of B.debtsOf(S).filter(x => x.type === 'Loan' && (!x.hasApr || !x.pay)).slice(0, 2)) needs.push(`<button class="needs" type="button" data-acct="${esc(d.id)}">${ni('target', true)}<span><b>Plan paying off ${esc(d.name)}</b><small>You owe ${money(d.owe, { round: true })}. Add its interest rate and what you pay each month, and payday tells you what goes to it.</small></span>${chev}</button>`);
   if (!B.budgeted(S).length) needs.push(`<button class="needs" type="button" data-go="budgets">${ni('pie', true)}<span><b>Set your budgets</b><small>Start from what you spent last month</small></span>${chev}</button>`);
   const up = B.upcoming(S, TODAY).filter(b => !b.paid).slice(0, 3);
   const recent = [...S.txns].sort(byNewest).slice(0, WIDE() ? 8 : 4), wk = B.week(S, TODAY);
@@ -1674,17 +1675,18 @@ function recapCard() {
 function paydayCard() {
   if (!hasData() || S.paydaySaveOff) return '';
   const ps = B.paydaySave(S, TODAY); if (!ps) return '';
-  return `<button class="needs" type="button" data-act="paysave"><span class="n">${svg('piggy', '')}</span><span><b>Payday: move ${money(ps.total, { round: true })} to savings</b><small>${ps.suggested ? '10% of your pay, before it gets spent' : ps.parts.map(x => `${esc(x.n)} ${money(x.amount, { round: true })}`).join(' · ')}</small></span>${svg('back', 'ico chev')}</button>`;
+  return `<button class="needs" type="button" data-act="paysave"><span class="n">${svg('piggy', '')}</span><span><b>Payday: ${ps.parts.some(x => x.debt) ? 'pay ' + money(ps.total, { round: true }) + ' to debt and savings' : 'move ' + money(ps.total, { round: true }) + ' to savings'}</b><small>${ps.parts.map(x => `${esc(x.n)} ${money(x.amount, { round: true })}`).join(' · ')}</small></span>${svg('back', 'ico chev')}</button>`;
 }
 function paySaveSheet() {
   const ps = B.paydaySave(S, TODAY);
   if (!ps) return toast('Nothing to put away right now. The card comes back on your next payday.', false);
-  const why = x => { const g = x.id && (S.goals || []).find(y => y.id === x.id); if (!g) return '10% of your pay. Make a goal to aim it somewhere';
+  const why = x => { if (x.debt) { const d = B.debtsOf(S).find(y => y.id === x.id); return d ? `You owe ${money(d.owe, { round: true })} at ${d.apr}%${d.months ? ` · debt-free in ${d.months} month${d.months === 1 ? '' : 's'}` : ''}` : ''; }
+    const g = x.id && (S.goals || []).find(y => y.id === x.id); if (!g) return '';
     return `${money(B.goalSaved(S, g), { round: true })} of ${money(g.target, { round: true })}${g.by ? ', done by ' + monName(g.by, 1) + (g.by.slice(0, 4) !== TODAY.slice(0, 4) ? ' ' + g.by.slice(0, 4) : '') : ''}${x.follows ? ' · follows its account' : ''}`; };
-  sheet(`<h3>Pay yourself first</h3><p class="muted" style="margin:-6px 0 0">Your pay of ${money(ps.pay)} landed ${esc(longDate(ps.date))}. Move this to savings now, before it gets spent.</p>
+  sheet(`<h3>${ps.parts.some(x => x.debt) ? 'Debt first, then savings' : 'Pay yourself first'}</h3><p class="muted" style="margin:-6px 0 0">Your pay of ${money(ps.pay)} landed ${esc(longDate(ps.date))}. Move this to savings now, before it gets spent.</p>
   <div class="card loose">${ps.parts.map(x => `<div class="row noic"><span class="rt"><b>${esc(x.n)}</b><small>${esc(why(x))}</small></span><span class="amt">${money(x.amount, { round: true })}</span></div>`).join('')}
   <div class="row noic"><span class="rt"><b>Total to move</b>${ps.left != null ? `<small>Still ${money(ps.left, { round: true })} safe to spend until payday</small>` : ''}</span><span class="amt"><b>${money(ps.total, { round: true })}</b></span></div></div>
-  <p class="small muted" style="margin:0">Move it in your bank’s app (a transfer to savings), then tap I moved it. Budget it adds each amount to its goal.</p>
+  <p class="small muted" style="margin:0">Pay it in your bank’s app (to the loan, and a transfer to savings), then tap I moved it. Budget it adds each amount to its goal${ps.parts.some(x => x.debt) ? ', and takes it off a loan you keep by hand' : ''}.</p>
   <div class="btns"><button class="btn primary" type="button" id="psYes">I moved it</button><button class="btn" type="button" id="psNo">Not this time</button></div>
   <div class="btns" style="margin-top:0"><button class="link" type="button" id="psOff">${S.paydaySaveOff ? 'Turn payday reminders back on' : 'Don’t remind me on payday'}</button></div>`, root => {
     root.querySelector('#psYes').onclick = () => { close(); api('payday.saved', { moved: true }); };
@@ -2147,7 +2149,7 @@ function personSheet(p) {
 function whatsnew() {
   sheet(`<span><span class="ver">v1.7.0</span> <span class="muted small" style="font-weight:700">December 5, 2026</span></span><h3>Saving on autopilot</h3>
   <p style="margin:-4px 0 0">Budget it tells you what to save the day you’re paid, and your iPhone shows what’s safe to spend the moment you open a shopping app.</p>
-  <div class="rel"><h4>New</h4><ul><li>Pay yourself first: when your pay lands, Home (and a notification) says what to move to savings: each goal’s share of this paycheque, or 10% of your pay without goals. It never asks for more than leaves $200 safe to spend. Tap I moved it and the amounts go into your goals.</li><li>Before you shop: an iPhone automation shows what’s safe to spend, and how that shop’s budget is doing, as soon as you open Amazon, Shein, Uber Eats or any app you pick. Settings, Before you shop has the steps.</li></ul></div>
+  <div class="rel"><h4>New</h4><ul><li>Pay yourself first: when your pay lands, Home (and a notification) says what to move to savings: each goal’s share of this paycheque. It never asks for more than leaves $200 safe to spend. Tap I moved it and the amounts go into your goals.</li><li>Debt first: a loan with its interest rate and monthly payment comes before your goals on payday, highest interest first, and the sheet shows when you’ll be debt-free.</li><li>Before you shop: an iPhone automation shows what’s safe to spend, and how that shop’s budget is doing, as soon as you open Amazon, Shein, Uber Eats or any app you pick. Settings, Before you shop has the steps.</li></ul></div>
   <details class="rel"><summary><b>v1.6.0 · A new look</b></summary><div>
   <p style="margin:-4px 0 0">One glowing card for the number you open Budget it for, and a tidier Activity page, on your phone and on the laptop.</p>
   <h4>Improved</h4><ul><li>Safe to spend (or Left to spend) glows amber on Home, with its two numbers in soft tiles underneath. When you’re over, the card turns soft red instead.</li><li>Activity: Trends and Reports sit side by side as two tiles, so neither name runs off a small phone.</li><li>The category filter on Activity shows main categories only. Pick one and its smaller ones open beside it.</li><li>Long button names wrap onto a second line instead of running off the screen.</li></ul></div></details>
