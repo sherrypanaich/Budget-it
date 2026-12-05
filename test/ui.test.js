@@ -73,3 +73,15 @@ test('picked charges are named in the sheet titles', () => {
   assert.match(PAGE, /<h3>Move \$\{picked\.size\} charge\$\{picked\.size === 1 \? '' : 's'\} to<\/h3>/);
   assert.match(PAGE, /<h3>Tag \$\{picked\.size\} charge\$\{picked\.size === 1 \? '' : 's'\}<\/h3>/);
 });
+
+test('nothing slides sideways on a phone: pages and sheets are locked, and iPhone date boxes fit their column', () => {
+  assert.match(css, /html\{overflow-x:hidden;overflow-x:clip;overscroll-behavior:none/);
+  assert.match(css, /body\{overflow-x:clip/);
+  assert.match(css, /\.sheet\{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y pinch-zoom\}/);
+  assert.match(css, /\.inp:is\(\[type=date\][^{]*\{-webkit-appearance:none;appearance:none;display:block;max-width:100%/);
+  assert.match(css, /label\.f>\*\{min-width:0;max-width:100%\}/);
+});
+
+test('the money calendar keeps the space before “Add the statement dates”', () => {
+  assert.match(between('function calendarSheet(', '\n}\n'), /two weeks from now\. <button class="link"[^>]*style="padding:0;margin:0">Add the statement dates/);
+});
