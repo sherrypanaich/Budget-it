@@ -785,10 +785,15 @@ function home() {
     if (home) hl += ' ' + home + (wk.ateOutToday ? '' : ' Nothing eaten out today so far.');
     const top = Math.max(wk.spent, wk.usual || 0) * 1.25 || 1;
     const bar = st === 'new' ? '' : `<div class="pace" role="img" aria-label="${M(wk.spent)} spent, usual week ${M(wk.usual)}"><i class="${st === 'over' ? 'over' : ''}" style="width:${Math.min(100, wk.spent / top * 100)}%"></i><b style="left:${wk.usual / top * 100}%"></b></div>`;
-    const tile = (k, v, u) => `<button type="button" data-bud="${k}"><small>${k === 'dining' ? 'Dining out' : 'Shopping'}</small><b>${M(v)}</b>${u != null ? `<small style="text-transform:none;letter-spacing:0">usual ${M(u)}</small>` : ''}</button>`;
+    // Two tiles: what went to dining out and shopping together ("Wasted"), and your goal, a pay-off goal first
+    const sub = t => `<small style="text-transform:none;letter-spacing:0">${t}</small>`;
+    const open = S.goals.filter(g => B.goalSaved(S, g) < g.target), goal = open.find(g => g.debt) || open[0];
+    const gTile = goal ? (() => { const sv = B.goalSaved(S, goal); return `<button type="button" data-goal="${esc(goal.id)}"><small>${esc(goal.n)}</small><b>${Math.floor(sv / goal.target * 100)}%</b>${sub(`${M(goal.target - sv)} ${goal.debt ? 'left to pay' : 'to go'}`)}</button>`; })()
+      : `<button type="button" data-act="newgoal"><small>Goal</small><b>Set one</b>${sub('Save up or pay off a debt')}</button>`;
+    const wTile = `<button type="button" data-bud="dining"><small>Wasted</small><b>${M(wk.spent)}</b>${sub(wk.usual != null ? `usual ${M(wk.usual)}` : 'dining out + shopping')}</button>`;
     return `<section class="hero${st === 'over' ? ' owing' : st === 'new' ? '' : ' glow'}" aria-label="Dining out and shopping, last 7 days"><p class="lbl">Dining out and shopping · last 7 days</p>
       <p class="line">${line}</p>${bigC(big)}${bar}<p class="hline">${hl}</p>
-      <div class="split">${tile('dining', wk.dining, wk.diningUsual)}${tile('shopping', wk.shopping, wk.shoppingUsual)}</div>
+      <div class="split">${wTile}${gTile}</div>
       <p class="hline">Groceries and bills don’t count here.${safe ? ` Payday ${dOf(safe.payday.next).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })} · <button class="link" type="button" data-act="safe" style="margin:0;padding:0">What’s left until then?</button>` : ''}</p></section>`; })()
     : T.limit
     ? `<section class="hero${T.left < 0 ? ' owing' : ' glow'}" aria-label="This month"><p class="lbl">${monName(CUR, 1)} · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go</p>
@@ -2238,7 +2243,7 @@ function personSheet(p) {
 function whatsnew() {
   sheet(`<span><span class="ver">v1.9.2</span> <span class="muted small" style="font-weight:700">December 5, 2026</span></span><h3>A shorter Home</h3>
   <p style="margin:-4px 0 0">Home no longer repeats your budgets and bills, which have their own pages.</p>
-  <div class="rel"><h4>Improved</h4><ul><li>Bills on Home are one line: the next payment, what’s due in the next 3 weeks and chequing’s lowest point. Tap it for Plans.</li><li>The budgets list left Home. A budget that’s over still shows under Needs you.</li></ul></div>
+  <div class="rel"><h4>Improved</h4><ul><li>The top card on Home shows your goal (a pay-off goal first), and dining out and shopping together as one number: Wasted.</li><li>Bills on Home are one line: the next payment, what’s due in the next 3 weeks and chequing’s lowest point. Tap it for Plans.</li><li>The budgets list left Home. A budget that’s over still shows under Needs you.</li></ul></div>
   <details class="rel"><summary><b>v1.9.0 · Pay off debt as a goal</b></summary><div>
   <p style="margin:-4px 0 0">Make paying off a loan or a card a goal, and give a card just its statement day to see what to pay and when.</p>
   <div class="rel"><h4>New</h4><ul><li>Pay off a debt as a goal: in Plans, New goal, Pay off a debt. Pick a loan or card and when you want to be debt-free. The goal starts at what you owe and fills in as it goes down, and shows what to pay each month, interest included.</li><li>Card payments in Plans and Coming up: what’s left on the last statement and when it’s due, and the next one as it builds.</li></ul>

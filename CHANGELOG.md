@@ -5,6 +5,8 @@
 **A shorter Home.** Home no longer repeats your budgets and bills, which have their own pages.
 
 ### Improved
+- **Your goal on the top card.** The card on Home now shows your goal next to what you spent: how far along it is and what’s left (a goal to pay off a debt comes first). Tap it to open the goal.
+- **Wasted.** Dining out and shopping are one number on the card, Wasted, with your usual week under it.
 - **Bills on Home are one line.** The next payment and when it’s due, how many payments and how much in the next 3 weeks, and chequing’s lowest point. Tap it for Plans, where every bill of the month is.
 - **The budgets list left Home.** It’s all on Budgets. A budget that’s over still shows under Needs you.
 
