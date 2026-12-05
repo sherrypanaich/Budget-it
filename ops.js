@@ -166,9 +166,13 @@
         // every week or 2 weeks: counted from a day it's due (the next one, or any one before)
         const start = B.GAP[every] ? (isDate(a.start) ? a.start : bad('Pick the day the next one is due.')) : null;
         s.myBills = s.myBills || [];
-        const b = { id: rid('b'), n, a: amt, d: start ? +start.slice(8) : day(a.d), every, month, c: okCat(a.c) ? a.c : 'home', sub: !!a.sub };
+        // every month, counted back from the month's end: 0 = the last day, 1 = the day before (rent due on the 30th)
+        const end = every === 'month' && a.end != null && a.end !== '' ? Math.round(num(a.end)) : null;
+        if (end != null && !(end >= 0 && end <= 9)) bad('Pick how many days before the end of the month.');
+        const b = { id: rid('b'), n, a: amt, d: start ? +start.slice(8) : end != null ? 31 - end : day(a.d), every, month, c: okCat(a.c) ? a.c : 'home', sub: !!a.sub };
         if (start) b.start = start;
-        if (a.id) { const old = s.myBills.find(x => x.id === a.id) || bad('That bill isn’t there any more.'); Object.assign(old, { ...b, id: old.id }); if (!start) delete old.start; return 'Bill saved'; }
+        if (end != null) b.end = end;
+        if (a.id) { const old = s.myBills.find(x => x.id === a.id) || bad('That bill isn’t there any more.'); Object.assign(old, { ...b, id: old.id }); if (!start) delete old.start; if (end == null) delete old.end; return 'Bill saved'; }
         s.myBills.push(b); return `Added ${n}`;
       },
       'bill.delete'(s, a) { s.myBills = (s.myBills || []).filter(b => b.id !== a.id); return 'Bill removed'; },

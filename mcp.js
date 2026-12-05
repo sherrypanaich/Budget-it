@@ -790,14 +790,15 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       description: 'Adds a bill or subscription Budget it can’t spot by itself (like rent paid by e-transfer), so it shows on Plans, in safe to spend and in reminders. Confirm with the user first.',
       inputSchema: { type: 'object', properties: { name: { type: 'string' }, amount: { type: 'number', exclusiveMinimum: 0, description: AMOUNT }, day: { type: 'integer', minimum: 1, maximum: 31, description: 'Day of the month it’s due (monthly and yearly bills)' },
         every: { type: 'string', enum: ['month', 'year', '2weeks', 'week'], default: 'month', description: '2weeks is every two weeks (biweekly)' },
-        start: { type: 'string', description: 'For a weekly or every-2-weeks bill: the day the next one is due, YYYY-MM-DD' }, month: { type: 'integer', minimum: 1, maximum: 12, description: 'For a yearly bill, the month it’s due (1 to 12)' }, category: { type: 'string', description: SPEND_HELP + ' Default home.' }, subscription: { type: 'boolean', default: false } }, required: ['name', 'amount'] },
+        start: { type: 'string', description: 'For a weekly or every-2-weeks bill: the day the next one is due, YYYY-MM-DD' }, month: { type: 'integer', minimum: 1, maximum: 12, description: 'For a yearly bill, the month it’s due (1 to 12)' }, days_before_month_end: { type: 'integer', minimum: 0, maximum: 9, description: 'For a monthly bill due near the end of the month instead of on a set day: 0 = the last day, 1 = the day before the last day (rent due on the 30th of a 31-day month, the 27th of February). Use instead of day.' }, category: { type: 'string', description: SPEND_HELP + ' Default home.' }, subscription: { type: 'boolean', default: false } }, required: ['name', 'amount'] },
       run(uid, a) {
         const c = a.category ? findCat(a.category) : 'home'; if (!c) throw new Error('Unknown category. ' + catList(true));
         const amount = amountArg(a.amount); if (!(amount > 0)) throw new Error('amount has to be more than 0.');
         const every = B.okEvery(a.every);
         if (B.GAP[every] && !a.start) throw new Error('A weekly or every-2-weeks bill needs start: the day the next one is due, YYYY-MM-DD.');
-        if (!B.GAP[every] && a.day == null) throw new Error('A monthly or yearly bill needs day: the day of the month it’s due.');
-        h.applyOp(uid, 'bill.add', { n: a.name, amount, d: a.day, every, month: a.month, start: a.start, c, sub: !!a.subscription });
+        const end = every === 'month' && a.days_before_month_end != null ? a.days_before_month_end : null;
+        if (!B.GAP[every] && a.day == null && end == null) throw new Error('A monthly or yearly bill needs day: the day of the month it’s due (or days_before_month_end).');
+        h.applyOp(uid, 'bill.add', { n: a.name, amount, d: end != null ? null : a.day, end, every, month: a.month, start: a.start, c, sub: !!a.subscription });
         const s = h.stateOf(uid), b = B.upcoming(s, h.today()).find(x => x.mine && x.n === String(a.name).trim().slice(0, 40));
         return `Added ${said(a.name)}: ${money(amount, s)} ${B.everyText({ every })}${b ? ', due ' + b.due : ''}.`;
       } },

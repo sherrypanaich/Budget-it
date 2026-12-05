@@ -48,6 +48,10 @@
   // A charge counts unless it's someone else's (shared with you) or you hid it.
   const round2 = n => Math.round(n * 100) / 100;
   const pad = n => String(n).padStart(2, '0');
+  // The day of the month a monthly bill is due in ym: its day (the 31st in a short month is its last day), or, for a
+  // bill set to the end of the month (end 0 = the last day, 1 = the day before, like rent due on the 30th of a
+  // 31-day month and the 27th of February), counted back from the month's last day.
+  const billDom = (b, ym) => b.end != null ? daysIn(ym) - b.end : Math.min(b.d, daysIn(ym));
 
   // ---------- dates ----------
   const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -428,7 +432,7 @@
       const k = norm(p.n); if (!k || have.has(k) || hide.has(k) || (st.myBills || []).some(b => norm(b.n) === k)) continue;
       out.push({ m: p.n, key: k, n: p.n, a: round2(p.a), d: p.d, acct: p.acct || null, c: p.c || 'home', varies: !!p.varies, sub: SUBS.test(p.n), bank: true, every: okEvery(p.every), month: p.month || null, start: p.start || null }); have.add(k);
     }
-    for (const b of st.myBills || []) out.push({ m: b.n, key: 'my:' + b.id, id: b.id, n: b.n, a: b.a, d: b.d, acct: b.acct || null, c: b.c || 'home', varies: false, sub: !!b.sub, mine: true, every: okEvery(b.every), month: b.month || null, start: b.start || null });
+    for (const b of st.myBills || []) out.push({ m: b.n, key: 'my:' + b.id, id: b.id, n: b.n, a: b.a, d: b.d, acct: b.acct || null, c: b.c || 'home', varies: false, sub: !!b.sub, mine: true, every: okEvery(b.every), month: b.month || null, start: b.start || null, end: b.end != null && okEvery(b.every) === 'month' ? b.end : null });
     return out.sort((a, b) => a.d - b.d);
   }
   // Has this bill been charged in month ym?
@@ -458,9 +462,9 @@
         if (due < today || paid) { y++; due = `${y}-${pad(mo)}-${pad(Math.min(b.d, daysIn(`${y}-${pad(mo)}`)))}`; }
         return { ...b, paid, days: Math.round((new Date(due + 'T12:00:00') - T) / 864e5), late: false, due };
       }
-      const paid = isPaid(b, ym), day = Math.min(b.d, dim);
-      const days = paid ? dim - d + Math.min(b.d, daysIn(nextYm(ym))) : day - d;
-      return { ...b, paid, days, late: !paid && days < 0, due: paid ? `${nextYm(ym)}-${pad(Math.min(b.d, daysIn(nextYm(ym))))}` : `${ym}-${pad(day)}` };
+      const paid = isPaid(b, ym), day = billDom(b, ym);
+      const days = paid ? dim - d + billDom(b, nextYm(ym)) : day - d;
+      return { ...b, paid, days, late: !paid && days < 0, due: paid ? `${nextYm(ym)}-${pad(billDom(b, nextYm(ym)))}` : `${ym}-${pad(day)}` };
     }).sort((a, b) => a.days - b.days);
   }
   // The bills due on one day (tomorrow, for the evening reminder). One already charged this month is due again next
@@ -790,7 +794,7 @@
       if (b.every === 'year') { add(b.due, b.n, -b.a, 'bill'); continue; }
       if (GAP[b.every]) { for (const d of dueDays(b, b.due, end)) add(d, b.n, -b.a, 'bill'); continue; }
       let ym = ymOf(b.due);
-      for (let i = 0; i < 3; i++, ym = nextYm(ym)) add(onDom(ym, b.d), b.n, -b.a, 'bill');
+      for (let i = 0; i < 3; i++, ym = nextYm(ym)) add(`${ym}-${pad(billDom(b, ym))}`, b.n, -b.a, 'bill');
     }
     // Card payments: on their due dates when you typed them, otherwise in about two weeks (marked as a guess)
     const T0 = new Date(today + 'T12:00:00').getTime(), since90 = ymd(new Date(T0 - 90 * 864e5));
@@ -948,7 +952,7 @@
     return out;
   }
 
-  const api = { monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
