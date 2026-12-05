@@ -535,7 +535,7 @@ async function cloudBoot() {
   if (!st) { document.getElementById('view').innerHTML = `<div class="empty" style="margin-top:30vh;flex-direction:column;text-align:center"><span><strong>Couldn’t open your budget</strong>Check your connection, then try again.</span><div class="btns" style="justify-content:center"><button class="btn primary" type="button" onclick="location.reload()">Try again</button></div></div>`; return true; }
   CLOUD = true; TODAY = B.ymd(new Date());
   DEMO_OPS = window.makeBudgetOps(B, { today: () => TODAY, rid: p => p + Math.random().toString(16).slice(2, 10), sample: window.budgetSample });
-  setView({ me: { id: uid, name: name.split(' ')[0] || 'there', owner: true }, today: TODAY, version: '1.9.0', plaid: { configured: false, env: 'sandbox' }, items: [], cloud: true, state: st });
+  setView({ me: { id: uid, name: name.split(' ')[0] || 'there', owner: true }, today: TODAY, version: '1.9.2', plaid: { configured: false, env: 'sandbox' }, items: [], cloud: true, state: st });
   if (B.noteWorth(S, TODAY)) cloudSave();
   // Open on a second device too: when the other one saves, this one catches up.
   CCOL.doc('state').onSnapshot(sn => {
@@ -598,7 +598,7 @@ function demoBoot() {
   TODAY = B.ymd(new Date());
   let st = store.get('bi-demo-v1');
   if (!st || st.day !== TODAY) st = { day: TODAY, state: { hiddenBills: [], seenNew: 0, ...window.budgetSample(TODAY) } };
-  setView({ me: { id: 'demo', name: 'Sherry', owner: true }, today: TODAY, version: '1.9.0', plaid: { configured: false, env: 'sandbox' }, items: [], demo: true, state: st.state });
+  setView({ me: { id: 'demo', name: 'Sherry', owner: true }, today: TODAY, version: '1.9.2', plaid: { configured: false, env: 'sandbox' }, items: [], demo: true, state: st.state });
 }
 async function api(op, args, quiet) {
   if (!LAPTOP) {
@@ -785,10 +785,15 @@ function home() {
     if (home) hl += ' ' + home + (wk.ateOutToday ? '' : ' Nothing eaten out today so far.');
     const top = Math.max(wk.spent, wk.usual || 0) * 1.25 || 1;
     const bar = st === 'new' ? '' : `<div class="pace" role="img" aria-label="${M(wk.spent)} spent, usual week ${M(wk.usual)}"><i class="${st === 'over' ? 'over' : ''}" style="width:${Math.min(100, wk.spent / top * 100)}%"></i><b style="left:${wk.usual / top * 100}%"></b></div>`;
-    const tile = (k, v, u) => `<button type="button" data-bud="${k}"><small>${k === 'dining' ? 'Dining out' : 'Shopping'}</small><b>${M(v)}</b>${u != null ? `<small style="text-transform:none;letter-spacing:0">usual ${M(u)}</small>` : ''}</button>`;
+    // Two tiles: what went to dining out and shopping together ("Wasted"), and your goal, a pay-off goal first
+    const sub = t => `<small style="text-transform:none;letter-spacing:0">${t}</small>`;
+    const open = S.goals.filter(g => B.goalSaved(S, g) < g.target), goal = open.find(g => g.debt) || open[0];
+    const gTile = goal ? (() => { const sv = B.goalSaved(S, goal); return `<button type="button" data-goal="${esc(goal.id)}"><small>${esc(goal.n)}</small><b>${Math.floor(sv / goal.target * 100)}%</b>${sub(`${M(goal.target - sv)} ${goal.debt ? 'left to pay' : 'to go'}`)}</button>`; })()
+      : `<button type="button" data-act="newgoal"><small>Goal</small><b>Set one</b>${sub('Save up or pay off a debt')}</button>`;
+    const wTile = `<button type="button" data-bud="dining"><small>Wasted</small><b>${M(wk.spent)}</b>${sub(wk.usual != null ? `usual ${M(wk.usual)}` : 'dining out + shopping')}</button>`;
     return `<section class="hero${st === 'over' ? ' owing' : st === 'new' ? '' : ' glow'}" aria-label="Dining out and shopping, last 7 days"><p class="lbl">Dining out and shopping · last 7 days</p>
       <p class="line">${line}</p>${bigC(big)}${bar}<p class="hline">${hl}</p>
-      <div class="split">${tile('dining', wk.dining, wk.diningUsual)}${tile('shopping', wk.shopping, wk.shoppingUsual)}</div>
+      <div class="split">${wTile}${gTile}</div>
       <p class="hline">Groceries and bills don’t count here.${safe ? ` Payday ${dOf(safe.payday.next).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })} · <button class="link" type="button" data-act="safe" style="margin:0;padding:0">What’s left until then?</button>` : ''}</p></section>`; })()
     : T.limit
     ? `<section class="hero${T.left < 0 ? ' owing' : ' glow'}" aria-label="This month"><p class="lbl">${monName(CUR, 1)} · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go</p>
@@ -818,17 +823,18 @@ function home() {
   const rc = recapCard(); if (rc) needs.unshift(rc);
   for (const d of B.debtsOf(S).filter(x => x.type === 'Loan' && (!x.hasApr || !x.pay)).slice(0, 2)) needs.push(`<button class="needs" type="button" data-acct="${esc(d.id)}">${ni('target', true)}<span><b>Plan paying off ${esc(d.name)}</b><small>You owe ${money(d.owe, { round: true })}. Add its interest rate and what you pay each month, and your assistant can count it when it plans what you move.</small></span>${chev}</button>`);
   if (!B.budgeted(S).length) needs.push(`<button class="needs" type="button" data-go="budgets">${ni('pie', true)}<span><b>Set your budgets</b><small>Start from what you spent last month</small></span>${chev}</button>`);
-  const upAll = B.comingUp(S, TODAY, 21), up = upAll.slice(0, 5), upMore = upAll.slice(5), upSum = upAll.reduce((t, b) => t + b.a, 0);
+  const upAll = B.comingUp(S, TODAY, 21), upSum = upAll.reduce((t, b) => t + b.a, 0);
   const recent = [...S.txns].sort(byNewest).slice(0, WIDE() ? 8 : 4);
-  const bs = B.budgetStatus(S, CUR, TODAY).filter(b => !B.isHome(b.cat)).sort((a, b) => (b.state === 'over') - (a.state === 'over') || b.spent / b.limit - a.spent / a.limit).slice(0, 3);
   const tiles = `<div class="tiles"><button class="tile" type="button" data-go="activity"><small>${monName(CUR)} spend</small>${tileNum(B.moneyOut(S, CUR))}</button>
     <button class="tile" type="button" data-go="budgets"><small>Per day</small>${tileNum(B.perDay(S, TODAY))}</button>
     <button class="tile" type="button" data-sub="accounts"><small>Net worth</small>${tileNum(nw)}</button></div>`;
   const needsH = needs.length ? sec('Needs you', `<span class="pill bad">${needs.length}</span>`) + `<div class="card">${needs.join('')}</div>` : '';
-  const budH = bs.length ? sec('Budgets', '<button class="link" type="button" data-go="budgets">All budgets</button>') + `<div class="card">${bs.map(budRow).join('')}</div>` : '';
   const fc = hasData() ? B.forecast(S, TODAY, { days: 42 }) : null;
   const calH = fc && !fc.noChequing ? `<button class="needs" type="button" data-act="calendar">${ni('calcheck', fc.low.bal >= fc.cushion)}<span><b>${esc(lowLine(fc))}</b><small>Money calendar · the next six weeks of chequing</small></span>${chev}</button>` : '';
-  const upH = (up.length || calH) ? sec('Coming up', `<button class="link" type="button" data-go="plans">${upAll.length ? `${upAll.length} payment${upAll.length === 1 ? '' : 's'} · ${money(upSum, { round: true })}` : 'Plans'}</button>`) + `<div class="card">${calH}${up.map(b => payRow(b, false, false)).join('')}${upMore.length ? `<button class="row noic" type="button" data-go="plans"><span class="rt"><b>${upMore.length} more in the next 3 weeks</b><small>See them all in Plans</small></span><span class="amt">${money(upMore.reduce((t, b) => t + b.a, 0), { round: true })}</span></button>` : ''}</div>` : '';
+  // Bills and budgets have their own pages (Plans, Budgets), so Home keeps one line for what's next: the next payment,
+  // how much is due in the next 3 weeks, and chequing's lowest point. A budget that's over is already under Needs you.
+  const nx = upAll[0], wd = x => new Date(x + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' });
+  const upH = nx || calH ? `<div class="card" style="margin-top:14px"><button class="needs" type="button" data-go="plans">${ni('calcheck', !(fc && !fc.noChequing && fc.low.bal < fc.cushion) && !(nx && nx.late))}<span><b>${nx ? `${nx.late ? 'Late? ' : 'Next: '}${esc(billName(nx.n))} ${money(nx.a)} ${nx.days === 0 ? 'today' : nx.days === 1 ? 'tomorrow' : nx.late ? 'was due ' + wd(nx.due) : wd(nx.due)}` : esc(lowLine(fc))}</b><small>${nx ? `${upAll.length} payment${upAll.length === 1 ? '' : 's'}, ${money(upSum, { round: true })} in the next 3 weeks` : 'Money calendar'}${nx && fc && !fc.noChequing ? ' · ' + esc(lowLine(fc)) : ''}</small></span>${chev}</button></div>` : '';
   const recentH = sec('Recent', '<button class="link" type="button" data-go="activity">See all</button>') + `<div class="card">${recent.map(txnRow).join('') || '<p class="pad muted" style="margin:0">Nothing yet.</p>'}</div>`;
   const foot = `<p class="foot">Budget it v${esc(VIEW.version)}${VIEW.demo ? ' preview · sample data' : VIEW.cloud ? ' · saved privately to your Claude account' : ''} · <button class="link" type="button" data-act="whatsnew">What’s new</button></p>`;
   // Save more: what you kept this month, and the easy places to keep more. This is what the app is for.
@@ -845,8 +851,8 @@ function home() {
     const debtH = debts.slice(0, 2).map(d => `<button class="row" type="button" data-acct="${esc(d.id)}">${ticK('target', '--c7')}<span class="rt"><b>${esc(d.name)}: debt-free ${(ym => monName(ym, 1) + ' ' + ym.slice(0, 4))(Array.from({ length: d.months }).reduce(y => B.nextYm(y), CUR))}</b><small style="white-space:normal">${money(d.owe, { round: true })} left at ${d.apr}% · ${money(d.pay, { round: true })} a month · ${money(d.interest, { round: true })} interest to go</small></span>${chev}</button>`).join('');
     rows = mv + debtH + rows;
     return rows ? sec('Save more') + `<div class="card savemore">${rows}</div>` : ''; })();
-  if (WIDE()) return cols(head + hero + quick + needsH + recentH + foot, saveH + upH + budH + tiles);
-  return head + hero + quick + saveH + needsH + budH + upH + tiles + recentH + foot;
+  if (WIDE()) return cols(head + hero + quick + upH + needsH + recentH + foot, saveH + tiles);
+  return head + hero + quick + upH + saveH + needsH + tiles + recentH + foot;
 }
 
 /* ---------- Budgets ---------- */
@@ -2235,10 +2241,13 @@ function personSheet(p) {
   });
 }
 function whatsnew() {
-  sheet(`<span><span class="ver">v1.9.0</span> <span class="muted small" style="font-weight:700">December 5, 2026</span></span><h3>Pay off debt as a goal</h3>
+  sheet(`<span><span class="ver">v1.9.2</span> <span class="muted small" style="font-weight:700">December 5, 2026</span></span><h3>A shorter Home</h3>
+  <p style="margin:-4px 0 0">Home no longer repeats your budgets and bills, which have their own pages.</p>
+  <div class="rel"><h4>Improved</h4><ul><li>The top card on Home shows your goal (a pay-off goal first), and dining out and shopping together as one number: Wasted.</li><li>Bills on Home are one line: the next payment, what’s due in the next 3 weeks and chequing’s lowest point. Tap it for Plans.</li><li>The budgets list left Home. A budget that’s over still shows under Needs you.</li></ul></div>
+  <details class="rel"><summary><b>v1.9.0 · Pay off debt as a goal</b></summary><div>
   <p style="margin:-4px 0 0">Make paying off a loan or a card a goal, and give a card just its statement day to see what to pay and when.</p>
   <div class="rel"><h4>New</h4><ul><li>Pay off a debt as a goal: in Plans, New goal, Pay off a debt. Pick a loan or card and when you want to be debt-free. The goal starts at what you owe and fills in as it goes down, and shows what to pay each month, interest included.</li><li>Card payments in Plans and Coming up: what’s left on the last statement and when it’s due, and the next one as it builds.</li></ul>
-  <h4>Improved</h4><ul><li>The Home card watches dining out and shopping only, against your usual week. Groceries and bills don’t count against you, and it counts the days you cooked at home.</li><li>A card needs only its statement day. The payment is taken as due 21 days later, or type the due day if your statement says another.</li><li>Goal names wrap instead of being cut off.</li></ul></div>
+  <h4>Improved</h4><ul><li>The Home card watches dining out and shopping only, against your usual week. Groceries and bills don’t count against you, and it counts the days you cooked at home.</li><li>A card needs only its statement day. The payment is taken as due 21 days later, or type the due day if your statement says another.</li><li>Goal names wrap instead of being cut off.</li></ul></div></div></details>
   <details class="rel"><summary><b>v1.8.0 · Spend less</b></summary><div>
   <p style="margin:-4px 0 0">Home shows how your last 7 days compare with your usual week, so the big number grows when you spend less. Bills every 2 weeks show and count each payment.</p>
   <div class="rel"><h4>New</h4><ul><li>Spend less card: how far under or over your usual week of everyday spending you are, what you spent today, and your no-spend days this week. It turns soft red only when you’re over. Safe to spend is one tap away under it.</li></ul>
