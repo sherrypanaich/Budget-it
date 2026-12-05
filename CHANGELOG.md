@@ -14,7 +14,7 @@
 
 ## v1.6.0 · December 5, 2026
 
-**A new look.** One glowing card for the number you open Budget it for, and a tidier Activity page, on your phone and on the laptop.
+**A new look.** One glowing card for the number you open Budget it for, every bill of the month you pick, Settings in one place, and a Save more card on Home, on your phone and on the laptop.
 
 ### Improved
 - **Safe to spend glows.** On Home, Safe to spend (or Left to spend, before you set a payday) is a glowing amber card, with its two numbers in soft tiles underneath. When you’re over, the card turns soft red instead, so you can tell at a glance.
@@ -24,6 +24,10 @@
 - **Every detail shows.** A row’s second line (the bank and account, “Usually $367 a month · Nov +30%”) wraps instead of ending in “…”.
 - **Charts are easier to read.** Their words were about 8px on a phone and are now 10px, and “Usual” stays readable on top of the bars.
 - **Money calendar:** when today is already the lowest point, Home says “Never below $2,384 in the next six weeks” instead of naming today’s date.
+- **Every bill of the month you pick.** Plans has a month picker (arrows by the month’s name). It lists every bill due that month, paid ones too, marked Paid, with a total line: “9 bills, $1,412.36 · 4 paid, $612.40 still to come”. Bills every 2 weeks or every week show each time they’re due.
+- **Settings in one place.** Settings is in named groups, in the same order as in Split it, Home it and Drive it: Look, Reminders, You, Budget it, Your other apps and assistants, Your data, About. Look is Auto, Day or Night. “Remind me before a bill” moved from Plans into Reminders, and Plans keeps one line with Change in Settings.
+- **Save more on Home.** A card near the top shows what you’ve kept so far this month (and last month), what your subscriptions cost a year, and what your goals need a month. Each row opens the page to act on it.
+- **The same tab bar in every app**, and notices are plain cards with no glowing edge on one side.
 
 ### Fixed
 - At night, the Home & bills bars on Trends and the up and down arrows under “stood out” could hardly be seen.

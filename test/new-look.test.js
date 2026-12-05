@@ -109,3 +109,42 @@ test('details show whole: second lines wrap, chart words are readable, night arr
   assert.doesNotMatch(PAGE, /fill="var\(--surface-200\)" stroke="var\(--surface-100\)"/, 'Home & bills bars vanished at night');
   assert.match(PAGE, /f\.low\.date === TODAY \? `Never below/, 'a lowest point that is today reads as never below');
 });
+
+test('Plans shows every bill of the month you pick, Settings is in named groups, and Home has Save more', { skip: why, timeout: 120000 }, async () => {
+  const browser = await pw.chromium.launch();
+  try {
+    for (const width of [320, 390]) {
+      const page = await openPhone(browser, width);
+      // Home leads with saving more
+      const save = await page.$$eval('.savemore .row b', bs => bs.map(b => b.innerText));
+      assert.ok(save.length >= 1, 'a Save more card on Home');
+      await page.click('[data-tab="plans"]'); await page.waitForSelector('.mpick');
+      assert.deepEqual(await sideways(page), [], `Plans at ${width}px`);
+      const month = () => page.$eval('.mpick [aria-live]', e => e.innerText);
+      const list = () => page.evaluate(() => { const s = document.querySelector('.billsum'); return { sum: s ? s.innerText : '', rows: s ? s.parentElement.querySelectorAll('[data-bill]').length : 0 }; });
+      const now = await list(), m0 = await month();
+      const n = +/^(\d+) bills?/.exec(now.sum)[1];
+      assert.equal(now.rows, n, 'the total line counts every bill listed: ' + now.sum);
+      assert.match(now.sum, /\$[\d,]+\.\d\d/);
+      // next month: a different month, every bill still listed (none drop off once paid)
+      await page.click('.mpick [data-planm]:last-of-type'); await page.waitForTimeout(150);
+      assert.notEqual(await month(), m0, 'the month changed');
+      const next = await list();
+      assert.ok(next.rows >= n - 2 && next.rows > 0, `next month lists its bills too (${next.sum})`);
+      assert.match(next.sum, /still to come/, 'a month ahead has nothing paid yet');
+      assert.deepEqual(await sideways(page), [], `Plans next month at ${width}px`);
+      // Settings: the same groups, in the same order, as every app
+      await page.evaluate(() => settings()); await page.waitForSelector('.sheet .setg');
+      const groups = await page.$$eval('.sheet .setg', gs => gs.map(g => g.textContent.trim()).filter(Boolean));
+      assert.deepEqual(groups.slice(0, 2), ['Look', 'Reminders']);
+      for (const g of ['You', 'Budget it', 'Your other apps and assistants', 'Your data', 'About']) assert.ok(groups.includes(g), g + ' group: ' + groups.join(', '));
+      assert.ok(groups.indexOf('You') < groups.indexOf('Budget it') && groups.indexOf('Your data') < groups.indexOf('About'), 'in order: ' + groups.join(', '));
+      assert.deepEqual(await page.$$eval('.sheet [data-look]', bs => bs.map(b => b.innerText)), ['Auto', 'Day', 'Night'], 'Look is worded the same in every app');
+      await page.click('.sheet [data-rem="3"]'); await page.waitForTimeout(150);
+      assert.equal(await page.evaluate(() => B.remindDays(S)), 3, 'bill reminders are set from Settings');
+      assert.deepEqual(await sideways(page), [], `Settings at ${width}px`);
+      assert.deepEqual(page.errors, [], 'no page errors');
+      await page.context().close();
+    }
+  } finally { await browser.close(); }
+});
