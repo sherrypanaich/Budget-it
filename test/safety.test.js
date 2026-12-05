@@ -40,7 +40,10 @@ const fakePlaid = http.createServer((req, res) => {
 const SPLIT_KEY = 'hsk_test_key_abcdefghijklmnop';
 const fakeSplit = http.createServer((req, res) => {
   let body = ''; req.on('data', c => body += c); req.on('end', () => {
-    const j = JSON.parse(body); splitCalls.push(j.params); const a = j.params.arguments || {};
+    const j = JSON.parse(body);
+    // Budget it 1.6 also reads recent expenses and bills in the background; this Split it is older and sends no numbers
+    if (['recent_expenses', 'list_bills'].includes(j.params.name)) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, result: { content: [{ type: 'text', text: 'Nothing yet.' }] } })); }
+    splitCalls.push(j.params); const a = j.params.arguments || {};
     const third = a.amount ? (a.amount / 3).toFixed(2) : '0';
     const text = j.params.name === 'list_groups' ? 'House: you, Mika, Jo. You’re all square in this group.\nTrip: you, Jo. You’re all square in this group.'
       : a.group === 'Trip' ? `Added "${a.title}" $${a.amount.toFixed(2)} in Trip, paid by you, split equally between you, Jo ($${(a.amount / 2).toFixed(2)} / $${(a.amount / 2).toFixed(2)}). Your share: $${(a.amount / 2).toFixed(2)}.`

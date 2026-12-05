@@ -1,5 +1,37 @@
 # What's new in Budget it
 
+## v1.6.0 · December 5, 2026
+
+**A new look, and only your share counts.** One glowing card for the number you open Budget it for, every bill of the month you pick, Settings in one place, and a Save more card on Home. With Split it linked, Budget it knows which bank lines are shared with housemates, and your share of the house bills a housemate pays is in your plan.
+
+### New
+- **Only your share counts.** Budget it checks Split it for the last 45 days. A charge you paid that is also a Split it expense (groceries for the house, the internet bill) is offered as your share only: the rest becomes money owed back by housemates. Money in that is a housemate paying you back in Split it is offered as paid back, not income, and confirmed in Split it if it was still waiting there. Money you send a housemate to settle up counts as what it paid for (your share of their rent, internet or groceries) instead of a transfer that counts as nothing. Matching is by amount and date only, and nothing changes until you say yes; say no and it isn’t offered again. Assistants: `split_it_matches`, `accept_split_match`, `dismiss_split_match`.
+- **Your share of house bills in your plan.** Bills in Split it that a housemate pays (rent, hydro, internet) come into **Safe to spend** and the **money calendar** as “(your share)”, so the money you’ll owe is set aside before payday. A bill that changes every month uses your share of the last one. A bill you already track in Budget it isn’t counted twice, and a bill you pay yourself comes in from your bank as usual.
+
+### Improved
+- **Safe to spend glows.** On Home, Safe to spend (or Left to spend, before you set a payday) is a glowing amber card, with its two numbers in soft tiles underneath. When you’re over, the card turns soft red instead, so you can tell at a glance.
+- **Trends and Reports sit side by side** on Activity as two tiles, instead of two full-width buttons. “Reports: any dates, by store, needs and wants” used to run off a 390px phone.
+- **A shorter category filter on Activity.** It shows main categories only. Pick one and its smaller ones (yours too) open right beside it, like Coffee, Takeout and Bars beside Dining out. What each one finds hasn’t changed.
+- **Long button names wrap** onto a second line instead of running off the screen.
+- **Every detail shows.** A row’s second line (the bank and account, “Usually $367 a month · Nov +30%”) wraps instead of ending in “…”.
+- **Charts are easier to read.** Their words were about 8px on a phone and are now 10px, and “Usual” stays readable on top of the bars.
+- **Money calendar:** when today is already the lowest point, Home says “Never below $2,384 in the next six weeks” instead of naming today’s date.
+- **Every bill of the month you pick.** Plans has a month picker (arrows by the month’s name). It lists every bill due that month, paid ones too, marked Paid, with a total line: “9 bills, $1,412.36 · 4 paid, $612.40 still to come”. Bills every 2 weeks or every week show each time they’re due.
+- **Settings in one place.** Settings is in named groups, in the same order as in Split it, Home it and Drive it: Look, Reminders, You, Budget it, Your other apps and assistants, Your data, About. Look is Auto, Day or Night. “Remind me before a bill” moved from Plans into Reminders, and Plans keeps one line with Change in Settings.
+- **Save more on Home.** A card near the top shows what you’ve kept so far this month (and last month), what your subscriptions cost a year, and what your goals need a month. Each row opens the page to act on it.
+- **The same tab bar in every app**, and notices are plain cards with no glowing edge on one side.
+- `what_needs_me` says how many bank lines are already in Split it, and `safe_to_spend` marks house bill shares.
+- `safe_to_spend` also sends your next and last payday and the usual pay, so Home it can answer “When do I get paid?”
+- **Drive it in Your apps.** When Drive it is set up next to Budget it (DRIVE_IT_URL), Your apps can open it too, like Home it already does.
+- **Shared files stay the same.** The files Budget it shares with Split it and Home it are listed in shared-files.json, and a test fails when one changes here without the others. `node tools/shared-files.js check` compares them with the apps next to it.
+- Assistants are told how Budget it, Split it and Home it fit together.
+- Payments you send to settle up in Split it aren’t counted again as everyday spending in the money calendar.
+
+### Fixed
+- At night, the Home & bills bars on Trends and the up and down arrows under “stood out” could hardly be seen.
+
+Needs Split it 2.7 or later. Everything works as before without it.
+
 ## v1.5.2 · December 5, 2026
 
 **Safer and steadier.** Fixes from the December 5 review: the away lock, sign-in guessing, bank updates, bills across a month end and backups.

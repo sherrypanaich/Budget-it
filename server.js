@@ -23,7 +23,7 @@ const dns = require('dns');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const VERSION = '1.5.2';
+const VERSION = '1.6.0';
 const STARTED = Date.now();
 
 // Optional settings file next to this one: KEY=value per line (see budget-it.env.example).
@@ -196,7 +196,7 @@ function viewFor(uid) {
 const ownSample = d => { const x = sample(d); for (const a of x.accounts) a.shared = []; return x; };
 const { OPS, num, text, bad, mergeTap } = require('./ops')(B, { today: () => today(), rid, sample: ownSample });
 function applyOp(uid, op, args = {}, inside) {
-  if ((op === 'txn.receipt' || op === 'txn.sent' || op === 'txn.share' || op === 'txn.inbox' || op === 'txn.inboxDone' || op === 'tap.add') && !inside) bad('Unknown change: ' + op);
+  if ((op === 'txn.receipt' || op === 'txn.sent' || op === 'txn.share' || op === 'txn.inbox' || op === 'txn.inboxDone' || op === 'tap.add' || op === 'txn.splitMatch' || op === 'txn.splitNo') && !inside) bad('Unknown change: ' + op);
   if (op === 'undo') {
     const st = undo.get(uid) || []; const prev = st.pop();
     if (!prev) bad('Nothing to undo.');
@@ -590,6 +590,50 @@ async function checkSplitInbox(uid, force) {
   }
   if (n) { undo.delete(uid); changed([uid]); }   // Split it has divided or dropped them: Undo can't take that back
   return n;
+}
+// ---------- Split it: what's already there (housemates.js) ----------
+// Every 10 minutes, and when the app opens (at most every 5), Budget it asks Split it for the last 45 days of expenses
+// and payments, and for the house bills. The bills a housemate pays go in the budget (st.splitBills, for Safe to
+// spend and the money calendar). The expenses and payments become suggestions, kept here only: nothing changes until
+// the person, or their assistant after asking them, says yes. A Split it older than 2.7 sends no numbers: no suggestions.
+const HM = require('./housemates')(B);
+const splitSeen = new Map();   // uid -> { at, entries }
+async function checkSplitLinks(uid, force) {
+  if (!db.splitit?.[uid]) { splitSeen.delete(uid); return null; }
+  const was = splitSeen.get(uid);
+  if (!force && was && Date.now() - was.at < 5 * 60e3) return was;
+  const now = { at: Date.now(), entries: was?.entries || [] }; splitSeen.set(uid, now);
+  const t = today(), home = B.homeCur(stateOf(uid));
+  try {
+    const { result } = await splitItCall(uid, 'recent_expenses', { since: B.addDays(t, -HM.LOOK_BACK - 7), limit: 50 });
+    const sc = result?.structuredContent;
+    now.entries = Array.isArray(sc?.entries) && (!sc.currency || sc.currency === home) ? sc.entries.slice(0, 50) : [];
+  } catch (e) { if (force) throw e; }
+  try {
+    const { result } = await splitItCall(uid, 'list_bills', {});
+    const list = HM.houseBillsFrom(result?.structuredContent, home, t), s = stateOf(uid), next = { day: t, list };
+    if (JSON.stringify(s.splitBills) !== JSON.stringify(next)) { s.splitBills = next; saveDb(); changed(householdOf(uid)); }
+  } catch (e) { if (force) throw e; }
+  return now;
+}
+// The suggestions as they stand now (the bank lines may have changed since Split it was asked)
+const splitMatches = uid => HM.matches(stateOf(uid), splitSeen.get(uid)?.entries || [], today(), B.homeCur(stateOf(uid)));
+// Yes to one: the bank line changes here, and a payback that Split it still waits on is confirmed there too
+async function acceptSplitMatch(uid, id) {
+  const x = splitMatches(uid).find(m => m.id === id); if (!x) bad('That suggestion isn’t there any more. Ask for the list again.');
+  const r = applyOp(uid, 'txn.splitMatch', { id: x.txn, kind: x.kind, ref: x.ref, who: x.who, back: x.back, c: x.c }, true);
+  let msg = r.msg;
+  if (x.kind === 'payback' && x.confirm) {
+    try { await splitItCall(uid, 'confirm_payment', { from: x.who, amount: x.amount }); msg += `, and confirmed in Split it`; undo.delete(uid); }
+    catch (e) { msg += `. Split it didn’t confirm it (${String(e.message).slice(0, 120)}): confirm it there`; }
+  }
+  changed(householdOf(uid));
+  return { msg, match: x };
+}
+function dismissSplitMatch(uid, id) {
+  const x = splitMatches(uid).find(m => m.id === id); if (!x) bad('That suggestion isn’t there any more. Ask for the list again.');
+  const r = applyOp(uid, 'txn.splitNo', { id: x.txn, ref: x.ref }, true); changed(householdOf(uid));
+  return { msg: r.msg, match: x };
 }
 // The group names in Split it's list_groups answer, one a line. Split it 2.2 puts each name in quotes
 // ("House": you, Mo...), so a name with a colon survives; older ones write House: you, Mo...
@@ -1121,6 +1165,7 @@ const PUBLIC_FILES = new Set(['/manifest.webmanifest', '/sw.js', '/qr.js', '/ico
 // (a handed-over sign-in can't approve an assistant with one tap: the page asks for the name and password instead)
 const mcp = require('./mcp')({ DATA_DIR, users: () => users, findUser, checkLogin, tooManyTries, noteMiss, slowDown, signedIn, codeMiss: TRIES.codeMiss, codesBlocked: TRIES.codesBlocked, secure, B, sessionUid: req => (accounts.handedOver(req) ? null : sessionUid(req)), clientIp, clientKey, internalIp,
   stateOf, applyOp, today, nameFor, plaidSync: uid => syncAll(uid), version: VERSION, moveToSplitIt, checkSplitInbox, splitItLinked: uid => !!db.splitit?.[uid],
+  checkSplitLinks, splitMatches, acceptSplitMatch, dismissSplitMatch,
   needsCode: uid => accounts.needsCode(uid), checkCode: (uid, code) => accounts.checkCode(uid, code),
   afterWrite: uid => { durable(); changed(householdOf(uid)); } });   // an assistant's change is on disk and on open phones before it answers
 // Friends (made by invite links, @tag requests and friend links) live in db.friends, keyed the way accounts.js
@@ -1454,7 +1499,7 @@ async function handle(req, res) {
   // Where a bank's own app or site sends people back after they approve the connection (needs PLAID_REDIRECT_URI).
   // The page itself picks the connection up again; nothing from the address is kept on the laptop.
   if (p === '/plaid/return' && m === 'GET') { res.writeHead(302, { Location: '/?bank=back' + (url.search ? '&' + url.search.slice(1) : ''), 'Cache-Control': 'no-store' }); return res.end(); }
-  if (p === '/api/state' && m === 'GET') { checkSplitInbox(uid).catch(() => {}); return send(res, 200, { ...viewFor(uid), privacy: req.privacy || null }); }
+  if (p === '/api/state' && m === 'GET') { checkSplitInbox(uid).catch(() => {}); checkSplitLinks(uid).catch(() => {}); return send(res, 200, { ...viewFor(uid), privacy: req.privacy || null }); }
   // The "Your apps" button: where Split it and Home it are, and opening one of them (links.js).
   // Split it opens already signed in when it's linked with a key for your other apps (`node server.js link-split NAME`).
   if (p === '/apps.js' && m === 'GET') return file(res, 'apps.js', null, 'no-cache');
@@ -1598,7 +1643,7 @@ async function handle(req, res) {
   // Send a charge to Split it, through Split it's assistant connection, as this person
   if (p === '/api/splitit/connect' && m === 'POST') {
     const { url, key } = await readBody(req);
-    if (!url && !key) { if (db.splitit) delete db.splitit[uid]; saveDb(); return send(res, 200, { ok: true, msg: 'Split it disconnected', ...viewFor(uid) }); }
+    if (!url && !key) { if (db.splitit) delete db.splitit[uid]; delete stateOf(uid).splitBills; splitSeen.delete(uid); saveDb(); return send(res, 200, { ok: true, msg: 'Split it disconnected', ...viewFor(uid) }); }
     let base; try { base = new URL(String(url || SPLIT_IT_URL)); if (!/^https?:$/.test(base.protocol)) throw 0; } catch { return send(res, 400, { error: 'That address doesn’t look right. It looks like https://split.example.com' }); }
     const why = await splitItOk(base.origin); if (why) return send(res, 400, { error: why });
     if (!/^[A-Za-z0-9_\-.]{20,200}$/.test(String(key || ''))) return send(res, 400, { error: 'Paste the key from: node server.js mcp-key YOURNAME (in Split it’s folder).' });
@@ -1617,6 +1662,17 @@ async function handle(req, res) {
     const { id } = await readBody(req);
     const r = await moveToSplitIt(uid, String(id || ''));
     return send(res, 200, { ok: true, msg: r.msg, ...viewFor(uid) });
+  }
+  // What from the bank is already in Split it, and yes or no to each (for the page; the assistant has the same)
+  if (p === '/api/splitit/matches' && m === 'GET') {
+    if (!db.splitit?.[uid]) return send(res, 200, { linked: false, matches: [] });
+    await checkSplitLinks(uid, url.searchParams.get('fresh') === '1').catch(() => {});
+    return send(res, 200, { linked: true, matches: splitMatches(uid) });
+  }
+  if (p === '/api/splitit/matches' && m === 'POST') {
+    const { id, act } = await readBody(req);
+    const r = act === 'dismiss' ? dismissSplitMatch(uid, String(id || '')) : await acceptSplitMatch(uid, String(id || ''));
+    return send(res, 200, { ok: true, msg: r.msg, matches: splitMatches(uid), ...viewFor(uid) });
   }
   if (p === '/api/splitit/inbox/check' && m === 'POST') {
     const n = await checkSplitInbox(uid, true);
@@ -1829,7 +1885,7 @@ async function localCommand({ cmd, name, password, key }) {
     db.splitit = db.splitit || {}; db.splitit[id] = { url: SPLIT_IT_URL, key: plaid.seal(String(key)) }; saveDb(); changed([id]);
     return { text: `Split it is linked for ${u.name}. Charges can be sent there, and Your apps opens it signed in.` };
   }
-  if (cmd === 'unlink-split') { if (db.splitit) delete db.splitit[id]; saveDb(); changed([id]); return { text: `Split it is no longer linked for ${u.name}.` }; }
+  if (cmd === 'unlink-split') { if (db.splitit) delete db.splitit[id]; if (db.people[id]) delete db.people[id].splitBills; saveDb(); changed([id]); return { text: `Split it is no longer linked for ${u.name}.` }; }
   if (cmd === 'code-off') return { text: accounts.codeOff(id) ? `Sign-in code turned off for ${u.name}. They can sign in with just their password and turn it on again.` : `${u.name} didn’t have a sign-in code on.` };
   if (cmd === 'sample') {
     const s = stateOf(id);
@@ -1894,6 +1950,7 @@ if (require.main === module) {
     let diskLogged = 0;
     setInterval(safely('Disk check', () => { const w = diskWarning(); if (w && Date.now() - diskLogged > 864e5) { diskLogged = Date.now(); console.error(w); } }), 10 * 60e3);
     setInterval(() => { for (const uid of Object.keys(db.splitit || {})) checkSplitInbox(uid).catch(e => console.error('Split it to-split check:', e.message)); }, 10 * 60e3);
+    setInterval(() => { for (const uid of Object.keys(db.splitit || {})) checkSplitLinks(uid, false).catch(e => console.error('Split it check:', e.message)); }, 10 * 60e3);
     setInterval(() => billReminders().catch(e => console.error('Bill reminders:', e.message)), 15 * 60e3);
     setInterval(() => weeklyCheckIn().catch(e => console.error('Weekly check-in:', e.message)), 15 * 60e3);
     setInterval(() => monthlyRecap().catch(e => console.error('Monthly recap:', e.message)), 15 * 60e3);

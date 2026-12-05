@@ -80,6 +80,33 @@
         s.txns.push({ ...rest, id: t.id + '-2', a: -amt, c: 'transfer', splitOf: t.id, set: true, owed: text(a.to, 60) || true, note: 'Owed back by housemates' + (a.to ? ' (' + text(a.to, 60) + ')' : '') });
         return `Only your share ($${(-t.a).toFixed(2)}) counts in your budget`;
       },
+      // A bank line that is something already in Split it (server only, after the person said yes): see housemates.js
+      'txn.splitMatch'(s, a) {
+        const t = find(s, a.id); if (t.splitMatch || t.split || t.splitOf) return '';
+        const kind = ['share', 'payback', 'settle'].includes(a.kind) ? a.kind : bad('Unknown match.');
+        if (kind === 'payback' ? t.a <= 0 : t.a >= 0) bad(kind === 'payback' ? 'Only money that came in can be a payback.' : kind === 'share' ? 'Only money you spent can be shared.' : 'Only money you sent can be a settle-up.');
+        const who = text(a.who, 60);
+        t.splitMatch = { kind, ref: text(a.ref, 60), who, at: Date.now() }; t.fresh = false; delete t.splitNo;
+        if (kind === 'share') {
+          if (a.c && okCat(a.c) && !t.set) t.c = a.c;
+          const back = num(a.back);
+          if (back > 0 && back < -t.a) return OPS['txn.share'](s, { id: t.id, amount: back, to: who });
+          if (back >= -t.a) { t.c = 'transfer'; unpair(s, t); return 'None of it is yours, so it no longer counts as spending'; }
+          return 'It’s all yours, so all of it still counts';
+        }
+        if (kind === 'payback') {
+          t.c = 'transfer'; if (!t.note) t.note = text('Paid back by ' + (who || 'a housemate') + ' (Split it)', 140);
+          return 'Counted as paid back, not income';
+        }
+        t.c = a.c && okCat(a.c) ? a.c : 'home'; unpair(s, t);
+        if (!t.note) t.note = text('Paid ' + (who || 'a housemate') + ' back in Split it', 140);
+        return `Counted as ${B.catName(t.c)}`;
+      },
+      'txn.splitNo'(s, a) {   // "that isn't it": that Split it entry isn't suggested for this line again
+        const t = find(s, a.id), ref = text(a.ref, 60); if (!ref) return '';
+        t.splitNo = [...new Set([...(Array.isArray(t.splitNo) ? t.splitNo : []), ref])].slice(-5);
+        return 'Okay, left as it was';
+      },
       'txn.split'(s, a) {
         const t = find(s, a.id);
         const amt = num(a.amount);
