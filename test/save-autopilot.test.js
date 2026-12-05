@@ -1,5 +1,5 @@
-// v1.7.0: saving on autopilot. On payday, Budget it says what to move to savings (pay yourself first), and an
-// iPhone automation can show what's safe to spend the moment a shopping app opens ("Before you shop").
+// v1.7.0: saving on autopilot. The assistant (Muse) reads the month-end picture, sets what to move, and Budget it
+// reminds you until you move it; an iPhone automation shows what's safe to spend when a shopping app opens.
 // Run with: node --test test/*.test.js
 'use strict';
 const { test, before, after } = require('node:test');
@@ -15,75 +15,67 @@ const sample = require('../sample.js');
 
 const fresh = today => { const s = { hiddenBills: [], seenNew: 0, ...sample(today) }; B.useCats(s); return s; };
 
-test('payday: each goal’s share of this paycheque, and what is still safe to spend after it', () => {
-  // the sample is paid on the 1st and the 15th
-  const ps = B.paydaySave(fresh('2026-12-15'), '2026-12-15');
-  assert.ok(ps, 'a payday card on the 15th');
-  assert.equal(ps.date, '2026-12-15'); assert.equal(ps.pay, 2850); assert.equal(ps.every, 'twice a month');
-  assert.deepEqual(ps.parts.map(x => x.n), ['Emergency fund', 'Japan trip', 'New laptop']);
-  for (const x of ps.parts) assert.equal(x.amount % 5, 0, 'rounded up to $5');
-  assert.equal(ps.total, ps.parts.reduce((s, x) => s + x.amount, 0));
-  assert.ok(ps.left >= B.KEEP_SAFE, 'leaves at least $200 safe to spend');
-  assert.equal(B.paydaySave(fresh('2026-12-17'), '2026-12-17').date, '2026-12-15', 'still there two days later (pay can land late)');
-  assert.equal(B.paydaySave(fresh('2026-12-18'), '2026-12-18'), null, 'gone after that');
-  assert.equal(B.paydaySave(fresh('2026-12-10'), '2026-12-10'), null, 'nothing between paydays');
+const opsAt = T => makeOps(B, { today: () => T, rid: p => p + Math.random().toString(16).slice(2, 8), sample }).OPS;
+
+test('month end: where chequing ends the month, what is free to move, and every loan and goal for the assistant', () => {
+  const s = fresh('2026-12-04');
+  s.accounts.push({ id: 'car', name: 'Car loan', type: 'Loan', bal: -8400, apr: 7.9, pay: 400 });
+  const x = B.monthEnd(s, '2026-12-04');
+  assert.equal(x.date, '2026-12-31'); assert.equal(x.days, 27);
+  assert.ok(x.pay > 0, 'pay still coming this month');
+  assert.ok(x.bills <= 0 && x.everyday >= 0);
+  assert.equal(x.keep, B.KEEP_SAFE);
+  assert.equal(x.free, Math.round(Math.max(0, Math.min(x.end, x.low ? x.low.bal : x.end) - B.KEEP_SAFE) * 100) / 100, 'free never dips under the $200 cushion at the lowest point');
+  assert.ok(x.debts.some(d => d.name === 'Car loan' && d.apr === 7.9 && d.pay === 400), 'loans with rate and payment');
+  assert.ok(x.goals.length >= 1 && x.goals.every(g => g.target > g.saved && g.monthly >= 0));
+  // no made-up amount: Budget it gives the picture, the assistant decides
+  assert.equal(B.saveMove(s, '2026-12-04'), null, 'nothing to move until the assistant sets it');
+  const t = fresh('2026-12-04'); t.accounts = t.accounts.filter(a => a.type !== 'Chequing');
+  assert.equal(B.monthEnd(t, '2026-12-04'), null, 'no chequing: no month end');
 });
 
-test('payday with no goals has no card (no made-up 10%), and a tight paycheque gets no card', () => {
-  const s = fresh('2026-12-15'); s.goals = [];
-  assert.equal(B.paydaySave(s, '2026-12-15'), null, 'Sherry: the amount comes from her own goals, not a rule of thumb');
-  // almost nothing in chequing: there is no room to save without going under $200 safe to spend
-  const t = fresh('2026-12-15'); for (const a of t.accounts) if (a.type === 'Chequing') a.bal = 300;
-  assert.equal(B.paydaySave(t, '2026-12-15'), null);
+test('a move the assistant sets: split by goal, loan or savings, must add up, good for two weeks', () => {
+  const T = '2026-12-04', OPS = opsAt(T), s = fresh(T);
+  s.accounts.push({ id: 'car', name: 'Car loan', type: 'Loan', bal: -8400, apr: 7.9, pay: 400 });
+  const goal = s.goals[0].n;
+  OPS['savemove.set'](s, { amount: 300, parts: [{ to: 'car loan', amount: 150 }, { to: goal.toLowerCase(), amount: 100 }, { to: 'Savings', amount: 50 }], note: 'You end the month with about $640 free.', from: 'Muse' });
+  const m = B.saveMove(s, T);
+  assert.equal(m.amount, 300); assert.equal(m.from, 'Muse'); assert.match(m.note, /\$640/);
+  assert.deepEqual(m.parts.map(p => [p.kind, p.n, p.amount]), [['debt', 'Car loan', 150], ['goal', goal, 100], ['savings', 'Savings', 50]]);
+  assert.throws(() => OPS['savemove.set'](s, { amount: 300, parts: [{ to: 'Savings', amount: 100 }] }), /add up to \$100\.00, not \$300\.00/);
+  assert.throws(() => OPS['savemove.set'](s, { amount: 0 }), /Give an amount/);
+  assert.equal(B.saveMove(s, T).amount, 300, 'a bad call leaves the move that was set');
+  // no split: all of it to Savings
+  const t = fresh(T); OPS['savemove.set'](t, { amount: 80 });
+  assert.deepEqual(B.saveMove(t, T).parts.map(p => [p.kind, p.amount]), [['savings', 80]]);
+  assert.ok(B.saveMove(t, '2026-12-18'), 'still there after 14 days');
+  assert.equal(B.saveMove(t, '2026-12-19'), null, 'an old move goes away by itself');
 });
 
-test('payday: only part of what the goals want when that is all there is room for', () => {
-  const s = fresh('2026-12-15');
-  const safe = B.safeToSpend(s, '2026-12-15').amount, full = B.paydaySave(s, '2026-12-15').total;
-  // take away enough cash that the full amount no longer fits above $200
-  const cut = safe - B.KEEP_SAFE - Math.round(full / 2);
-  for (const a of s.accounts) if (a.type === 'Chequing') { a.bal -= cut; break; }
-  const ps = B.paydaySave(s, '2026-12-15');
-  assert.ok(ps.total < full && ps.total > 0, `${ps.total} of ${full}`);
-  assert.ok(ps.left >= B.KEEP_SAFE - 0.01, 'never below $200 safe to spend: ' + ps.left);
+test('“I moved it” adds to the goal and takes it off a loan kept by hand; “Not this time” changes nothing', () => {
+  const T = '2026-12-04', OPS = opsAt(T), s = fresh(T);
+  s.accounts.push({ id: 'car', name: 'Car loan', type: 'Loan', bal: -8400, apr: 7.9, pay: 400 }, { id: 'bank', name: 'Bank loan', type: 'Loan', bal: -5000, apr: 9.9, pay: 200, item: 'it1' });
+  const g = s.goals.find(x => !x.acct), was = g.saved;
+  OPS['savemove.set'](s, { amount: 350, parts: [{ to: 'Car loan', amount: 150 }, { to: 'Bank loan', amount: 100 }, { to: g.n, amount: 100 }] });
+  assert.match(OPS['savemove.done'](s, { moved: true }), /\$350 moved/);
+  assert.equal(s.accounts.find(a => a.id === 'car').bal, -8250, 'a loan you keep by hand goes down');
+  assert.equal(s.accounts.find(a => a.id === 'bank').bal, -5000, 'a bank-linked loan updates from the bank, not twice');
+  assert.equal(g.saved, was + 100);
+  assert.equal(B.saveMove(s, T), null, 'answered: gone from Home');
+  assert.throws(() => OPS['savemove.done'](s, { moved: true }), /nothing to move/, 'can’t be counted twice');
+  const t = fresh(T), before = t.goals.map(x => x.saved);
+  OPS['savemove.set'](t, { amount: 100, parts: [{ to: t.goals[0].n, amount: 100 }] });
+  OPS['savemove.done'](t, { moved: false });
+  assert.deepEqual(t.goals.map(x => x.saved), before); assert.equal(t.saveMove.done, 'skipped'); assert.equal(B.saveMove(t, T), null);
 });
 
-test('“I moved it” adds each share to its goal; “Not this time” puts the card away; both until the next pay', () => {
-  const T = '2026-12-15', OPS = makeOps(B, { today: () => T, rid: p => p + Math.random().toString(16).slice(2, 8), sample }).OPS;
-  const s = fresh(T), ps = B.paydaySave(s, T), was = Object.fromEntries(s.goals.map(g => [g.id, g.saved]));
-  assert.match(OPS['payday.saved'](s, { moved: true }), /put away this payday/);
-  for (const x of ps.parts) assert.equal(s.goals.find(g => g.id === x.id).saved, was[x.id] + x.amount, x.n);
-  assert.equal(B.paydaySave(s, T), null, 'answered: no card until the next pay');
-  assert.throws(() => OPS['payday.saved'](s, { moved: true }), /already done/, 'can’t be counted twice');
-  const t = fresh(T); OPS['payday.saved'](t, { moved: false });
-  assert.deepEqual(t.goals.map(g => g.saved), fresh(T).goals.map(g => g.saved), 'Not this time changes no goal');
-  assert.equal(B.paydaySave(t, T), null);
-  OPS['paysave.set'](t, { on: false }); assert.equal(t.paydaySaveOff, true);
-  OPS['paysave.set'](t, { on: true }); assert.equal(t.paydaySaveOff, false);
-});
-
-test('debt first: a loan with a monthly payment comes before the goals, highest interest first, never twice', () => {
-  const T = '2026-12-15', OPS = makeOps(B, { today: () => T, rid: p => p + Math.random().toString(16).slice(2, 8), sample }).OPS;
-  const s = fresh(T);
-  s.accounts.push({ id: 'car', name: 'Car loan', type: 'Loan', bal: -8400, apr: 7.9, pay: 400 }, { id: 'stu', name: 'Student loan', type: 'Loan', bal: -12000, apr: 5.5, pay: 300 });
-  const d = B.debtsOf(s);
-  assert.deepEqual(d.filter(x => x.type === 'Loan').map(x => x.name), ['Car loan', 'Student loan'], 'highest interest first');
+test('debts: loans and cards with interest, highest rate first, with the debt-free month', () => {
+  const s = fresh('2026-12-04');
+  s.accounts.push({ id: 'car', name: 'Car loan', type: 'Loan', bal: -8400, apr: 7.9, pay: 400 }, { id: 'stu', name: 'Student loan', type: 'Loan', bal: -12000, apr: 5.5, pay: 300 }, { id: 'new', name: 'Line of credit', type: 'Loan', bal: -3000 });
+  const d = B.debtsOf(s).filter(x => x.type === 'Loan');
+  assert.deepEqual(d.filter(x => x.hasApr).map(x => x.name), ['Car loan', 'Student loan'], 'highest interest first');
   assert.equal(d.find(x => x.id === 'car').months, 23);
-  const ps = B.paydaySave(s, T);
-  assert.deepEqual(ps.parts.slice(0, 2).map(x => [x.n, x.amount, x.debt]), [['Car loan', 200, true], ['Student loan', 150, true]], 'half the monthly payment, twice a month');
-  assert.equal(ps.parts[2].n, 'Emergency fund', 'goals after debt');
-  // a loan you keep by hand goes down by what you paid; goals get theirs
-  OPS['payday.saved'](s, { moved: true });
-  assert.equal(s.accounts.find(a => a.id === 'car').bal, -8200);
-  // a loan already paid by a bill before payday isn't asked for again
-  const t = fresh(T); t.accounts.push({ id: 'car', name: 'Car loan', type: 'Loan', bal: -8400, apr: 7.9, pay: 400 });
-  for (const m of ['2026-09', '2026-10', '2026-11']) t.txns.push({ id: 'cl' + m, acct: 'chq', date: m + '-20', a: -400, m: 'Car loan payment', c: 'home' });
-  assert.ok(B.safeToSpend(t, T).bills.some(b => /car loan/i.test(b.n)), 'the bank shows it as a bill');
-  assert.ok(!B.paydaySave(t, T).parts.some(x => x.debt), 'already a bill: not asked for twice');
-  // no rate or no payment yet: no debt line (Home asks for the plan instead)
-  const u = fresh(T); u.accounts.push({ id: 'new', name: 'Line of credit', type: 'Loan', bal: -3000 });
-  assert.ok(!B.paydaySave(u, T).parts.some(x => x.debt));
-  assert.equal(B.debtsOf(u).find(x => x.id === 'new').hasApr, false);
+  assert.equal(d.find(x => x.id === 'new').hasApr, false, 'no rate yet: Home asks for the plan');
 });
 
 test('before you shop: safe to spend, then the budget of the app you opened (or the one that is over)', () => {
@@ -147,4 +139,28 @@ test('the “Before you shop” key reads one line and nothing else; the Apple P
   assert.equal((await check(k.data.key)).status, 401); assert.equal((await check(k2)).status, 200);
   assert.equal((await req('GET', '/api/check/key')).data.has, true);
   await req('POST', '/api/check/key/remove'); assert.equal((await check(k2)).status, 401);
+});
+
+test('the assistant reads the month end and sets the move; Home then shows it until it is answered', async () => {
+  const env = { ...process.env, DATA_DIR: path.join(DIR, 'data') };
+  const out = spawnSync(process.execPath, [SERVER, 'mcp-key', 'Ana'], { env, encoding: 'utf8' });
+  const key = /(bik_[A-Za-z0-9_-]+)/.exec(out.stdout + out.stderr)[1];
+  const tool = async (name, args = {}) => {
+    const r = await fetch(`http://127.0.0.1:${PORT}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: 'Bearer ' + key },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+    return (await r.json()).result;
+  };
+  const look = await tool('month_end_outlook');
+  assert.ok(!look.isError, look.content[0].text);
+  assert.match(look.content[0].text, /^Month end \(\d{4}-\d\d-\d\d, \d+ days away\): chequing goes from/);
+  assert.match(look.content[0].text, /Free to move without going under \$200\.00: about \$[\d,.]+\./);
+  const goal = (await req('GET', '/api/state')).data.state.goals[0].n;
+  const set = await tool('set_savings_move', { amount: 120, parts: [{ to: goal, amount: 70 }, { to: 'Savings', amount: 50 }], note: 'You end the month with room to spare.' });
+  assert.ok(!set.isError, set.content[0].text);
+  assert.match(set.content[0].text, /^Set\. Budget it now shows “Move \$120\.00” on Home/);
+  const st = (await req('GET', '/api/state')).data.state;
+  assert.equal(st.saveMove.amount, 120); assert.equal(st.saveMove.from, 'Muse');
+  assert.match((await tool('month_end_outlook')).content[0].text, /Already set and not moved yet: \$120\.00/);
+  const bad = await tool('set_savings_move', { amount: 120, parts: [{ to: 'Savings', amount: 20 }] });
+  assert.ok(bad.isError || /add up/.test(bad.content[0].text), 'parts that don’t add up are refused');
 });

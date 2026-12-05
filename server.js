@@ -1166,22 +1166,6 @@ async function moneyReminders(uid, s, t) {
   s.alerted = [...sent, ...todo.map(x => x.key)].slice(-300); saveDb();
   for (const x of todo) await notify(uid, { title: x.title, body: x.body, tag: x.tag, url: '/' });
 }
-// Payday, from 9 in the morning: pay yourself first. Once per paycheque, and only when there is room for it.
-async function paydaySaveNudge() {
-  if (new Date().getHours() < 9) return;
-  const t = today();
-  for (const [uid, s] of Object.entries(db.people)) {
-    if (!pushes.subs[uid]?.length || s.paydaySaveOff || !s.txns?.length) continue;
-    try {
-      B.useCats(s);
-      const ps = B.paydaySave(s, t); if (!ps || s.payNudgedFor === ps.date) continue;
-      s.payNudgedFor = ps.date; saveDb();
-      const f = v => '$' + Math.round(v).toLocaleString('en-CA');
-      await notify(uid, { title: ps.parts.some(x => x.debt) ? `Payday: ${f(ps.total)} to debt and savings` : `Payday: move ${f(ps.total)} to savings now`, tag: 'payday-save', url: '/?do=paysave',
-        body: ps.parts.map(x => `${x.n} ${f(x.amount)}`).join(', ') + '.' + (ps.left != null ? ` You’ll still have ${f(ps.left)} safe to spend.` : '') });
-    } catch (e) { console.error('Payday save:', e.message); }
-  }
-}
 // On the 1st, in the morning: how last month went, in one notification.
 async function monthlyRecap() {
   const now = new Date(); if (now.getDate() !== 1 || now.getHours() < 9) return;
@@ -1857,7 +1841,6 @@ if (require.main === module) {
     setInterval(() => billReminders().catch(e => console.error('Bill reminders:', e.message)), 15 * 60e3);
     setInterval(() => weeklyCheckIn().catch(e => console.error('Weekly check-in:', e.message)), 15 * 60e3);
     setInterval(() => monthlyRecap().catch(e => console.error('Monthly recap:', e.message)), 15 * 60e3);
-    setInterval(() => paydaySaveNudge().catch(e => console.error('Payday save:', e.message)), 15 * 60e3);
     setInterval(() => dailyRates().catch(e => console.error('Daily rates:', e.message)), 15 * 60e3);
     setTimeout(() => dailyRates().catch(e => console.error('Daily rates:', e.message)), 60e3).unref?.();
     if (plaid.configured && plaid.webhook) pointBanksAtWebhook().catch(e => console.error('Bank webhook:', e.message));

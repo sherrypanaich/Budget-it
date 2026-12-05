@@ -493,35 +493,27 @@
   }
 
   // ---------- saving on autopilot ----------
-  // Payday: pay yourself first. When the pay Budget it knows about lands, it works out what to move to savings
-  // right away: each goal's share of this paycheque (its monthly amount spread over the paycheques in a month),
-  // Only what your own goals need (no rule of thumb like 10%: a personal amount can come later, e.g. from your
-  // assistant). No open goals, no card. It never asks for more than leaves $200 safe to spend.
-  const PAYS_A_MONTH = { monthly: 1, 'twice a month': 2, 'every 2 weeks': 26 / 12, 'every week': 52 / 12 };
+  // Sherry's way: her assistant (Muse) looks at everything, decides how much she can put away by the end of the
+  // month, and sets a "move" here. Budget it doesn't guess an amount (no 10% rule); it gives the assistant the
+  // month-end picture (monthEnd) and then reminds her to move what the assistant set (saveMove), until she does.
   const KEEP_SAFE = 200;
-  const up5 = v => Math.max(5, Math.ceil(v / 5) * 5);
-  function paydaySave(st, today) {
-    const p = payday(st, today); if (!p) return null;
-    const since = addDays(today, -2);   // pay can show up a day late at some banks
-    const pay = mine(st).filter(t => t.c === 'income' && t.a >= 100 && t.date >= since && t.date <= today && baseName(t.m) === p.name)
-      .sort((a, b) => b.date.localeCompare(a.date))[0];
-    if (!pay || st.paySavedFor === pay.date) return null;
-    const perMonth = PAYS_A_MONTH[p.every] || 30.4 / (p.gap || 14);
-    const open = (st.goals || []).filter(g => goalSaved(st, g) < g.target);
-    // Debt first: each loan's share of the monthly payment you set on it (Accounts, the loan, Pay it off), highest
-    // interest first. A loan whose payment already comes out as a bill before payday isn't asked for twice.
-    const safe0 = safeToSpend(st, today), billed = safe0 ? safe0.bills : [];
-    const debts = debtsOf(st).filter(d => d.pay > 0 && !billed.some(b => nameLike(b.n, d.name)))
-      .map(d => ({ id: d.id, n: d.name, debt: true, apr: d.apr, amount: up5(Math.min(d.pay, d.owe) / perMonth) }));
-    let parts = debts.concat(open.map(g => ({ id: g.id, n: g.n, follows: !!g.acct, amount: up5(goalMonthly(g, today, st) / perMonth) })).filter(x => x.amount > 0));
-    if (!parts.length) return null;
-    const safe = safeToSpend(st, today), room = safe ? safe.amount - KEEP_SAFE : Infinity;
-    let total = parts.reduce((s, x) => s + x.amount, 0);
-    if (room < 25) return null;   // a tight paycheque: no nudge rather than one that can't be done
-    if (total > room) { const f = room / total; parts = parts.map(x => ({ ...x, amount: Math.max(5, Math.floor(x.amount * f / 5) * 5) })); total = parts.reduce((s, x) => s + x.amount, 0); }
-    return { date: pay.date, pay: round2(pay.a), from: p.name, every: p.every, parts, total: round2(total), left: safe ? round2(safe.amount - total) : null };
+  // Where chequing ends the month: the money calendar to the last day of this month (pay, bills, card payments,
+  // usual everyday spending), plus what loans and goals ask for each month, for the assistant to weigh.
+  function monthEnd(st, today) {
+    const last = ymOf(today) + '-' + String(daysIn(ymOf(today))).padStart(2, '0'), days = Math.max(0, daysFrom(today, last));
+    const f = forecast(st, today, { days });
+    if (f.noChequing) return null;
+    const sum = kind => round2(f.days.reduce((s, d) => s + d.items.filter(x => x.kind === kind).reduce((t, x) => t + x.a, 0), 0));
+    const debts = debtsOf(st), goals = (st.goals || []).filter(g => goalSaved(st, g) < g.target).map(g => ({ name: g.n, saved: goalSaved(st, g), target: g.target, by: g.by || null, monthly: goalMonthly(g, today, st) }));
+    return { date: last, days, now: f.start, end: f.end, low: f.low, pay: sum('pay'), bills: sum('bill'), cards: sum('card'), planned: sum('planned'), everyday: round2(f.daily * days), keep: KEEP_SAFE,
+      free: round2(Math.max(0, Math.min(f.end, f.low ? f.low.bal : f.end) - KEEP_SAFE)), debts, goals, payday: f.payday ? { next: f.payday.next, every: f.payday.every, amount: f.payday.amount } : null };
   }
-
+  // The move the assistant set and Sherry hasn't answered yet (a move is good for two weeks).
+  function saveMove(st, today) {
+    const m = st.saveMove; if (!m || m.done || !(m.amount > 0)) return null;
+    if (daysFrom(m.on || today, today) > 14) return null;
+    return m;
+  }
   // What you owe on loans (and cards with an interest rate), highest interest first, with the payoff at the payment you set.
   function debtsOf(st) {
     return (st.accounts || []).filter(a => !a.other && !a.disconnected && (a.type === 'Loan' || (a.type === 'Credit card' && a.apr > 0)) && inHome(st, a) < -0.5)
@@ -956,7 +948,7 @@
     return out;
   }
 
-  const api = { paydaySave, spendCheck, debtsOf, KEEP_SAFE, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };

@@ -525,6 +525,34 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const st = h.stateOf(uid), now = st.goals.find(x => x.id === g.id) || g;
         return `${v > 0 ? 'Added' : 'Took out'} ${money(Math.abs(v), st)} ${v > 0 ? 'to' : 'from'} ${said(now.n)} (${money(now.saved, st)} of ${money(now.target, st)} saved).`;
       } },
+    { name: 'month_end_outlook', title: 'How the month ends', annotations: { readOnlyHint: true },
+      description: 'Where chequing is expected to end this month: money now, pay still coming, bills and card payments, usual everyday spending, the lowest point, and what is free to move after keeping a $200 cushion. Also every loan (rate, what is owed, the monthly payment set) and every open goal with what it needs a month. Use it to decide how much the user can move to savings or debt, then set_savings_move.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) {
+        const s = h.stateOf(uid), t = h.today(), x = B.monthEnd(s, t);
+        if (!x) return 'There is no chequing account in Budget it yet, so the month end can’t be worked out.';
+        const lines = [`Month end (${x.date}, ${x.days} days away): chequing goes from ${$(x.now)} to about ${$(x.end)}.`,
+          `Coming in: pay ${$(x.pay)}. Going out: bills ${$(-x.bills)}, card payments ${$(-x.cards)}, usual everyday spending about ${$(x.everyday)}${x.planned ? `, planned purchases ${$(-x.planned)}` : ''}.`,
+          x.low ? `Lowest point: ${$(x.low.bal)} on ${x.low.date}.` : '',
+          `Free to move without going under ${$(x.keep)}: about ${$(x.free)}.`,
+          x.debts.length ? 'Debts (highest interest first): ' + x.debts.map(d => `${said(d.name)} ${$(d.owe)} at ${d.apr}%${d.pay ? `, paying ${$(d.pay)} a month${d.months ? ` (debt-free in ${d.months} months)` : ''}` : ', no monthly payment set'}`).join('; ') + '.' : 'No loans in Budget it.',
+          x.goals.length ? 'Goals: ' + x.goals.map(g => `${said(g.name)} ${$(g.saved)} of ${$(g.target)}${g.by ? ' by ' + g.by : ''} (needs ${$(g.monthly)} a month)`).join('; ') + '.' : 'No open goals.'];
+        const m = B.saveMove(s, t);
+        if (m) lines.push(`Already set and not moved yet: ${$(m.amount)} (${m.parts.map(p => `${said(p.n)} ${$(p.amount)}`).join(', ')}).`);
+        return { text: lines.filter(Boolean).join('\n'), data: { ...x, currency: B.homeCur(s), pending: m || null } };
+      } },
+    { name: 'set_savings_move', title: 'Tell Budget it what to move', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Sets how much the user should move now, split across goals, loans or plain savings by name. Budget it shows it at the top of Home and sends a phone notification; when the user taps I moved it, each part is added to its goal (and taken off a loan kept by hand). It does not move real money. Replaces a move that was set before. Work out the amount with month_end_outlook. Confirm the amount and split with the user first.',
+      inputSchema: { type: 'object', properties: {
+        amount: { type: 'number', description: 'The whole amount to move, in home currency' },
+        parts: { type: 'array', description: 'Optional split. Each part: to (a goal name, a loan name, or "Savings") and amount. Must add up to amount.', items: { type: 'object', properties: { to: { type: 'string' }, amount: { type: 'number' } }, required: ['to', 'amount'] } },
+        note: { type: 'string', description: 'One short line on why, shown to the user (for example "You’ll end the month with about $640 free.")' } }, required: ['amount'] },
+      async run(uid, a, ctx) {
+        h.applyOp(uid, 'savemove.set', { amount: amountArg(a.amount), parts: a.parts, note: a.note, from: 'Muse' });
+        const s = h.stateOf(uid), m = B.saveMove(s, h.today());
+        if (h.notify) h.notify([uid], { title: `Move ${$(m.amount)} now`, body: m.parts.map(p => `${p.n} ${$(p.amount)}`).join(', ') + (m.note ? '. ' + m.note : ''), tag: 'savemove', url: '/?do=savemove' });
+        return `Set. Budget it now shows “Move ${$(m.amount)}” on Home (${m.parts.map(p => `${said(p.n)} ${$(p.amount)}${p.kind === 'savings' ? '' : ' (' + p.kind + ')'}`).join(', ')}) and sent a phone notification. It stays until the user taps I moved it or Not this time.`;
+      } },
     { name: 'safe_to_spend', title: 'Safe to spend until payday', annotations: { readOnlyHint: true },
       description: 'How much is free until the next paycheque: money in chequing, minus what is owed on credit cards (only what is due before payday, for a card with its statement dates set), minus bills due before payday. Also when the next pay is expected.',
       inputSchema: { type: 'object', properties: {} },

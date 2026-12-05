@@ -185,18 +185,34 @@
         s.goals.push({ id: rid('g'), n, target: t, saved: 0, by, ...(ac ? { acct: ac.id } : {}) });
         return `Goal created: ${n}`;
       },
-      // Payday, pay yourself first: "I moved it" adds each goal's share to it (a goal that follows an account updates
-      // by itself); "Not this time" just puts the card away until the next pay.
-      'payday.saved'(s, a) {
-        const ps = B.paydaySave(s, today()); if (!ps) bad('That payday is already done.');
-        s.paySavedFor = ps.date;
-        if (!a.moved) return 'OK, not this paycheque';
-        for (const x of ps.parts) {
-          // a loan you keep by hand goes down by what you paid; one from your bank updates by itself
-          if (x.debt) { const ac = s.accounts.find(y => y.id === x.id && !y.other); if (ac && !ac.item && ac.bal < 0) ac.bal = B.round2(Math.min(0, ac.bal + x.amount)); continue; }
-          const g = x.id && !x.follows && (s.goals || []).find(y => y.id === x.id); if (g) { g.saved = B.round2(g.saved + x.amount); if (g.saved >= g.target && !g.doneAt) g.doneAt = Date.now(); }
+      // The assistant's savings move. "set" comes from the assistant (MCP); "done" is Sherry: I moved it adds each
+      // part to its goal and takes it off a loan she keeps by hand; Not this time just puts the card away.
+      'savemove.set'(s, a) {
+        const amount = B.round2(num(a.amount)); if (!(amount > 0) || amount > 1e6) bad('Give an amount to move.');
+        const parts = (Array.isArray(a.parts) ? a.parts : []).slice(0, 8).map(p => {
+          const v = B.round2(num(p.amount)); if (!(v > 0)) bad('Each part needs an amount.');
+          const q = text(p.to, 60).toLowerCase(); if (!q) bad('Say where each part goes.');
+          const g = (s.goals || []).find(x => x.n.toLowerCase() === q) || (s.goals || []).find(x => x.n.toLowerCase().includes(q));
+          if (g) return { kind: 'goal', id: g.id, n: g.n, amount: v };
+          const d = B.debtsOf(s).find(x => x.name.toLowerCase() === q) || B.debtsOf(s).find(x => x.name.toLowerCase().includes(q));
+          if (d) return { kind: 'debt', id: d.id, n: d.name, amount: v };
+          return { kind: 'savings', id: null, n: text(p.to, 40), amount: v };
+        });
+        const sum = B.round2(parts.reduce((t, p) => t + p.amount, 0));
+        if (parts.length && Math.abs(sum - amount) > 0.5) bad(`The parts add up to $${sum.toFixed(2)}, not $${amount.toFixed(2)}.`);
+        s.saveMove = { amount, parts: parts.length ? parts : [{ kind: 'savings', id: null, n: 'Savings', amount }], note: text(a.note, 300), from: text(a.from, 30) || 'Your assistant', on: today(), at: Date.now() };
+        return `Set: move $${amount.toFixed(2)}`;
+      },
+      'savemove.done'(s, a) {
+        const m = B.saveMove(s, today()); if (!m) bad('There’s nothing to move right now.');
+        m.done = a.moved ? 'moved' : 'skipped'; m.doneOn = today();
+        if (!a.moved) return 'OK, not this time';
+        for (const x of m.parts) {
+          if (x.kind === 'debt') { const ac = s.accounts.find(y => y.id === x.id && !y.other); if (ac && !ac.item && ac.bal < 0) ac.bal = B.round2(Math.min(0, ac.bal + x.amount)); continue; }
+          const g = x.kind === 'goal' && (s.goals || []).find(y => y.id === x.id);
+          if (g && !g.acct) { g.saved = B.round2(g.saved + x.amount); if (g.saved >= g.target && !g.doneAt) g.doneAt = Date.now(); }
         }
-        return `Nice. $${ps.total.toFixed(0)} ${ps.parts.some(x => x.debt) ? 'to debt and savings' : 'put away'} this payday`;
+        return `Nice. $${m.amount.toFixed(0)} moved`;
       },
       'goal.fund'(s, a) {
         const g = s.goals.find(x => x.id === a.id) || bad('That goal isn’t there any more.');
@@ -454,7 +470,6 @@
       },
       // ---------- exchange rates and the monthly recap ----------
       'rates.auto'(s, a) { s.autoRates = !!a.on; return a.on ? 'Rates update every morning from the Bank of Canada' : 'Rates stay as you set them'; },
-      'paysave.set'(s, a) { s.paydaySaveOff = !a.on; return a.on ? 'On payday, Budget it tells you what to move to savings' : 'No payday saving reminder'; },
       'recap.set'(s, a) { s.recapOff = !a.on; return a.on ? 'A recap on the 1st of each month' : 'No monthly recap'; },
       'sample.load'(s) {
         if (s.txns.length || s.accounts.length) bad('Sample data only goes into an empty budget.');
