@@ -1,5 +1,13 @@
 # What's new in Budget it
 
+## v1.9.2 · December 5, 2026
+
+**A shorter Home.** Home no longer repeats your budgets and bills, which have their own pages.
+
+### Improved
+- **Bills on Home are one line.** The next payment and when it’s due, how many payments and how much in the next 3 weeks, and chequing’s lowest point. Tap it for Plans, where every bill of the month is.
+- **The budgets list left Home.** It’s all on Budgets. A budget that’s over still shows under Needs you.
+
 ## v1.9.0 · December 5, 2026
 
 **Pay off debt as a goal.** Make paying off a loan or a card a goal that fills in by itself, and give a card just its statement day to see what to pay and when.
