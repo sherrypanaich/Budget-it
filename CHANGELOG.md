@@ -1,5 +1,23 @@
 # What's new in Budget it
 
+## v1.9.3 · December 5, 2026
+
+**Plain names, nothing cut off.** Stores, bills and accounts read the way you’d say them instead of the way your bank prints them, and nothing on a screen is cut short.
+
+### Improved
+- **Plain names everywhere.** “NETFLIX.COM 866-579-7172 ON” reads **Netflix**, “REAL CDN SUPERSTORE #1520 BRAMPTON ON” reads **Real Canadian Superstore**, and an e-Transfer reads as the person’s name. Activity, Home, Plans, the money calendar, reports and the Year page all use the plain name. Open a charge to see the line from your statement, and search still finds either one. A name you typed yourself is left alone.
+- **Account names in full.** “TD UNLIMITED CHEQUING ACCOUNT” reads **TD Unlimited Chequing**. Under a charge the account is short, like **Card ···7710**, so the line fits. An account you renamed keeps your name.
+- A bill that changes month to month says **about** before the amount instead of a “~”, which read like a minus.
+- Charges moved to Split it carry the plain name.
+
+### Fixed
+- Long names wrap onto a second line instead of being cut off, and the New dot stays in view beside them.
+- The small dots between details no longer hang at the end of a line or start the next one.
+- Labels on the Year and Trends tiles show in full on a phone and a laptop, and cents stay readable.
+- A goal’s **Add to goal** button no longer squeezes the goal’s details on a phone.
+- “What’s left until then?” on Home is easier to tap.
+- “What it can do” under Your AI assistant lists plain sentences instead of code names.
+- Budget rows show whole dollars left, the same as the other rows.
 ## v1.9.2 · December 5, 2026
 
 **A shorter Home.** Home no longer repeats your budgets and bills, which have their own pages.
