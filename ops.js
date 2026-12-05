@@ -224,8 +224,17 @@
       },
       'alert.dismiss'(s, a) { s.dismissed = (s.dismissed || []).concat(text(a.key, 120)).slice(-300); return ''; },
       'goal.add'(s, a) {
-        const n = text(a.n, 40), t = num(a.target); if (!n || !(t > 0)) bad('Add a name and an amount.');
         const by = /^\d{4}-\d\d$/.test(a.by || '') ? a.by : B.nextYm(B.nextYm(B.ymOf(today())));
+        if (a.debt) {   // pay off a loan or a card: the target is what you owe on it today
+          const d = s.accounts.find(x => x.id === a.debt && !x.other && (x.type === 'Loan' || x.type === 'Credit card')) || bad('Pick a loan or a card.');
+          const owe = B.round2(Math.max(0, -B.inHome(s, d))); if (!(owe >= 1)) bad(`Nothing is owed on ${d.name}.`);
+          if (s.goals.some(g => g.debt === d.id)) bad(`There’s already a goal to pay off ${d.name}.`);
+          if (s.goals.length >= 50) bad('That’s 50 goals, the most there can be. Remove some first.');
+          const n = text(a.n, 40) || text('Pay off ' + d.name, 40);
+          s.goals.push({ id: rid('g'), n, target: owe, saved: 0, by, debt: d.id });
+          return `Goal created: ${n}`;
+        }
+        const n = text(a.n, 40), t = num(a.target); if (!n || !(t > 0)) bad('Add a name and an amount.');
         const ac = a.acct && s.accounts.find(x => x.id === a.acct && !x.other);
         if (s.goals.length >= 50) bad('That’s 50 goals, the most there can be. Remove some first.');
         s.goals.push({ id: rid('g'), n, target: t, saved: 0, by, ...(ac ? { acct: ac.id } : {}) });
@@ -239,6 +248,7 @@
           const v = B.round2(num(p.amount)); if (!(v > 0)) bad('Each part needs an amount.');
           const q = text(p.to, 60).toLowerCase(); if (!q) bad('Say where each part goes.');
           const g = (s.goals || []).find(x => x.n.toLowerCase() === q) || (s.goals || []).find(x => x.n.toLowerCase().includes(q));
+          if (g && g.debt) { const d = s.accounts.find(x => x.id === g.debt); if (d) return { kind: 'debt', id: d.id, n: d.name, amount: v }; }
           if (g) return { kind: 'goal', id: g.id, n: g.n, amount: v };
           const d = B.debtsOf(s).find(x => x.name.toLowerCase() === q) || B.debtsOf(s).find(x => x.name.toLowerCase().includes(q));
           if (d) return { kind: 'debt', id: d.id, n: d.name, amount: v };
@@ -263,6 +273,7 @@
       'goal.fund'(s, a) {
         const g = s.goals.find(x => x.id === a.id) || bad('That goal isn’t there any more.');
         if (g.acct) bad('This goal follows an account’s balance, so it updates by itself.');
+        if (g.debt) bad('This goal follows what you owe, so it updates by itself.');
         const v = num(a.amount); if (!v) bad('Enter an amount.');
         const was = g.saved < g.target;
         g.saved = B.round2(Math.max(0, g.saved + v));
@@ -322,7 +333,7 @@
         const n = s.txns.filter(t => t.acct === x.id).length;
         for (const t of s.txns) if (t.acct === x.id) unpair(s, t);
         // A goal that followed it keeps what it had saved, in home money like the goal (a US dollar account's balance isn't)
-        s.goals.forEach(g => { if (g.acct === x.id) { g.saved = B.goalSaved(s, g); delete g.acct; } });
+        s.goals.forEach(g => { if (g.acct === x.id || g.debt === x.id) { g.saved = B.goalSaved(s, g); delete g.acct; delete g.debt; } });
         s.accounts = s.accounts.filter(y => y !== x); s.txns = s.txns.filter(t => t.acct !== x.id);
         return `Removed ${x.name}${n ? ` and its ${n} transaction${n === 1 ? '' : 's'}` : ''}`;
       },
@@ -456,10 +467,10 @@
         if (x.type !== 'Credit card') bad('Statement dates are for credit cards.');
         const d = v => v === null || v === '' || v === undefined ? null : day(v);
         const due = d(a.dueDay), close = d(a.closeDay);
-        if (close && !due) bad('Add the day the payment is due too.');
+        // the statement day alone is enough: the payment is then due 21 days after it
         if (due) x.dueDay = due; else delete x.dueDay;
         if (close) x.closeDay = close; else delete x.closeDay;
-        return due ? `Saved. ${x.name}: ${close ? `closes on the ${ord(close)}, ` : ''}due on the ${ord(due)}.` : 'Statement dates removed';
+        return due || close ? `Saved. ${x.name}: ${close ? `statement on the ${ord(close)}, ` : ''}${due ? `due on the ${ord(due)}` : 'due 21 days later'}.` : 'Statement dates removed';
       },
       // ---------- money coming back ----------
       'txn.refund'(s, a) {

@@ -52,7 +52,7 @@
         { id: 'tfsa', name: 'TFSA', inst: 'Wealthsimple', type: 'Investment', mask: '2209', bal: 7481.40, shared: false, synced: Date.now() - 12 * 60e3, sample: true,
           holdings: [{ id: 'h1', sym: 'VFV', name: 'Vanguard S&P 500 Index ETF', qty: 42, price: 131.2, cost: 4410 }, { id: 'h2', sym: 'XEQT', name: 'iShares Core Equity ETF Portfolio', qty: 60, price: 32.85, cost: 1806 }] },
         { id: 'usd', name: 'US Dollar Account', inst: 'TD', type: 'Savings', mask: '5512', bal: 640.00, cur: 'USD', shared: false, synced: Date.now() - 12 * 60e3, sample: true },
-        { id: 'visa', name: 'Cash Back Visa', inst: 'TD', type: 'Credit card', mask: '7710', bal: -642.38, limit: 5000, apr: 20.99, shared: false, synced: Date.now() - 12 * 60e3, sample: true }],
+        { id: 'visa', name: 'Cash Back Visa', inst: 'TD', type: 'Credit card', mask: '7710', bal: -642.38, limit: 5000, apr: 20.99, closeDay: 18, shared: false, synced: Date.now() - 12 * 60e3, sample: true }],
       txns: T,
       budgets: { groceries: 600, dining: 250, transport: 180, home: 1900, shopping: 200, fun: 120, health: 80 }, rollover: { groceries: true },
       expectIncome: 5700, rules: [{ match: 'Costco', cat: 'groceries' }],
