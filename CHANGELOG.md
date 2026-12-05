@@ -1,6 +1,6 @@
 # What's new in Budget it
 
-## v1.5.0 · Draft
+## v1.5.0 · December 4, 2026
 
 **See what’s coming, and never count a purchase twice.** A money calendar for the weeks ahead, your card’s statement dates, money you’re owed back, Apple Pay purchases the moment you tap them, and a PIN when you open Budget it away from home.
 
