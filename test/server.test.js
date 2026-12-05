@@ -303,7 +303,10 @@ const fakeSplit = http.createServer((req, res) => {
     const send = (code, x) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(x)); };
     if (req.url !== '/mcp') return send(404, {});
     if (req.headers.authorization !== 'Bearer ' + SPLIT_KEY) return send(401, { error: 'unauthorized' });
-    const j = JSON.parse(body); splitCalls.push(j.params);
+    const j = JSON.parse(body);
+    // Budget it 1.6 also reads recent expenses and bills in the background; this Split it is older and sends no numbers
+    if (['recent_expenses', 'list_bills'].includes(j.params.name)) return send(200, { jsonrpc: '2.0', id: j.id, result: { content: [{ type: 'text', text: 'Nothing yet.' }] } });
+    splitCalls.push(j.params);
     const text = j.params.name === 'list_groups' ? 'House: Sherry, Mika. You’re all square in this group.\nCottage trip: Sherry, Jo. You owe $12.00 in this group.'
       : (() => { const a = j.params.arguments, half = (a.amount / 2).toFixed(2);   // an older Split it lists the shares; a newer one also says "Your share"
           return `Added "${a.title}" $${a.amount.toFixed(2)} in ${a.group}, paid by you, split equally between you, Mika ($${half} / $${half}).` + (a.group === 'Cottage trip' ? ` Your share: $${half}.` : ''); })();
