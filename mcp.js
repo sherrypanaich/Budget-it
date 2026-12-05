@@ -317,9 +317,11 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         uid = await h.checkLogin(req, q.name, q.password);
         if (!uid) return authorizeForm(res, q, c.name, 'That name and password don’t match.');
         if (h.needsCode && h.needsCode(uid)) {
-          const wait2 = h.tooManyTries(req, uid); if (wait2) return authorizeForm(res, q, c.name, wait2);
-          if (!h.checkCode(uid, q.code)) { h.noteMiss(req, uid); return authorizeForm(res, q, c.name, 'Enter the 6-digit code from your authenticator app.'); }
+          const wait2 = h.tooManyTries(req, uid) || (h.codesBlocked && h.codesBlocked(uid)); if (wait2) return authorizeForm(res, q, c.name, wait2);
+          if (h.slowDown && await h.slowDown(uid) === false) return authorizeForm(res, q, c.name, 'Too many tries for this account right now. Wait a minute and try again.');
+          if (!h.checkCode(uid, q.code)) { h.noteMiss(req, uid); if (h.codeMiss) h.codeMiss(uid); return authorizeForm(res, q, c.name, 'Enter the 6-digit code from your authenticator app.'); }
         }
+        if (h.signedIn) h.signedIn(req, uid);
       }
       tidy();
       const code = rand();
@@ -1055,6 +1057,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         // $ amounts are Canadian dollars: an answer that doesn't say so already says it once, at the end
         // A tool can answer { text, data }: data goes out as structuredContent for apps (like Home it) that read numbers
         const res = await out, data = res && typeof res === 'object' ? res.data : undefined;
+        if (!t.annotations.readOnlyHint && h.afterWrite) h.afterWrite(uid);
         let text = String(res && typeof res === 'object' ? res.text : res); if (home === 'CAD' && /\$\d/.test(text) && !/\bCAD\b/.test(text)) text += '\n(Amounts are in CAD.)';
         return ok({ content: [{ type: 'text', text }], ...(data ? { structuredContent: data } : {}) }); }
       catch (e) { return ok({ content: [{ type: 'text', text: e.message }], isError: true }); }

@@ -21,7 +21,7 @@
 const fs = require('fs');
 const crypto = require('crypto');
 
-module.exports = function makePlaid({ keyFile }) {
+module.exports = function makePlaid({ keyFile, mayMake = () => true }) {
   const env = k => (process.env[k] || '').trim();
   const ID = env('PLAID_CLIENT_ID'), SECRET = env('PLAID_SECRET');
   const ENV = (env('PLAID_ENV') || 'sandbox').toLowerCase();
@@ -54,6 +54,7 @@ module.exports = function makePlaid({ keyFile }) {
     const fromEnv = env('BUDGET_IT_KEY');
     if (fromEnv) { key = crypto.createHash('sha256').update(fromEnv).digest(); return key; }
     const found = readKeyFile(); if (found) return (key = found);
+    if (!mayMake()) throw Object.assign(new Error(`${keyFile} is missing, and bank connections were sealed with it`), { code: 'BAD_KEY' });
     // Only when there is no file at all: 'wx' never writes over one that appeared in the meantime.
     const fresh = crypto.randomBytes(32);
     try { fs.writeFileSync(keyFile, fresh.toString('base64'), { mode: 0o600, flag: 'wx' }); }

@@ -23,7 +23,7 @@ const dns = require('dns');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const VERSION = '1.5.1';
+const VERSION = '1.5.2';
 const STARTED = Date.now();
 
 // Optional settings file next to this one: KEY=value per line (see budget-it.env.example).
@@ -61,12 +61,15 @@ const BACKUP_COPY_DIR = (process.env.BACKUP_COPY_DIR || '').trim() ? path.resolv
 const BACKUP_PASSPHRASE = process.env.BACKUP_PASSPHRASE || '';
 const KEEP_COPIES = 14;
 // Plaid's free plan for new accounts lets a client connect 10 banks in production, and removing one doesn't give it back.
+// Reminders and "today" follow the computer's time zone. Coolify needs TZ=America/Toronto (or yours); UTC is warned about.
+const TIME_ZONE = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } })();
 const PLAID_LIMIT = Math.max(0, +(process.env.PLAID_ITEM_LIMIT ?? 10) || 0);
 // The one Split it this laptop may call when it runs here or on the home network (see splitItOk). Empty: public https only.
 const SPLIT_IT_URL = (() => { const v = (process.env.SPLIT_IT_URL || '').trim(); if (!v) return '';
   try { return new URL(v).origin; } catch { console.error('SPLIT_IT_URL isn’t a web address, so it’s ignored.'); return ''; } })();
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
-const plaid = require('./plaid')({ keyFile: path.join(DATA_DIR, 'secret.key') });
+// mayMake: a new key is made only while nothing is sealed yet (a missing secret.key must never be quietly replaced)
+const plaid = require('./plaid')({ keyFile: path.join(DATA_DIR, 'secret.key'), mayMake: () => !sealedCount() });
 
 // ---------- storage: plain JSON files, written atomically ----------
 // A missing file means a fresh start. A damaged one never does: we fall back to the newest good copy,
@@ -167,8 +170,11 @@ function viewFor(uid) {
   for (const [id, o] of Object.entries(db.people)) {
     if (id === uid || !users.users[id]) continue;
     for (const a of o.accounts || []) if (sharedWith(a, id).includes(uid)) {
-      others.push({ ...a, id: id + ':' + a.id, owner: nameFor(id), other: true, shared: undefined });
-      for (const x of o.txns || []) if (x.acct === a.id && !x.hidden && x.date >= B.ymd(new Date(Date.now() - 70 * 864e5))) { const { receipt, tags, ...rest } = x; otherTx.push({ ...rest, id: id + ':' + x.id, acct: id + ':' + a.id, other: true, fresh: false }); }
+      // Only what the app shows for a shared account: never its notes, Split it marks, Plaid ids, interest rate or holdings
+      const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
+      others.push({ ...pick(a, ['name', 'inst', 'type', 'mask', 'bal', 'cur', 'limit']), id: id + ':' + a.id, owner: nameFor(id), other: true });
+      for (const x of o.txns || []) if (x.acct === a.id && !x.hidden && x.date >= B.ymd(new Date(Date.now() - 70 * 864e5)))
+        otherTx.push({ ...pick(x, ['date', 'm', 'a', 'c', 'pending', 'orig']), id: id + ':' + x.id, acct: id + ':' + a.id, other: true, fresh: false });
     }
   }
   const items = Object.entries(db.items).filter(([, i]) => i.uid === uid).map(([id, i]) => ({ id, inst: i.inst, error: i.error || null, syncedAt: i.syncedAt || null }));
@@ -194,7 +200,17 @@ function applyOp(uid, op, args = {}, inside) {
   if (op === 'undo') {
     const st = undo.get(uid) || []; const prev = st.pop();
     if (!prev) bad('Nothing to undo.');
-    db.people[uid] = JSON.parse(prev); saveDb(); return { msg: 'Undone' };
+    // In place, not a new object: a bank update that is waiting on Plaid holds this one and writes its new charges here.
+    // What the bank brought since the snapshot stays (its bookmark has moved on, so it would never be sent again).
+    const cur = stateOf(uid), back = JSON.parse(prev);
+    const had = new Set((back.txns || []).map(t => t.plaidId).filter(Boolean)), accts = new Set((back.accounts || []).map(a => a.id));
+    const fromBank = (cur.txns || []).filter(t => t.plaidId && !had.has(t.plaidId));
+    const newAccts = (cur.accounts || []).filter(a => a.item && !accts.has(a.id));
+    for (const k of Object.keys(cur)) delete cur[k];
+    Object.assign(cur, back);
+    if (newAccts.length) cur.accounts = [...(cur.accounts || []), ...newAccts];
+    if (fromBank.length) cur.txns = [...(cur.txns || []), ...fromBank];
+    saveDb(); return { msg: 'Undone' };
   }
   const fn = Object.hasOwn(OPS, op) && OPS[op]; if (!fn) bad('Unknown change: ' + op);
   const s = stateOf(uid);
@@ -270,9 +286,12 @@ function syncItem(itemId) {
 }
 async function syncOnce(itemId) {
   const it = db.items[itemId]; if (!it) return { added: 0 };
-  const s = stateOf(it.uid), token = plaid.open(it.token);
+  const s = stateOf(it.uid);
+  // the key to the bank connections doesn't open this one (secret.key replaced): say so on the bank, don't stop the rest
+  let token; try { token = plaid.open(it.token); } catch { it.error = 'The key to the bank connections (secret.key) doesn’t open this one. Put back the right secret.key.'; saveDb(); return { added: 0 }; }
   // Disconnected (or a backup restored) while Plaid was answering: what it said is about a connection that's gone
-  const gone = () => db.items[itemId] !== it;
+  // (or the budget itself was swapped while it waited, by a restore: then nothing is written and the bookmark stays)
+  const gone = () => db.items[itemId] !== it || db.people[it.uid] !== s;
   try {
     const ac = await plaid.accounts(token);
     if (gone()) return { added: 0 };
@@ -842,7 +861,12 @@ function restoreBackup(buf, pass) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   flushDb(); if (dbDirty && diskState.error) throw new Error(diskState.error);
   for (const f of ['db.json', 'users.json', 'push.json', 'secret.key']) { const fp = path.join(DATA_DIR, f); if (fs.existsSync(fp)) fs.copyFileSync(fp, path.join(BACKUP_DIR, `before-restore-${stamp}-${f}`)); }
+  // the last 5 restores' copies are kept (they hold secret.key too), older ones go
+  try { const old = fs.readdirSync(BACKUP_DIR).filter(f => f.startsWith('before-restore-')).sort(), stamps = [...new Set(old.map(f => f.slice(15, 15 + stamp.length)))];
+    for (const f of old) if (stamps.indexOf(f.slice(15, 15 + stamp.length)) < stamps.length - 5) fs.unlinkSync(path.join(BACKUP_DIR, f)); } catch {}
   if (files['secret.key']) { fs.writeFileSync(path.join(DATA_DIR, 'secret.key'), files['secret.key'], { mode: 0o600 }); plaid.forgetKey(); }
+  // banks connected since the backup: still connected at Plaid, but not in the restored budget. Say which.
+  const lostBanks = Object.entries(db.items || {}).filter(([id]) => !(next.items || {})[id]).map(([, it]) => it.inst || 'A bank');
   db = next; db.people = db.people || {}; db.items = db.items || {}; dbDirty = true; undo.clear();
   // Sessions are not restored: the ones signed out since the backup stay signed out, and current ones keep working if that person is still there.
   if (nextUsers) { const now = users.sessions || {}; users = nextUsers; users.sessions = {}; users.sessionsHashed = true;
@@ -851,12 +875,24 @@ function restoreBackup(buf, pass) {
   migrateShares(); settleOldHistory(); flushDb();   // a backup from before 1.1 can share an account with "everyone": that's the people who are here now
   if (nextPush) { pushes = nextPush; pushes.subs = pushes.subs || {}; savePushes(); }
   if (files['push-keys.json']) { try { const k = JSON.parse(files['push-keys.json'].toString('utf8')); if (k.publicKey && k.privateJwk) { fs.writeFileSync(PUSH_KEYS_FILE, files['push-keys.json'], { mode: 0o600 }); pushKeys = push.loadKeys(PUSH_KEYS_FILE); } } catch {} }
-  if (files['oauth.json']) fs.writeFileSync(path.join(DATA_DIR, 'oauth.json'), files['oauth.json'], { mode: 0o600 });
+  // Assistant keys work like sign-ins: the ones this laptop has now stay, so a key removed since the backup (because it
+  // leaked, say) isn't let back in. A laptop with none (a move to a new one) takes the backup's.
+  let assistants = null;
+  if (files['oauth.json']) {
+    const fp = path.join(DATA_DIR, 'oauth.json'); let cur = null, b = null;
+    try { cur = JSON.parse(fs.readFileSync(fp, 'utf8')); } catch {}
+    try { b = JSON.parse(files['oauth.json'].toString('utf8')); } catch {}
+    if (isObj(cur) && isObj(cur.tokens) && Object.keys(cur.tokens).length) {
+      const keep = { ...(isObj(b) ? b : {}), ...cur, clients: { ...(isObj(b?.clients) ? b.clients : {}), ...(isObj(cur.clients) ? cur.clients : {}) }, tokens: cur.tokens, codes: {} };
+      fs.writeFileSync(fp, JSON.stringify(keep), { mode: 0o600 });
+      assistants = { kept: Object.keys(cur.tokens).length, fromBackup: 0 };
+    } else if (isObj(b)) { fs.writeFileSync(fp, JSON.stringify({ ...b, codes: {} }), { mode: 0o600 }); assistants = { kept: 0, fromBackup: Object.keys(b.tokens || {}).length }; }
+  }
   let receipts = 0;
   for (const [name, data] of Object.entries(files)) if (/^receipts\/u_[a-f0-9]+_[a-f0-9]+\.(jpg|png|webp)$/.test(name)) { fs.mkdirSync(RECEIPT_DIR, { recursive: true }); fs.writeFileSync(path.join(RECEIPT_DIR, name.slice(9)), data, { mode: 0o600 }); receipts++; }
   // anyone whose account isn't in the backup is signed out; everyone else's page reloads its data
   for (const [res, id] of listeners) { if (!users.users[id]) { try { res.end(); } catch {} listeners.delete(res); streamToken.delete(res); } else res.write('event: changed\ndata: {}\n\n'); }
-  return { people: Object.keys(db.people).length, users: nextUsers ? Object.keys(nextUsers.users).length : null, banks: Object.keys(db.items).length, receipts };
+  return { people: Object.keys(db.people).length, users: nextUsers ? Object.keys(nextUsers.users).length : null, banks: Object.keys(db.items).length, receipts, assistants, lostBanks };
 }
 // What goes in a backup. Receipt photos are read one at a time as the zip is written.
 // noKey leaves secret.key out (an unlocked copy off the laptop); the README says so.
@@ -918,7 +954,6 @@ const secure = req => req.headers['x-forwarded-proto'] === 'https' || req.socket
 // Adds the sign-in cookie without dropping another one this answer already sets
 const setCookie = (req, res, val, maxAge) => res.setHeader('Set-Cookie', [...[].concat(res.getHeader('Set-Cookie') || []).filter(c => !String(c).startsWith('bi=')),
   `bi=${val}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure(req) ? '; Secure' : ''}`]);
-const misses = new Map();
 const isLocal = a => /^(127\.|::1$|::ffff:127\.)/.test(a || '');
 // Who is really asking. Behind Traefik, Coolify or a Cloudflare tunnel every request reaches the app from the
 // proxy's address, so the visitor's own address comes from the proxy's headers. Those are only believed when the
@@ -967,18 +1002,34 @@ const ipKey = a => { if (net.isIP(a) !== 6 || a.includes('.')) return a;
   const [l, r] = a.toLowerCase().split('::'), L = l ? l.split(':') : [], R = r ? r.split(':') : [];
   return [...L, ...Array(Math.max(0, 8 - L.length - R.length)).fill('0'), ...R].slice(0, 4).map(x => parseInt(x, 16).toString(16)).join(':') + '::/64'; };
 const clientKey = req => ipKey(clientIp(req));
-// Slow down guessing: 5 misses from one address, then a 15 minute wait.
-const recent = k => { const m = misses.get(k); return m && Date.now() - m.at < 15 * 60e3 ? m.n : 0; };
-const bump = k => { misses.set(k, { n: recent(k) + 1, at: Date.now() }); if (misses.size > 5000) for (const [key, m] of misses) if (Date.now() - m.at > 15 * 60e3) misses.delete(key); };
-const noteMiss = (req, uid) => { bump(clientKey(req)); if (uid) bump('acct:' + uid); };
-// Only the address is ever locked out. Misses aimed at one account (from anywhere) slow that account down instead,
-// so guessing from many addresses stays slow but nobody can keep a housemate out by typing their name.
-const tooManyTries = req => recent(clientKey(req)) >= 5 ? 'Too many tries. Wait 15 minutes.' : null;
-const slowFor = uid => { const n = uid ? recent('acct:' + uid) : 0; return n < 10 ? 0 : Math.min(10e3, 1000 * 2 ** (n - 10)); };
-const slowDown = uid => { const ms = slowFor(uid); return ms ? new Promise(r => setTimeout(r, ms)) : null; };
+// Wrong sign-in tries (tries.js, the same in all three apps): 5 per address, then a 15 minute wait; misses aimed at one
+// account slow it down, one try at a time, and never lock it; a finished sign-in clears only its own misses.
+const TRIES = require('./tries')();
+const recent = TRIES.recent, bump = TRIES.bump;
+// The away PIN: 5 wrong in a row and it waits, longer each time (15 minutes, 1 hour, 6 hours, a day) until the right
+// PIN is typed, and the person is told on their phones each time, so slow guessing can't go unnoticed.
+const PIN_WAITS = [15, 60, 360, 1440], pinLocks = new Map();   // uid -> { misses, n (lockouts so far), until }
+const pinOf = uid => { let x = pinLocks.get(uid); if (!x) pinLocks.set(uid, x = { misses: 0, n: 0, until: 0 }); return x; };
+const pinWait = uid => { const x = pinOf(uid); return x.until > Date.now() ? Math.ceil((x.until - Date.now()) / 60e3) : 0; };
+const pinTooMany = mins => `Too many wrong PINs. Wait ${mins >= 120 ? Math.round(mins / 60) + ' hours' : mins + ' minutes'}, or sign out and sign in with your password.`;
+function pinMiss(uid) {   // -> minutes to wait now (0: not yet)
+  const x = pinOf(uid); x.misses++;
+  if (x.misses < 5) return 0;
+  const mins = PIN_WAITS[Math.min(x.n, PIN_WAITS.length - 1)]; x.n++; x.misses = 0; x.until = Date.now() + mins * 60e3;
+  notify(uid, { title: 'Wrong PIN typed 5 times', body: `Someone typed a wrong away-from-home PIN in Budget it 5 times. It now waits ${mins >= 120 ? Math.round(mins / 60) + ' hours' : mins + ' minutes'}. If it wasn’t you, sign out everywhere from your profile.`, tag: 'pin-lock' }).catch(() => {});
+  return mins;
+}
+const pinRight = uid => pinLocks.delete(uid);
+const noteMiss = (req, uid) => TRIES.noteMiss(clientKey(req), uid);
+const tooManyTries = req => TRIES.tooManyTries(clientKey(req));
+const slowDown = uid => TRIES.slowDown(uid);
+const signedIn = (req, uid) => TRIES.signedIn(clientKey(req), uid);
 async function checkLogin(req, name, password) {   // returns the uid, or null (and counts the miss)
   const found = findUser(name || '');
-  if (found && !tooManyTries(req)) { await slowDown(found[0]); if (checkPw(String(password || ''), found[1])) { misses.delete(clientKey(req)); return found[0]; } }
+  if (found && !tooManyTries(req)) {
+    if (await slowDown(found[0]) === false) return null;   // too many tries already waiting for this account
+    if (checkPw(String(password || ''), found[1])) return found[0];
+  }
   noteMiss(req, found && found[0]);
   return null;
 }
@@ -993,12 +1044,21 @@ function endSessions(uid, { keep = null, assistants = false } = {}) {
   return n;
 }
 const onlyOwner = id => users.users[id]?.owner && Object.values(users.users).filter(x => x.owner).length === 1 && Object.keys(users.users).length > 1;
+// Each of a person's banks is disconnected at Plaid before anything of theirs is deleted, like /api/me/delete.
+// If Plaid can't be reached this stops with the bank's name and nothing is deleted yet.
+async function dropBanksAtPlaid(id) {
+  for (const it of Object.values(db.items)) if (it.uid === id) {
+    try { await plaid.remove(plaid.open(it.token)); }
+    catch (e) { if (e.code !== 'ITEM_NOT_FOUND' && e.code !== 'INVALID_ACCESS_TOKEN') return `Couldn’t disconnect ${it.inst} at Plaid (${e.message}). Nothing was deleted. Try again.`; }
+  }
+  return null;
+}
 function removeUser(id) {
   const u = users.users[id]; if (!u) return null;
   endSessions(id, { assistants: true });
   delete users.users[id]; saveUsers();
   delete pushes.subs[id]; savePushes();
-  for (const [iid, it] of Object.entries(db.items)) if (it.uid === id) { plaid.remove(plaid.open(it.token)).catch(() => {}); delete db.items[iid]; }
+  for (const [iid, it] of Object.entries(db.items)) if (it.uid === id) delete db.items[iid];   // already gone at Plaid (dropBanksAtPlaid)
   if (db.splitit) delete db.splitit[id];
   dropTapKey(id);
   for (const o of Object.values(db.people)) for (const a of o.accounts || []) if (Array.isArray(a.shared)) a.shared = a.shared.filter(x => x !== id);
@@ -1059,15 +1119,16 @@ const PUBLIC_FILES = new Set(['/manifest.webmanifest', '/sw.js', '/qr.js', '/ico
 
 // ---------- the assistant connector and accounts ----------
 // (a handed-over sign-in can't approve an assistant with one tap: the page asks for the name and password instead)
-const mcp = require('./mcp')({ DATA_DIR, users: () => users, findUser, checkLogin, tooManyTries, noteMiss, secure, B, sessionUid: req => (accounts.handedOver(req) ? null : sessionUid(req)), clientIp, clientKey, internalIp,
+const mcp = require('./mcp')({ DATA_DIR, users: () => users, findUser, checkLogin, tooManyTries, noteMiss, slowDown, signedIn, codeMiss: TRIES.codeMiss, codesBlocked: TRIES.codesBlocked, secure, B, sessionUid: req => (accounts.handedOver(req) ? null : sessionUid(req)), clientIp, clientKey, internalIp,
   stateOf, applyOp, today, nameFor, plaidSync: uid => syncAll(uid), version: VERSION, moveToSplitIt, checkSplitInbox, splitItLinked: uid => !!db.splitit?.[uid],
-  needsCode: uid => accounts.needsCode(uid), checkCode: (uid, code) => accounts.checkCode(uid, code) });
+  needsCode: uid => accounts.needsCode(uid), checkCode: (uid, code) => accounts.checkCode(uid, code),
+  afterWrite: uid => { durable(); changed(householdOf(uid)); } });   // an assistant's change is on disk and on open phones before it answers
 // Friends (made by invite links, @tag requests and friend links) live in db.friends, keyed the way accounts.js
 // names them: data/users/<uid>/root/friends/<friend uid>. Budget it has no other docs.
 const friendDocs = () => (db.friends = db.friends || {});
 const accounts = require('./accounts')({ appName: 'Budget it', envFile: 'budget-it.env', cookieName: 'bi', tagline: '',
-  users: () => users, saveUsers, endSessions, docs: friendDocs, saveDb, broadcast: paths => changed(paths.map(x => String(x).split('/')[2])), hashPw, findUser, setCookie, cookies, clientIp, misses,
-  noteMiss, tooManyTries, slowDown, nameFor, readBody, send, file, secure, SESSION_DAYS,
+  users: () => users, saveUsers, endSessions, docs: friendDocs, saveDb, broadcast: paths => changed(paths.map(x => String(x).split('/')[2])), hashPw, findUser, setCookie, cookies, clientIp, misses: TRIES.misses,
+  noteMiss, tooManyTries, slowDown, signedIn, codeMiss: TRIES.codeMiss, codesBlocked: TRIES.codesBlocked, nameFor, readBody, send, file, secure, SESSION_DAYS,
   notify: (uids, msg) => Promise.all(uids.map(id => notify(id, msg))).catch(e => console.error(e)) });
 // Who is your friend here (both ways), so the share list can put them first
 const friendsOf = uid => new Set(Object.keys(friendDocs()).filter(k => k.startsWith(`data/users/${uid}/root/friends/`)).map(k => k.split('/').pop())
@@ -1254,7 +1315,7 @@ async function handle(req, res) {
     const tok = Buffer.from(String(req.headers['x-local-token'] || '')), want = Buffer.from(localToken || '');
     const direct = isLocal(req.socket.remoteAddress) && !req.headers['x-forwarded-for'] && !req.headers['x-forwarded-host'];
     if (req.method !== 'POST' || !direct || !want.length || tok.length !== want.length || !crypto.timingSafeEqual(tok, want)) return send(res, 404, { error: 'not found' });
-    return send(res, 200, localCommand(await readBody(req)));
+    return send(res, 200, await localCommand(await readBody(req)));
   }
   if (await mcp.handle(req, res)) return;
   const url = new URL(req.url, 'http://x'), p = url.pathname, m = req.method;
@@ -1332,24 +1393,35 @@ async function handle(req, res) {
     return send(res, 200, { on: !!l?.on, hasPin: !!l?.pin, homeIt: !!db.homeit?.[uid], canHomeIt: !!HOME_IT_URL, level: st.level || null, source: st.source || null, home: !!st.home, network: !!st.network, hideMoney: !!st.hideMoney, partner: st.partner || '', locked: !!st.locked, hours: UNLOCK_HOURS });
   }
   if (p === '/api/lock/unlock' && m === 'POST') {
-    const { pin } = await readBody(req, 4e3), k = 'pin:' + uid;
-    if (recent(k) >= 5) return send(res, 429, { error: 'Too many wrong PINs. Wait 15 minutes, or sign out and sign in with your password.' });
+    const { pin } = await readBody(req, 4e3);
+    const w = pinWait(uid); if (w) return send(res, 429, { error: pinTooMany(w) });
     let ok = false;
     const key = homeItKey(uid), l = lockOf(uid);
     if (key) { try { const r = await presence.checkPin(key, pin); ok = r.ok; if (!ok && r.wait) return send(res, 429, { error: `Too many wrong PINs. Wait ${r.wait} minutes.` }); } catch { ok = false; } }
     if (!ok && l?.pin) ok = presence.pinOk(l.pin, pin);
-    if (!ok) { bump(k); return send(res, 401, { error: recent(k) >= 5 ? 'Too many wrong PINs. Wait 15 minutes.' : 'That PIN isn’t right.' }); }
-    misses.delete(k); unlocked.set(sessKey(req), Date.now() + UNLOCK_HOURS * 3600e3);
+    if (!ok) { const mins = pinMiss(uid); return send(res, mins ? 429 : 401, { error: mins ? pinTooMany(mins) : 'That PIN isn’t right.' }); }
+    pinRight(uid); unlocked.set(sessKey(req), Date.now() + UNLOCK_HOURS * 3600e3);
     for (const [x, until] of unlocked) if (until < Date.now()) unlocked.delete(x);
     return send(res, 200, { ok: true });
+  }
+  // The PIN in use (Budget it's own, or Home it's through presence.checkPin) or the password: -> null when right, or the answer to send
+  async function provePin(old) {
+    const w = pinWait(uid); if (w) return [429, { error: pinTooMany(w) }];
+    const l = lockOf(uid) || {}, key = homeItKey(uid);
+    if (old != null && old !== '') {
+      if (l.pin && presence.pinOk(l.pin, old)) { pinRight(uid); return null; }
+      if (key) { try { const r = await presence.checkPin(key, old); if (r.ok) { pinRight(uid); return null; } if (r.wait) return [429, { error: `Too many wrong PINs. Wait ${r.wait} minutes.` }]; } catch {} }
+      if (checkPw(String(old), me)) return null;
+    }
+    const mins = pinMiss(uid); return mins ? [429, { error: pinTooMany(mins) }] : [401, { error: 'Type your PIN now (or your password) to change it.', need: 'pin' }];
   }
   if (p === '/api/lock/set' && m === 'POST') {
     if (accounts.handedOver(req)) return send(res, 403, { error: accounts.handedMsg, need: 'signin' });
     const { on, pin, old } = await readBody(req, 4e3), l = lockOf(uid) || {};
-    // Changing it needs the PIN you have now (or your password), so a phone left open can't turn it off
-    if (l.pin && (pin !== undefined || on === false)) {
-      const k = 'pin:' + uid; if (recent(k) >= 5) return send(res, 429, { error: 'Too many wrong PINs. Wait 15 minutes.' });
-      if (!presence.pinOk(l.pin, old) && !checkPw(String(old || ''), me)) { bump(k); return send(res, 401, { error: 'Type your PIN now (or your password) to change it.' }); }
+    // Changing it needs the PIN you have now (or your password), so a phone left open can't turn it off. That holds
+    // when the PIN is Home it's too (no PIN kept here): while this phone is locked away from home, nothing changes without it.
+    if ((pin !== undefined || on === false) && (l.pin || (await lockState(req, uid)).locked)) {
+      const bad = await provePin(old); if (bad) return send(res, bad[0], bad[1]);
     }
     if (pin !== undefined && pin !== null && pin !== '') { if (!presence.goodPin(pin)) return send(res, 400, { error: 'A PIN is 4 to 8 digits.' }); l.pin = presence.hashPin(pin); }
     if (on !== undefined) { if (on && !l.pin && !homeItKey(uid)) return send(res, 400, { error: 'Pick a PIN first.' }); l.on = !!on; }
@@ -1359,7 +1431,9 @@ async function handle(req, res) {
   }
   if (p === '/api/homeit/connect' && m === 'POST') {
     if (accounts.handedOver(req)) return send(res, 403, { error: accounts.handedMsg, need: 'signin' });
-    const { key } = await readBody(req, 4e3);
+    const { key, old } = await readBody(req, 4e3);
+    // disconnecting Home it (or swapping its key) from a phone locked away from home would drop the lock: the PIN first
+    if ((await lockState(req, uid)).locked) { const bad = await provePin(old); if (bad) return send(res, bad[0], bad[1]); }
     if (!key) { if (db.homeit) delete db.homeit[uid]; presence.forget(uid); saveDb(); return send(res, 200, { ok: true, msg: 'Home it disconnected' }); }
     if (!HOME_IT_URL) return send(res, 400, { error: 'Add HOME_IT_URL to budget-it.env first (where Home it runs), then restart.' });
     if (!/^[A-Za-z0-9_\-.]{20,200}$/.test(String(key))) return send(res, 400, { error: 'Paste the key Home it gave you.' });
@@ -1411,7 +1485,7 @@ async function handle(req, res) {
       let disk = null; try { const st = fs.statfsSync(DATA_DIR); disk = { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch {}
       const invites = Object.values(users.invites || {}).filter(v => !v.used && v.exp > Date.now()).length;
       return send(res, 200, { people, invites, backups: backupList().slice(0, 40),
-        health: { version: VERSION, node: process.version, uptime: Date.now() - STARTED, dbBytes: fs.existsSync(DB_FILE) ? fs.statSync(DB_FILE).size : 0, receipts, receiptBytes, disk, lastBackupAt,
+        health: { version: VERSION, node: process.version, timeZone: TIME_ZONE, uptime: Date.now() - STARTED, dbBytes: fs.existsSync(DB_FILE) ? fs.statSync(DB_FILE).size : 0, receipts, receiptBytes, disk, lastBackupAt,
           copyDir: BACKUP_COPY_DIR, copyAt: copyState.at, copyError: copyState.error, copyNote: copyState.note, copyLocked: !!BACKUP_PASSPHRASE, diskWarning: diskWarning(), recovered: recoveryNote(), publicUrl: process.env.PUBLIC_URL || null, email: !!process.env.RESEND_API_KEY, google: !!process.env.GOOGLE_CLIENT_ID,
           plaid: { configured: plaid.configured, env: plaid.env, banks: Object.keys(db.items).length, used: db.plaidUsed || 0, limit: plaid.env === 'production' ? PLAID_LIMIT : null, back: plaid.redirect || null,
             webhook: plaid.webhook || null, lastWebhookAt: db.hookAt || null, errors: Object.values(db.items).filter(i => i.error).length }, syncHours: SYNC_HOURS, listeners: listeners.size, dataDir: DATA_DIR } });
@@ -1425,7 +1499,7 @@ async function handle(req, res) {
       const { passphrase } = m === 'POST' ? await readBody(req) : {};
       if (passphrase != null && String(passphrase).length < 8) return send(res, 400, { error: 'Use at least 8 characters for the passphrase.' });
       const zip = backupZip(), locked = !!passphrase;
-      return out(res, 200, { 'Content-Type': locked ? 'application/octet-stream' : 'application/zip', 'Content-Disposition': `attachment; filename="budget-it-backup-${today()}.${locked ? 'locked' : 'zip'}"`, 'Cache-Control': 'no-store' },
+      return out(res, 200, { 'Content-Type': locked ? 'application/octet-stream' : 'application/zip', 'Content-Disposition': `attachment; filename="budget-it-backup-${today()}.${locked ? 'locked' : 'zip'}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
         locked ? lock(zip, String(passphrase)) : zip);
     }
     if (p === '/api/admin/restore' && m === 'POST') {
@@ -1457,12 +1531,13 @@ async function handle(req, res) {
     }
     if (p === '/api/admin/remove') {
       if (id === uid) return send(res, 400, { error: 'You can’t remove yourself. Make someone else the owner first.' });
-      removeUser(id); return send(res, 200, { ok: true });
+      const why = await dropBanksAtPlaid(id); if (why) return send(res, 502, { error: why });
+      const household = Object.keys(users.users); removeUser(id); flushDb(); changed(household); return send(res, 200, { ok: true });
     }
     return send(res, 404, { error: 'not found' });
   }
   if (p === '/api/export.csv' && m === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="budget-it-${today()}.csv"`, 'Cache-Control': 'no-store' });
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="budget-it-${today()}.csv"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     return res.end(B.toCsv(stateOf(uid)));
   }
   // ---------- your own data: everyone can take a copy of it, or delete it and their account ----------
@@ -1474,7 +1549,7 @@ async function handle(req, res) {
       banks: Object.values(db.items).filter(i => i.uid === uid).map(i => ({ inst: i.inst, connectedAt: i.at || null, syncedAt: i.syncedAt || null })),
       receipts: s.txns.filter(t => t.receipt).map(t => ({ txn: t.id, date: t.date, name: t.m, file: String(t.receipt).startsWith('data:') ? '(in this file)' : path.basename(t.receipt) })),
       splitit: db.splitit?.[uid] ? { url: db.splitit[uid].url } : null, phones: (pushes.subs[uid] || []).length };
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="budget-it-my-data-${today()}.json"`, 'Cache-Control': 'no-store' });
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="budget-it-my-data-${today()}.json"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     return res.end(JSON.stringify(out, null, 1));
   }
   if (p === '/api/me/delete' && m === 'POST') {
@@ -1504,6 +1579,8 @@ async function handle(req, res) {
     const mm = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(data || ''));
     if (!mm) return send(res, 400, { error: 'That photo didn’t come through. Try again.' });
     const t = stateOf(uid).txns.find(x => x.id === id && !x.other); if (!t) return send(res, 404, { error: 'That transaction isn’t there any more.' });
+    if (!t.receipt) { let have = 0; try { have = fs.readdirSync(RECEIPT_DIR).filter(f => f.startsWith(uid + '_')).length; } catch {}
+      if (have >= 2000) return send(res, 400, { error: 'That’s 2,000 receipt photos, the most there can be. Remove some first.' }); }
     const name = `${uid}_${crypto.randomBytes(9).toString('hex')}.${mm[1] === 'jpeg' ? 'jpg' : mm[1]}`;
     try { fs.mkdirSync(RECEIPT_DIR, { recursive: true }); fs.writeFileSync(path.join(RECEIPT_DIR, name), Buffer.from(mm[2], 'base64'), { mode: 0o600 }); }
     catch (e) { try { fs.rmSync(path.join(RECEIPT_DIR, name), { force: true }); } catch {} noteDisk(e, 'a receipt photo'); return send(res, 507, { error: diskMsg(e) }); }
@@ -1515,7 +1592,7 @@ async function handle(req, res) {
     const name = path.basename(p.slice(13));
     if (!/^u_[a-f0-9]+_[a-f0-9]+\.(jpg|png|webp)$/.test(name) || !name.startsWith(uid + '_')) return send(res, 404, { error: 'Not found' });
     const fp = path.join(RECEIPT_DIR, name); if (!fs.existsSync(fp)) return send(res, 404, { error: 'Not found' });
-    res.writeHead(200, { 'Content-Type': name.endsWith('png') ? 'image/png' : name.endsWith('webp') ? 'image/webp' : 'image/jpeg', 'Cache-Control': 'private, max-age=86400' });
+    res.writeHead(200, { 'Content-Type': name.endsWith('png') ? 'image/png' : name.endsWith('webp') ? 'image/webp' : 'image/jpeg', 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
     return res.end(fs.readFileSync(fp));
   }
   // Send a charge to Split it, through Split it's assistant connection, as this person
@@ -1554,7 +1631,7 @@ async function handle(req, res) {
     // The amount is in Budget it's home money: say which, so a trip group paying in euros (or a Split it kept in
     // other money) doesn't have to guess. No card fee on top: the bank charge already has any fee in it.
     const cur = B.homeCur(s), to = text(group, 60);
-    const { text: msg, result: said } = await splitItCall(uid, 'add_expense', { title: text(title || B.baseName(t.m), 60), amount: amt, currency: cur, card_fee_percent: 0, group: to, category: SPLIT_CATS[B.topOf(t.c)] || 'other', date: t.date, note: 'From Budget it' });
+    const { text: msg, result: said } = await splitItCall(uid, 'add_expense', { title: text(title || B.baseName(t.m), 60), amount: amt, currency: cur, card_fee_percent: 0, group: to, category: SPLIT_CATS[B.topOf(t.c)] || 'other', date: t.date, note: 'From Budget it', ref: 'budget-it:' + t.id });   // Split it adds one charge once, even when a lost answer is retried later
     const sc = said?.structuredContent || {}, ref = typeof sc.id === 'string' && sc.id ? sc.id.slice(0, 60) : undefined;
     // Split it adds the same title, amount, date and group only once in 2 minutes and answers duplicate: true with
     // the first one. When another charge here is that first one, this charge isn't in Split it: count nothing for it.
@@ -1589,7 +1666,10 @@ async function handle(req, res) {
     return send(res, 200, { ok: true, msg: r.msg, ...viewFor(uid) });
   }
   if (p === '/api/events' && m === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    // At most 10 open live streams a person: the oldest closes when an 11th opens
+    const mineOpen = [...listeners].filter(([, who]) => who === uid).map(([r]) => r);
+    for (const old of mineOpen.slice(0, Math.max(0, mineOpen.length - 9))) { try { old.end(); } catch {} listeners.delete(old); streamToken.delete(old); }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff' });
     res.write('retry: 5000\n\n'); listeners.set(res, uid); streamToken.set(res, cookies(req).bi ? sessionKey(cookies(req).bi) : null);
     const ping = setInterval(() => res.write(': ping\n\n'), 25000);
     req.on('close', () => { clearInterval(ping); listeners.delete(res); streamToken.delete(res); });
@@ -1599,6 +1679,8 @@ async function handle(req, res) {
   if (p === '/api/plaid/link-token' && m === 'POST') {
     const { item } = await readBody(req);
     const it = item && db.items[item]; if (item && (!it || it.uid !== uid)) return send(res, 404, { error: 'That bank isn’t connected.' });
+    // A new bank (not a reconnect) is refused once Plaid's limit for this plan is used up: Plaid counts every bank ever connected
+    if (!it && plaid.env === 'production' && PLAID_LIMIT && (db.plaidUsed || 0) >= PLAID_LIMIT) return send(res, 400, { error: `That’s all ${PLAID_LIMIT} banks your Plaid plan allows. Reconnecting a bank you have still works.` });
     return send(res, 200, { link_token: await plaid.linkToken(uid, it ? plaid.open(it.token) : undefined) });
   }
   if (p === '/api/plaid/exchange' && m === 'POST') {
@@ -1652,7 +1734,7 @@ async function handle(req, res) {
     if (accounts.handedOver(req)) return send(res, 403, { error: accounts.handedMsg, need: 'signin' });
     return send(res, 200, { key: makeTapKey(uid), url: (process.env.PUBLIC_URL || mcp.address(req).replace(/\/mcp$/, '')).replace(/\/$/, '') + '/api/tap' });
   }
-  if (p === '/api/tap/key/remove' && m === 'POST') { dropTapKey(uid); return send(res, 200, { ok: true, msg: 'The shortcut’s key is removed. Taps stop coming in.' }); }
+  if (p === '/api/tap/key/remove' && m === 'POST') { if (accounts.handedOver(req)) return send(res, 403, { error: accounts.handedMsg, need: 'signin' }); dropTapKey(uid); return send(res, 200, { ok: true, msg: 'The shortcut’s key is removed. Taps stop coming in.' }); }
   if (p === '/api/assistants' && m === 'GET') return send(res, 200, { url: mcp.address(req), list: mcp.mine(uid), idleDays: mcp.idleDays });
   if (p === '/api/assistants/key' && m === 'POST') {
     const { name, readOnly } = await readBody(req);
@@ -1686,7 +1768,7 @@ async function cli([cmd, ...rest]) {
     if (!name || !fs.existsSync(name)) return console.log('Usage: node server.js restore FILE  (a .zip or .locked backup, or a db-....json copy from data/backups)');
     if (await askServer({ cmd: 'ping' })) return console.log('The app is running. Stop it first (systemctl --user stop budget-it), or restore from the app: People, backups and health.');
     const buf = fs.readFileSync(name), pass = isLocked(buf) ? (process.env.BACKUP_PASSPHRASE || await ask('Passphrase for this backup: ')) : '';
-    try { const r = restoreBackup(buf, pass); flushDb(); return console.log(`Restored ${r.people} budget${r.people === 1 ? '' : 's'}, ${r.banks} bank connection${r.banks === 1 ? '' : 's'} and ${r.receipts} receipt photo${r.receipts === 1 ? '' : 's'}. What was there before is in data/backups (before-restore-...).`); }
+    try { const r = restoreBackup(buf, pass); flushDb(); return console.log(`Restored ${r.people} budget${r.people === 1 ? '' : 's'}, ${r.banks} bank connection${r.banks === 1 ? '' : 's'} and ${r.receipts} receipt photo${r.receipts === 1 ? '' : 's'}. What was there before is in data/backups (before-restore-...).${r.assistants?.kept ? ` Today’s ${r.assistants.kept} assistant connection(s) were kept.` : ''}${r.lostBanks?.length ? ` Not in the backup, so connect again: ${r.lostBanks.join(', ')}.` : ''}`); }
     catch (e) { return console.log(e.message); }
   }
   if (!['add-user', 'set-password', 'remove-user', 'code-off', 'sample', 'link-split', 'unlink-split'].includes(cmd)) return console.log('Commands: add-user NAME, set-password NAME, remove-user NAME, code-off NAME, list-users, sample NAME, backup FILE, restore FILE, mcp-key NAME [--read-only], mcp-revoke NAME, link-split NAME, unlink-split NAME');
@@ -1711,11 +1793,11 @@ async function cli([cmd, ...rest]) {
   // A running app keeps everything in memory and would write its own copy back over ours, so it does the job itself.
   const answer = await askServer(job);
   if (answer && answer.text) return console.log(answer.text);
-  const r = localCommand(job); flushDb();
+  const r = await localCommand(job); flushDb();
   console.log(r.text + (answer ? ' The app is running but didn’t answer, so restart it to pick this up.' : ''));
 }
 // What those commands do. Used here when the app is stopped, and by the running app when it is asked (see /api/local/cli).
-function localCommand({ cmd, name, password, key }) {
+async function localCommand({ cmd, name, password, key }) {
   if (cmd === 'ping') { flushDb(); return { text: 'running' }; }   // and the last few changes are on disk, for a backup taken while it runs
   const found = findUser(name || '');
   if (cmd === 'add-user') {
@@ -1736,6 +1818,7 @@ function localCommand({ cmd, name, password, key }) {
   }
   if (cmd === 'remove-user') {
     if (onlyOwner(id)) return { text: `${u.name} is the owner. Make someone else the owner first, or remove the others.` };
+    const why = await dropBanksAtPlaid(id); if (why) return { text: why };
     removeUser(id);
     return { text: `Removed ${u.name}. Their budget is deleted and their banks are disconnected.` };
   }
@@ -1781,7 +1864,13 @@ if (require.main === module) {
     if (!Object.keys(users.users).length) console.log('No users yet. Add one with: node server.js add-user YOURNAME');
     if (+process.versions.node.split('.')[0] < 22) console.log(`Heads-up: this is Node ${process.version}. Budget it is tested on Node 22 and 24; older ones no longer get security fixes.`);
     // secret.key is there but can't be read or is damaged: never make a new one over it while bank links depend on it.
-    const keyBad = plaid.keyProblem();
+    // a missing key, or one that doesn't open what it sealed (another laptop's), is the same problem
+    let keyBad = plaid.keyProblem();
+    if (!keyBad && sealedCount()) {
+      const box = Object.values(db.items || {})[0]?.token || Object.values(db.splitit || {})[0]?.key;
+      if (!(process.env.BUDGET_IT_KEY || '').trim() && !fs.existsSync(path.join(DATA_DIR, 'secret.key'))) keyBad = 'data/secret.key is missing';
+      else if (box) try { plaid.open(box); } catch { keyBad = 'data/secret.key doesn’t open the bank connections (it isn’t the key that sealed them)'; }
+    }
     if (keyBad && sealedCount()) {
       console.error(`${keyBad}. It’s the key to the bank connections${db.splitit && Object.keys(db.splitit).length ? ' and Split it links' : ''}, so Budget it won’t start rather than lose them.\n`
         + 'Put back a good secret.key (every full backup has one; data/backups/before-restore-...-secret.key may too), or set BUDGET_IT_KEY if you used that, then start it again.');
@@ -1820,7 +1909,7 @@ if (require.main === module) {
       if (!res.headersSent) { if (DISK_CODES.has(e.code)) { noteDisk(e, String(req.url).split('?')[0]); return send(res, 507, { error: diskMsg(e) }); }
         send(res, e.status || (e.code ? 502 : 500), { error: e.status || e.code ? e.message : 'Something went wrong on the laptop. Try again.' }); }
     })).on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is already in use. Is Budget it already running? Stop it, or set PORT to another number.` : 'Couldn’t start: ' + e.message); process.exit(1); })
-      .listen(PORT, HOST, () => console.log(`Budget it ${VERSION} running at http://${HOST}:${PORT}`));
+      .listen(PORT, HOST, () => { console.log(`Budget it ${VERSION} running at http://${HOST}:${PORT}, time zone ${TIME_ZONE}`); if (/^(UTC|Etc\/(UTC|GMT)|GMT)$/.test(TIME_ZONE)) console.log('The time zone is UTC, so reminders come at the wrong hour. Set TZ (for example TZ=America/Toronto) and restart.'); });
   }
 }
 module.exports = { OPS, applyOp, viewFor, syncAll, connectItem, removeItem, _db: () => db, zipWrite, zipRead, lock, unlock, isLocked, newerThan, myShareFrom, splitGroupsFrom, handle, restoreBackup, latestRelease, receiptsBackup };
