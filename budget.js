@@ -136,6 +136,79 @@
 
   // ---------- categories ----------
   const baseName = m => String(m || '').split(' · ')[0].trim();
+  // ---- Names as people say them --------------------------------------------------------------------------------
+  // A bank writes "NETFLIX.COM 866-579-7172 ON" or "JANE DOE -81005"; people say "Netflix" and "Jane Doe".
+  // nice() is for showing only: what is stored, matched and searched stays the bank's own text.
+  // (The same block is in Budget it's budget.js and Drive it's drive.js. Change one, copy it to the other.)
+  const NICE_UP = new Set(['TD', 'RBC', 'BMO', 'CIBC', 'LCBO', 'IKEA', 'ATM', 'KFC', 'UPS', 'CAA', 'TTC', 'ETR', 'CRA', 'HST', 'GST', 'NSF', 'IGA', 'BBQ', 'TV', 'USA', 'US', 'UK', 'DQ', 'BC', 'GO', 'PC', 'CN', 'CP', 'BP', 'DHL', 'EQ', 'CPP', 'EI', 'GM', 'BMW', 'VW', 'YMCA', 'TFSA', 'RRSP', 'FHSA', 'RESP', 'GIC', 'USD', 'CAD', 'II', 'III', 'A&W', 'H&M', 'M&M', 'HSBC', 'ING', 'MTO', 'OLG', 'UHAUL', 'AMC', 'CAA', 'EV', 'ID']);
+  const NICE_SMALL = new Set(['of', 'and', 'the', 'de', 'du', 'la', 'le', 'at', 'for', 'in', 'on', 'to', 'a', 'by']);
+  const NICE_PROV = 'ON|QC|BC|AB|MB|SK|NS|NB|NL|PE|PEI|YT|NT|NU';
+  const NICE_CITY = 'toronto|brampton|mississauga|etobicoke|scarborough|north york|vaughan|markham|oakville|burlington|hamilton|ottawa|belleville|kingston|london|windsor|kitchener|waterloo|guelph|oshawa|whitby|ajax|pickering|barrie|trenton|quinte west|caledon|milton|georgetown|richmond hill|newmarket|montreal|vancouver|calgary|edmonton|winnipeg|halifax|cambridge|peterborough|cobourg|napanee|woodbridge|concord|thornhill|bolton|orangeville|niagara falls|st catharines|picton|brighton|stirling|tweed|madoc|deseronto';
+  const NICE_BRANDS = [[/\bUBER\s*\*?\s*EATS\b/i, 'Uber Eats'], [/\bUBER\b/i, 'Uber'], [/\bLYFT\b/i, 'Lyft'], [/\bPRIME VIDEO\b/i, 'Prime Video'], [/\bAMZN\b|\bAMAZON\b/i, 'Amazon'],
+    [/\bREAL (CDN|CANADIAN) SUPERSTORE\b|\bRCSS\b/i, 'Real Canadian Superstore'], [/\bNO ?FRILLS\b/i, 'No Frills'], [/\bCOSTCO GAS\b/i, 'Costco Gas'], [/\bCOSTCO\b/i, 'Costco'], [/\bWAL-?MART\b/i, 'Walmart'],
+    [/\bCDN TIRE\b|\bCANADIAN TIRE\b/i, 'Canadian Tire'], [/\bMAPLEBEAR\b|\bINSTACART\b/i, 'Instacart'], [/\bAIR CAN(ADA)?\b/i, 'Air Canada'], [/\bMCDONALD'?S?\b/i, 'McDonald’s'], [/\bDOORDASH\b/i, 'DoorDash'],
+    [/\bSKIP ?THE ?DISHES\b/i, 'SkipTheDishes'], [/\bDISNEY ?(PLUS|\+)/i, 'Disney+'], [/\bAPPLE\.COM\/BILL\b/i, 'Apple'], [/\bLCBO\b/i, 'LCBO'], [/\b407 ?ETR\b/i, '407 ETR'], [/\bYOUTUBE\b/i, 'YouTube'], [/\bPLAYSTATION\b/i, 'PlayStation'],
+    [/\bPETRO-?CANADA\b/i, 'Petro-Canada'], [/\bGOODLIFE\b/i, 'GoodLife Fitness'], [/\bSHOPPERS ?DRUG ?MART\b/i, 'Shoppers Drug Mart'], [/\bTIM HORTONS?\b/i, 'Tim Hortons']];
+  const niceShouts = s => { const l = s.replace(/[^A-Za-z]/g, ''); return l.length >= 4 && l.replace(/[^A-Z]/g, '').length / l.length > 0.7; };
+  const niceWord = (w, first) => {
+    const bare = w.replace(/[^A-Za-z&]/g, ''), up = bare.toUpperCase();
+    if (NICE_UP.has(up) || /^([A-Z]\.){2,}$/.test(w)) return w.toUpperCase();
+    if (!first && NICE_SMALL.has(w.toLowerCase())) return w.toLowerCase();
+    if (bare.length >= 2 && bare.length <= 4 && !/[AEIOUY]/i.test(bare)) return w.toUpperCase();   // CDN, QPS: letters, not a word
+    return w.toLowerCase().replace(/(^|[-/.&])([a-z])/g, (m, a, b) => a + b.toUpperCase()).replace(/^Mc([a-z])/, (m, a) => 'Mc' + a.toUpperCase()).replace(/'S$/, '’s');
+  };
+  const niceCase = s => s.split(' ').filter(Boolean).map((w, i) => niceWord(w, i === 0)).join(' ');
+  const niceMemo = new Map();
+  function nice(raw) {
+    const src = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+    if (!src) return '';
+    let hit = niceMemo.get(src); if (hit !== undefined) return hit;
+    const shouts = niceShouts(src);
+    // only the bank's own text is touched: a name someone typed ("Mika's birthday", "Payroll · Northwind Co.") is left alone
+    const rawish = shouts || /[#*]\s*\w|\d{3}[- .]\d{3,4}|_[A-Z]\b|\s-\s?\d{3,}$|\b\d{5,}\b|\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{6,}\b/i.test(src) || (src.match(/\b[A-Z]{4,}\b/g) || []).length >= 2;
+    const done = v => { if (niceMemo.size >= 20000) niceMemo.clear(); niceMemo.set(src, v); return v; };
+    if (!rawish) return done(src);
+    let s = src;
+    // the bank's own words for a movement of money
+    if (/\bE-?(TFR|TRANSFER)\b/i.test(s)) {
+      const out = /\b(SEND|SENT|TO)\b/i.test(s), back = /\b(RECEIVED?|RECVD|FROM|DEPOSIT|AUTODEPOSIT)\b/i.test(s);
+      const who = s.replace(/\b(INTERAC|E-?TFR|E-?TRANSFER|SEND|SENT|TO|RECEIVED?|RECVD|FROM|DEPOSIT|AUTODEPOSIT|FEE|TFR|CA)\b/gi, ' ').replace(/[*]+\w*/g, ' ').replace(/\b\w*\d\w*\b/g, ' ').replace(/[^A-Za-z' .&-]/g, ' ').replace(/(^|\s)[-.]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+      return done('e-Transfer' + (who.length > 2 ? (out ? ' to ' : back ? ' from ' : ' · ') + niceCase(who) : out ? ' sent' : back ? ' received' : ''));
+    }
+    if (/^(TD |RBC |BMO |CIBC |SCOTIA )?(ATM|ABM) (W\/?D|WITHDRAWAL)\b/i.test(s)) return done('ATM withdrawal');
+    if (/^(TD |RBC |BMO |CIBC |SCOTIA )?(ATM|ABM) (DEP|DEPOSIT)\b/i.test(s)) return done('ATM deposit');
+    if (/PAYMENT\s*-?\s*THANK YOU|PAIEMENT\s*-?\s*MERCI/i.test(s)) return done('Card payment');
+    if (/^MONTHLY (ACCOUNT |PLAN )?FEE\b/i.test(s)) return done('Monthly account fee');
+    // "PRE-AUTHORIZED DEBIT ...", "... PREAUTHORIZED", "POS PURCHASE ...": how it was paid, not who was paid
+    const HOW = '(?:PRE-?AUTHORI[SZ]ED(?: DEBIT| PAYMENT| PMT)?|PAD|POS (?:PURCHASE|W\\/D)|POINT OF SALE PURCHASE|(?:CONTACTLESS )?INTERAC (?:RETAIL )?PURCHASE|IDP PURCHASE|VISA DEBIT (?:RETAIL )?PURCHASE|RECURRING (?:PAYMENT|PYMT)|BILL (?:PAYMENT|PYMT|PMT)|MISC(?:ELLANEOUS)? PAYMENT|ONLINE PURCHASE|DIRECT (?:DEPOSIT|DEBIT)|PAYROLL (?:DEPOSIT|DEP)|EFT (?:CREDIT|DEBIT)|PENDING)';
+    const cut = t => t.replace(new RegExp('^' + HOW + '\\s*[-:–]?\\s+', 'i'), '').replace(new RegExp('\\s+[-:–]?\\s*' + HOW + '$', 'i'), '');
+    for (let k = 0; k < 2; k++) { const t = cut(s); if (t && t !== s && /[A-Za-z]{2}/.test(t)) s = t; }
+    for (const [re, name] of NICE_BRANDS) if (re.test(s)) return done(name);
+    // "SQ *CORNER CAFE", "TST* KINKA": the card machine's maker comes first; "CRAVE*CRAVE.CA": the store comes first
+    s = s.replace(/^(SQ|SQU|TST|PAYPAL|PP|SP|IC|DD|CKO|FS|ZSK|BT|WPY|TWP|GOOGLE|APL|PAY|PY)\s*\*\s*/i, '');
+    if (/\w\s*\*\s*\S/.test(s)) s = s.split(/\s*\*\s*/)[0] || s;
+    s = s.replace(/[*x]{2,}\s*\d+/gi, ' ').replace(/\*+\w*/g, ' ')                               // ****0093
+      .replace(/\b(?:1[- ]?)?\d{3}[- .]\d{3}[- .]?\d{4}\b/g, ' ').replace(/\b8(?:00|33|44|55|66|77|88)\d{7}\b/g, ' ')   // phone numbers
+      .replace(/#\s*[A-Za-z]?\d+\b/g, ' ').replace(/\s-\s?\d{3,}\b/g, ' ').replace(/\s_[A-Z]\b/g, ' ')          // #1520, -81005, _F
+      .replace(/\bWWW\./i, '').replace(/\.(COM|CA|NET|ORG|IO|CO)(\/\S*)?(?=(?:ON|QC|BC|AB)?\b)/i, ' ')
+      .replace(/\s+/g, ' ').trim();
+    const prov = new RegExp('\\s(?:' + NICE_PROV + ')$'), hadProv = prov.test(s);
+    s = s.replace(prov, '');
+    s = s.split(' ').filter((w, i) => i === 0 || !(/^\d{3,}$/.test(w) || (/\d/.test(w) && /[A-Za-z]/.test(w) && w.replace(/[^A-Za-z0-9]/g, '').length >= 5 && !/[a-z]/.test(w)))).join(' ');
+    if (hadProv || shouts) { const t = s.replace(new RegExp('\\s(?:' + NICE_CITY + ')$', 'i'), ''); if (t.split(' ').length >= 1 && t.length >= 3) s = t; }
+    s = s.replace(/^[\s\-–,.*/]+|[\s\-–,.*/]+$/g, '').replace(/\s+/g, ' ');
+    if (s.replace(/[^A-Za-z]/g, '').length < 2) s = src;
+    return done(niceShouts(s) ? niceCase(s) : s);
+  }
+  // A bank's account name: "TD UNLIMITED CHEQUING ACCOUNT" reads "TD Unlimited Chequing". A name you typed is kept.
+  function niceAcct(raw) {
+    const src = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+    if (!src || !niceShouts(src)) return src.replace(/[*®™]+/g, '').replace(/\s+/g, ' ').trim() || src;
+    const s = src.replace(/[*®™]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\s+(ACCOUNT|ACCT|CARD)$/i, '');
+    return niceCase(s) || src;
+  }
+  // the name to show for a charge's merchant: its first part, the way people say it
+  const showName = m => nice(baseName(m));
   // Bills, alerts and "last time" categories run this over every transaction, and it's the same few hundred names
   // again and again: each one is worked out once (a 5-year budget went from seconds to milliseconds on Home).
   const normed = new Map();
@@ -279,7 +352,7 @@
       every = g === 14 ? 'every 2 weeks' : g === 7 ? 'every week' : `every ${g} days`;
       next = dates[dates.length - 1]; while (next <= today) next = add(next, g);
     }
-    return { name: baseName(list[list.length - 1].m), amount, every, next, last: list[list.length - 1].date, days: Math.round((new Date(next + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5),
+    return { name: showName(list[list.length - 1].m), amount, every, next, last: list[list.length - 1].date, days: Math.round((new Date(next + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5),
       // how the paydays after the next one fall (the money calendar): days of the month, or a number of days apart
       ...(/month/.test(every) ? { doms: clusters.slice().sort((a, b) => a - b) } : { gap: every === 'every 2 weeks' ? 14 : every === 'every week' ? 7 : +every.replace(/\D/g, '') || 14 }) };
   }
@@ -423,7 +496,7 @@
         const g = gaps.every(x => Math.abs(x - 14) <= 2) ? 14 : ds.length >= 4 && gaps.every(x => Math.abs(x - 7) <= 1) ? 7 : 0, last = ds[ds.length - 1];
         const same = am.every(a => Math.abs(a - av) <= av * 0.02), fits = same || SUBS.test(last.m) || isHome(last.c);
         if (g && fits && !am.some(a => Math.abs(a - av) > av * 0.25) && daysFrom(last.date, today) <= g + 5) {
-          out.push({ m: baseName(last.m), key: k, n: baseName(last.m), a: round2(same ? -last.a : av), d: dayOf(last.date), acct: last.acct, c: last.c, varies: !same, sub: SUBS.test(last.m), every: g === 14 ? '2weeks' : 'week', start: last.date });
+          out.push({ m: baseName(last.m), key: k, n: showName(last.m), a: round2(same ? -last.a : av), d: dayOf(last.date), acct: last.acct, c: last.c, varies: !same, sub: SUBS.test(last.m), every: g === 14 ? '2weeks' : 'week', start: last.date });
           continue;
         }
       }
@@ -441,7 +514,7 @@
       if (monthsBetween(ymOf(last.date), ymOf(today)) > 1) continue;   // stopped
       const varies = amts.some(a => Math.abs(a - amts[0]) > 0.009);
       const d = Math.round(days.reduce((s, x) => s + x, 0) / days.length);
-      out.push({ m: baseName(last.m), key: k, n: baseName(last.m), a: round2(varies ? avg : -last.a), d: d > 31 ? d - 31 : d, acct: last.acct, c: last.c, varies, sub: SUBS.test(last.m) });
+      out.push({ m: baseName(last.m), key: k, n: showName(last.m), a: round2(varies ? avg : -last.a), d: d > 31 ? d - 31 : d, acct: last.acct, c: last.c, varies, sub: SUBS.test(last.m) });
     }
     // A known subscription (Netflix, Spotify...) shows up from its first charge in the last 35 days.
     const have = new Set(out.map(b => b.key)), soon = ymd(new Date(new Date(today + 'T12:00:00').getTime() - 35 * 864e5));
@@ -449,7 +522,7 @@
       if (have.has(k) || hide.has(k)) continue;
       const t = list.filter(x => x.date >= soon && EARLY.test(x.m) && -x.a < 100).sort((a, b) => b.date.localeCompare(a.date))[0];
       if (!t || list.some(x => x !== t && ymOf(x.date) === ymOf(t.date))) continue;   // twice in one month isn't a monthly subscription
-      out.push({ m: baseName(t.m), key: k, n: baseName(t.m), a: round2(-t.a), d: dayOf(t.date), acct: t.acct, c: t.c, varies: false, sub: true, early: true }); have.add(k);
+      out.push({ m: baseName(t.m), key: k, n: showName(t.m), a: round2(-t.a), d: dayOf(t.date), acct: t.acct, c: t.c, varies: false, sub: true, early: true }); have.add(k);
     }
     // Bills your bank (Plaid) found that Budget it hasn't spotted yet
     for (const p of st.plaidBills || []) {
@@ -667,7 +740,7 @@
       if (t.a >= 0 || t.date < back(3) || !everyday(t.c) || t.manual) continue;
       const k = norm(t.m), before = (byName.get(k) || []).filter(x => x !== t && x.date < t.date).map(x => -x.a).sort((a, b) => a - b);
       const usual = before.length >= 2 ? before[Math.floor(before.length / 2)] : null;
-      if (-t.a >= 150 && (usual ? -t.a > usual * 3 : -t.a >= 400)) out.push({ key: 'big:' + t.id, kind: 'big', id: t.id, title: `${fmt(t.a)} at ${baseName(t.m)}`, body: usual ? `About ${Math.round(-t.a / usual)} times what it usually is. Was this you?` : 'A bigger charge than usual. Was this you?' });
+      if (-t.a >= 150 && (usual ? -t.a > usual * 3 : -t.a >= 400)) out.push({ key: 'big:' + t.id, kind: 'big', id: t.id, title: `${fmt(t.a)} at ${showName(t.m)}`, body: usual ? `About ${Math.round(-t.a / usual)} times what it usually is. Was this you?` : 'A bigger charge than usual. Was this you?' });
     }
     for (const b of bills(st, today)) {
       if (b.mine) continue;
@@ -701,7 +774,7 @@
     const m = new Map();
     for (const t of mine(st)) {
       if (ymOf(t.date) !== ym || t.a >= 0 || !everyday(t.c)) continue;
-      const k = baseName(t.m), x = m.get(k) || { name: k, total: 0, count: 0, cat: t.c };
+      const k = showName(t.m), x = m.get(k) || { name: k, total: 0, count: 0, cat: t.c };
       x.total = round2(x.total - t.a); x.count++; m.set(k, x);
     }
     return [...m.values()].sort((a, b) => b.total - a.total).slice(0, n);
@@ -783,7 +856,7 @@
     for (const t of list) if (t.c === 'income') earned += t.a;
     for (const t of out) {
       spentAll -= t.a; byCat[t.c] = (byCat[t.c] || 0) - t.a; byMonth[ymOf(t.date)] = (byMonth[ymOf(t.date)] || 0) - t.a;
-      if (!isHome(t.c) && t.c !== 'income') { const k = baseName(t.m), x = byPlace.get(k) || { name: k, total: 0, count: 0, cat: t.c }; x.total -= t.a; x.count++; byPlace.set(k, x); }
+      if (!isHome(t.c) && t.c !== 'income') { const k = showName(t.m), x = byPlace.get(k) || { name: k, total: 0, count: 0, cat: t.c }; x.total -= t.a; x.count++; byPlace.set(k, x); }
     }
     const cats = Object.entries(byCat).map(([c, v]) => ({ cat: c, name: catName(c), spent: round2(v) })).sort((a, b) => b.spent - a.spent);
     const months = Object.entries(byMonth).map(([ym, v]) => ({ ym, spent: round2(v) })).sort((a, b) => a.ym.localeCompare(b.ym));
@@ -951,16 +1024,16 @@
   // Charges still waiting for money back, oldest first. Two weeks with nothing is "late" (shown under Needs you).
   const REFUND_DAYS = 14;
   const refundsWaiting = (st, today) => mine(st).filter(t => t.refund && !t.refund.got && !t.refund.off)
-    .map(t => { const days = daysFrom(t.refund.since || t.date, today); return { id: t.id, m: baseName(t.m), a: round2(+t.refund.a || -t.a), date: t.date, days, late: days >= REFUND_DAYS }; })
+    .map(t => { const days = daysFrom(t.refund.since || t.date, today); return { id: t.id, m: showName(t.m), a: round2(+t.refund.a || -t.a), date: t.date, days, late: days >= REFUND_DAYS }; })
     .sort((a, b) => a.date.localeCompare(b.date));
 
   // ---------- return-by and warranty dates ----------
   // On a purchase: t.returnBy (with a reminder two days before) and t.warranty (kept with the receipt photo).
   const RETURN_WARN = 2;
   const returnsDue = (st, today) => mine(st).filter(t => t.returnBy && !t.returned && t.returnBy >= today)
-    .map(t => ({ id: t.id, m: baseName(t.m), a: -t.a, by: t.returnBy, days: daysFrom(today, t.returnBy), receipt: !!t.receipt })).sort((a, b) => a.by.localeCompare(b.by));
+    .map(t => ({ id: t.id, m: showName(t.m), a: -t.a, by: t.returnBy, days: daysFrom(today, t.returnBy), receipt: !!t.receipt })).sort((a, b) => a.by.localeCompare(b.by));
   const warranties = (st, today) => mine(st).filter(t => t.warranty && t.warranty >= today)
-    .map(t => ({ id: t.id, m: baseName(t.m), a: -t.a, date: t.date, until: t.warranty, receipt: !!t.receipt })).sort((a, b) => a.until.localeCompare(b.until));
+    .map(t => ({ id: t.id, m: showName(t.m), a: -t.a, date: t.date, until: t.warranty, receipt: !!t.receipt })).sort((a, b) => a.until.localeCompare(b.until));
 
   // ---------- purchases caught from the phone (Apple Pay shortcut) ----------
   // A tap is added right away (t.tap) and waits for the bank. When the bank's own copy arrives it is merged into the
@@ -1009,7 +1082,7 @@
     for (const t of out.concat(back)) {
       const top = topOf(t.c), x = cats.get(top) || { cat: top, name: catName(top), spent: 0, kids: new Map() };
       x.spent -= t.a; if (t.c !== top) x.kids.set(t.c, (x.kids.get(t.c) || 0) - t.a); cats.set(top, x);
-      if (t.a < 0) { const k = baseName(t.m), y = places.get(k) || { name: k, total: 0, count: 0, cat: t.c }; y.total -= t.a; y.count++; places.set(k, y); }
+      if (t.a < 0) { const k = showName(t.m), y = places.get(k) || { name: k, total: 0, count: 0, cat: t.c }; y.total -= t.a; y.count++; places.set(k, y); }
     }
     const byCat = [...cats.values()].map(x => ({ cat: x.cat, name: x.name, spent: round2(x.spent), need: needOf(x.cat), kids: [...x.kids].map(([c, v]) => ({ cat: c, name: catName(c), spent: round2(v) })).sort((a, b) => b.spent - a.spent) }))
       .filter(x => x.spent > 0.005).sort((a, b) => b.spent - a.spent);
@@ -1045,6 +1118,6 @@
   const api = { cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
-    baseName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
+    baseName, nice, niceAcct, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Budget = api;
 })(typeof window !== 'undefined' ? window : this);
