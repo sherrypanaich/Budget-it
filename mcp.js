@@ -526,14 +526,14 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return `${v > 0 ? 'Added' : 'Took out'} ${money(Math.abs(v), st)} ${v > 0 ? 'to' : 'from'} ${said(now.n)} (${money(now.saved, st)} of ${money(now.target, st)} saved).`;
       } },
     { name: 'safe_to_spend', title: 'Safe to spend until payday', annotations: { readOnlyHint: true },
-      description: 'How much is free until the next paycheque: money in chequing, minus what is owed on credit cards (only what is due before payday, for a card with its statement dates set), minus bills due before payday. Also when the next pay is expected.',
+      description: 'How much is free until the next paycheque: money in chequing, minus what is owed on credit cards (only what is due before payday, for a card with its statement dates set), minus bills due before payday (with the person’s share of house bills a housemate pays, when Split it is linked). Also when the next pay is expected.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), x = B.safeToSpend(s, t);
         if (!x) return 'Budget it hasn’t spotted a paycheque yet (it needs two pay deposits from the same place in the last 100 days).';
         const text = `Safe to spend until ${x.payday.next} (${x.payday.days} days): ${$(x.amount)}, about ${$(x.perDay)} a day.\nChequing ${$(x.cash)}, credit cards ${$(x.cards)}, bills before payday ${$(x.billsTotal)}${x.bills.length ? ' (' + x.bills.map(b => `${said(b.n)} ${$(b.a)} on ${b.due}`).join(', ') + ')' : ''}.\nPay: ${said(x.payday.name)}, about ${$(x.payday.amount)}, ${x.payday.every}.`;
         // the same numbers as data, in home currency, for apps that show them (Home it's screen)
-        return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due })) } };
+        return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due, ...(b.house ? { house: true } : {}) })) } };
       } },
     { name: 'list_bills', title: 'Bills and subscriptions', annotations: { readOnlyHint: true },
       description: 'Bills and subscriptions Budget it found from repeat charges (plus ones the person added), monthly, yearly, weekly or every 2 weeks, with when each is due next and whether the last one is paid. Good for warning the person before a charge comes out.',
@@ -653,10 +653,12 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         for (const a of al) lines.push(`${said(a.title)}: ${said(a.body)}`);
         for (const b of soon) lines.push(`${said(b.n)} ${$(b.a)} ${b.late ? 'looks late (was due ' + b.due + ')' : b.days === 0 ? 'is due today' : 'is due ' + b.due}.`);
         const more = B.needsYou(s, t); for (const x of more) lines.push(`${said(x.title)}: ${said(x.body)}`);
+        const sm = h.splitMatches && h.splitItLinked(uid) ? h.splitMatches(uid).length : 0;
+        if (sm) lines.push(`${sm} bank line${sm === 1 ? ' is' : 's are'} already in Split it (shared charges, paybacks, payments to housemates): split_it_matches lists ${sm === 1 ? 'it' : 'them'}.`);
         const safe = B.safeToSpend(s, t);
         const text = (lines.length ? lines.join('\n') : 'Nothing needs the person right now.') + (safe ? `\n\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}.` : '');
         return { text, data: { newCharges: fresh.length, budgets: over.map(b => ({ name: b.name, state: b.state, left: b.left })), alerts: al.map(a => ({ kind: a.kind, title: a.title })),
-          billsSoon: soon.map(b => ({ name: b.n, amount: b.a, due: b.due, late: !!b.late })), more: more.map(x => ({ kind: x.kind, title: x.title })), safe: safe ? safe.amount : null, currency: B.homeCur(s) } };
+          billsSoon: soon.map(b => ({ name: b.n, amount: b.a, due: b.due, late: !!b.late })), more: more.map(x => ({ kind: x.kind, title: x.title })), splitMatches: sm, safe: safe ? safe.amount : null, currency: B.homeCur(s) } };
       } },
     { name: 'new_charges', title: 'New charges to check', annotations: { readOnlyHint: true },
       description: 'Lists the charges that came in from the bank and haven’t been checked yet, so you can go through them for the person. Each line starts with an id, then the date, place, amount and the category Budget it picked and why (the person’s rule, the same as last time at that place, or only a guess), what that place usually costs, and flags: possible double charge, much bigger than usual, a new subscription, pending. Decide each one with review_charges; ask the person about the flagged ones and the guesses you aren’t sure of.',
@@ -732,6 +734,33 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       async run(uid, a) {
         if (!h.moveToSplitIt || !h.splitItLinked(uid)) return 'Split it isn’t linked to Budget it yet. The person links it in Budget it, Settings, Split it.';
         const r = await h.moveToSplitIt(uid, String(a.id || '')); return r.msg + '.';
+      } },
+    { name: 'split_it_matches', title: 'Bank lines already in Split it', annotations: { readOnlyHint: true },
+      description: 'Bank lines that are things already in Split it, each with an id: a charge the person paid for housemates too (only their share should count), money in that is a housemate paying them back (paid back, not income), or money out that is the person paying a housemate back (it counts as what it paid for, like rent or groceries, not as a transfer). Matched only by amount and date, and only suggested: nothing changes until the person says yes. Read each one to the person, then accept_split_match or dismiss_split_match. Needs Split it 2.7 or later linked in Budget it’s Settings.',
+      inputSchema: { type: 'object', properties: {} },
+      async run(uid) {
+        if (!h.splitMatches || !h.splitItLinked(uid)) return 'Split it isn’t linked to Budget it yet. The person links it in Budget it, Settings, Split it.';
+        try { await h.checkSplitLinks(uid, true); } catch (e) { return `Couldn’t reach Split it just now (${said(String(e.message).slice(0, 120))}). Try again in a minute.`; }
+        const s = h.stateOf(uid), list = h.splitMatches(uid), m = v => money(v, s);
+        const line = x => x.kind === 'share' ? `${x.id}: ${x.date} ${said(x.m)} ${m(x.amount)} is ${said(x.title)} in Split it${x.group ? ` (${said(x.group)})` : ''}. The person’s share is ${m(x.share)} and ${m(x.back)} is for housemates. Yes counts only ${m(x.share)}${x.c ? ' as ' + B.catName(x.c) : ''}.`
+          : x.kind === 'payback' ? `${x.id}: ${x.date} ${m(x.amount)} in (${said(x.m)}) is ${said(x.who)} paying the person back in Split it. Yes counts it as paid back, not income${x.confirm ? ', and confirms that payment in Split it' : ''}.`
+          : `${x.id}: ${x.date} ${m(x.amount)} out (${said(x.m)}) is the person’s Split it payment to ${said(x.who)}. Yes counts it as ${B.catName(x.c)}, what it mostly paid for (${x.covers.map(c => `${B.catName(c.c)} ${m(c.amount)}`).join(', ')}).`;
+        const data = { currency: B.homeCur(s), matches: list.map(x => ({ id: x.id, kind: x.kind, date: x.date, amount: x.amount, who: x.who, share: x.share ?? null, category: x.c || null })) };
+        return { text: list.length ? list.map(line).join('\n') : 'No bank lines match anything in Split it right now.', data };
+      } },
+    { name: 'accept_split_match', title: 'Say yes to a Split it match', annotations: { destructiveHint: false },
+      description: 'Says yes to one suggestion from split_it_matches, after the person agrees: a shared charge counts only their share (the rest becomes money owed back by housemates), a payback counts as paid back (and is confirmed in Split it if it was waiting there), a payment to a housemate counts as what it paid for. Undo works for the change in Budget it. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'From split_it_matches, e.g. share:abc123' } }, required: ['id'] },
+      async run(uid, a) {
+        if (!h.acceptSplitMatch || !h.splitItLinked(uid)) return 'Split it isn’t linked to Budget it yet. The person links it in Budget it, Settings, Split it.';
+        const r = await h.acceptSplitMatch(uid, String(a.id || '').slice(0, 80)); return r.msg + '.';
+      } },
+    { name: 'dismiss_split_match', title: 'Say no to a Split it match', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Says no to one suggestion from split_it_matches: the bank line stays as it is and that match isn’t suggested again. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'From split_it_matches' } }, required: ['id'] },
+      run(uid, a) {
+        if (!h.dismissSplitMatch || !h.splitItLinked(uid)) return 'Split it isn’t linked to Budget it yet. The person links it in Budget it, Settings, Split it.';
+        return h.dismissSplitMatch(uid, String(a.id || '').slice(0, 80)).msg + '.';
       } },
     { name: 'add_category', title: 'Add a category', annotations: { destructiveHint: false },
       description: 'Adds the person’s own category, as a main one or as a smaller one inside a main one (like "Lunch at work" inside Dining out, which then counts in Dining out too). Check the categories that already exist first: there are smaller ones built in, like Coffee, Gas, Rent or mortgage, Streaming & apps and Pharmacy. Confirm with the user first.',
@@ -1015,7 +1044,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   const MODERN = ['2026-07-28'];
   const META = 'io.modelcontextprotocol/';
   const SERVER_INFO = { name: 'budget-it', title: 'Budget it', version: h.version };
-  const instructionsFor = (uid, ro) => `Budget it is a personal budget kept on the person’s own laptop: bank accounts (read only, through Plaid), transactions, monthly budgets per category, bills and savings goals. Amounts are in the person’s home currency, ${B.homeCur(h.stateOf(uid))}, unless an account says another one. Spending is shown as negative amounts. Tools act as the person who signed in. ${ro ? 'This connection is read only: it can look but not change anything.' : 'Before changing anything, check the details with the user.'} Ready-made routines are listed as prompts. ${QUOTED}`;
+  const instructionsFor = (uid, ro) => `Budget it is a personal budget kept on the person’s own laptop: bank accounts (read only, through Plaid), transactions, monthly budgets per category, bills and savings goals. Amounts are in the person’s home currency, ${B.homeCur(h.stateOf(uid))}, unless an account says another one. Spending is shown as negative amounts. Tools act as the person who signed in. ${ro ? 'This connection is read only: it can look but not change anything.' : 'Before changing anything, check the details with the user.'} Ready-made routines are listed as prompts. The person may also have Split it (what is shared with housemates: who owes whom, house bills, chores) and Home it (their day: shifts, to-dos and an Inbox) connected; when Split it is linked here, Budget it counts only the person’s own share of shared things (split_it_matches). ${QUOTED}`;
   const promptInfo = p => ({ name: p.name, title: p.title, description: p.description, arguments: [] });
   const promptGet = params => {
     const p = PROMPTS.find(x => x.name === params.name);

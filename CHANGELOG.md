@@ -1,5 +1,20 @@
 # What's new in Budget it
 
+## v1.6.0 · Draft
+
+**Count only what’s yours.** With Split it linked, Budget it knows which bank lines are shared with housemates, and your share of the house bills a housemate pays is in your plan.
+
+### New
+- **Only your share counts.** Budget it checks Split it for the last 45 days. A charge you paid that is also a Split it expense (groceries for the house, the internet bill) is offered as your share only: the rest becomes money owed back by housemates. Money in that is a housemate paying you back in Split it is offered as paid back, not income, and confirmed in Split it if it was still waiting there. Money you send a housemate to settle up counts as what it paid for (your share of their rent, internet or groceries) instead of a transfer that counts as nothing. Matching is by amount and date only, and nothing changes until you say yes; say no and it isn’t offered again. Assistants: `split_it_matches`, `accept_split_match`, `dismiss_split_match`.
+- **Your share of house bills in your plan.** Bills in Split it that a housemate pays (rent, hydro, internet) come into **Safe to spend** and the **money calendar** as “(your share)”, so the money you’ll owe is set aside before payday. A bill that changes every month uses your share of the last one. A bill you already track in Budget it isn’t counted twice, and a bill you pay yourself comes in from your bank as usual.
+
+### Improved
+- `what_needs_me` says how many bank lines are already in Split it, and `safe_to_spend` marks house bill shares.
+- Assistants are told how Budget it, Split it and Home it fit together.
+- Payments you send to settle up in Split it aren’t counted again as everyday spending in the money calendar.
+
+Needs Split it 2.7 or later. Everything works as before without it.
+
 ## v1.5.1 · December 5, 2026
 
 **Feels like an app on your phone.** Screens stay put when you drag them.
