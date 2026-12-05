@@ -395,6 +395,16 @@ nav.tabs .brand,.addlbl,nav.tabs .railonly{display:none}
 /* long button names wrap instead of running off a phone */
 .btn.block{white-space:normal;text-align:center;padding-block:8px}
 @media (min-width:760px){.hero.glow,.hero.owing{border-radius:32px}.hero.glow .split b{font-size:22px;line-height:28px}.qtiles button{min-height:76px}}
+
+/* Plans: pick a month, see every bill in it. Settings: named groups, the same in every app. */
+.planh .mpick{margin:0}
+.billsum{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0;padding:14px 16px;border-bottom:1px solid var(--line);font:400 14px/20px var(--font-sans);color:var(--ink-muted)}
+.billsum b{font:600 15px/20px var(--font-sans);color:var(--ink)}
+.setg{display:block;margin:20px 4px 8px;font:600 12px/16px var(--font-sans);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-muted)}
+h3+.setg{margin-top:4px}
+.amt .keep{color:var(--cool-ink)}
+.savemore .rt b{white-space:normal}
+.savemore .chev{transform:rotate(180deg);color:var(--ink-muted);width:20px;height:20px;flex:none}
 </style>
 <script>/* feels like an app: no pinch zoom on iPhone (Safari ignores user-scalable=no) */document.addEventListener("gesturestart",function(e){e.preventDefault()},{passive:false});</script>
 </head>
@@ -722,6 +732,7 @@ const mpick = () => { const ms = months(), i = ms.indexOf(month);
   return `<div class="mpick" role="group" aria-label="Month"><button type="button" data-month="${ms[i - 1] || ''}" ${i > 0 ? '' : 'disabled'} aria-label="Earlier month">${svg('back', '')}</button><span aria-live="polite">${monName(month)}${month.slice(0, 4) !== CUR.slice(0, 4) ? ' ' + month.slice(2, 4).replace(/^/, "'") : ''}</span><button type="button" data-month="${ms[i + 1] || ''}" ${i < ms.length - 1 ? '' : 'disabled'} aria-label="Later month" style="transform:scaleX(-1)">${svg('back', '')}</button></div>`; };
 const emptyCard = (title, body, btns = '', k = 'star') => `<div class="empty"><span class="edisc">${svg(k, '')}</span><strong>${title}</strong><span class="muted">${body}</span>${btns ? `<div class="btns">${btns}</div>` : ''}</div>`;
 let tab = 'home', sub = null, filter = 'all', q = '', month = CUR, shown = 200;
+let planM = null; const addYm = (ym, n) => { const d = new Date(+ym.slice(0, 4), +ym.slice(5) - 1 + n, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 const TABS = [['home', 'Home', 'house'], ['budgets', 'Budgets', 'pie'], ['add', '', ''], ['plans', 'Plans', 'calcheck'], ['activity', 'Activity', 'list']];
 // Wide screens get two columns (main and side), like Split it on a laptop.
 const WIDEQ = window.matchMedia ? matchMedia('(min-width:1100px)') : { matches: false };
@@ -774,7 +785,6 @@ function home() {
   for (const al of B.alerts(S, TODAY).slice(0, 4)) needs.push(`<button class="needs" type="button" data-alert="${esc(al.key)}">${ni(al.kind === 'priceup' ? 'trend' : al.kind === 'newsub' ? 'repeat' : 'warn', !(al.kind === 'big' || al.kind === 'low'))}<span><b>${esc(al.title)}</b><small>${esc(al.body)}</small></span>${chev}</button>`);
   for (const x of B.needsYou(S, TODAY)) needs.push(`<button class="needs" type="button" ${x.kind === 'card' ? `data-acct="${esc(x.id)}"` : `data-txn="${esc(x.id)}"`}>${ni(x.kind === 'card' ? 'credit' : x.kind === 'tap' ? 'question' : x.kind === 'return' ? 'cal' : 'swap', x.kind === 'return')}<span><b>${esc(x.title)}</b><small>${esc(x.body)}</small></span>${chev}</button>`);
   const rc = recapCard(); if (rc) needs.unshift(rc);
-  const mc = moveCard(); if (mc) needs.unshift(mc);
   for (const d of B.debtsOf(S).filter(x => x.type === 'Loan' && (!x.hasApr || !x.pay)).slice(0, 2)) needs.push(`<button class="needs" type="button" data-acct="${esc(d.id)}">${ni('target', true)}<span><b>Plan paying off ${esc(d.name)}</b><small>You owe ${money(d.owe, { round: true })}. Add its interest rate and what you pay each month, and your assistant can count it when it plans what you move.</small></span>${chev}</button>`);
   if (!B.budgeted(S).length) needs.push(`<button class="needs" type="button" data-go="budgets">${ni('pie', true)}<span><b>Set your budgets</b><small>Start from what you spent last month</small></span>${chev}</button>`);
   const up = B.upcoming(S, TODAY).filter(b => !b.paid).slice(0, 3);
@@ -791,8 +801,22 @@ function home() {
   const upH = (up.length || calH) ? sec('Coming up', '<button class="link" type="button" data-go="plans">Plans</button>') + `<div class="card">${calH}${up.map(b => `<button class="row" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.late ? 'late' : '')}<span class="rt"><b>${esc(b.n)}</b><small${b.late ? ' class="late"' : ''}>${whenLabel(b)} · ${esc(acct(b.acct).name)}</small></span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`).join('')}</div>` : '';
   const recentH = sec('Recent', '<button class="link" type="button" data-go="activity">See all</button>') + `<div class="card">${recent.map(txnRow).join('') || '<p class="pad muted" style="margin:0">Nothing yet.</p>'}</div>`;
   const foot = `<p class="foot">Budget it v${esc(VIEW.version)}${VIEW.demo ? ' preview · sample data' : VIEW.cloud ? ' · saved privately to your Claude account' : ''} · <button class="link" type="button" data-act="whatsnew">What’s new</button></p>`;
-  if (WIDE()) return cols(head + hero + quick + weekH + needsH + recentH + foot, upH + budH + tiles);
-  return head + hero + quick + weekH + needsH + budH + upH + tiles + recentH + foot;
+  // Save more: what you kept this month, and the easy places to keep more. This is what the app is for.
+  const saveH = (() => { if (!hasData()) return '';
+    const inM = B.moneyIn(S, CUR), outM = B.totals(S, CUR).spent, kept = inM - outM, inP = B.moneyIn(S, PREV), keptP = inP - B.totals(S, PREV).spent;
+    const allB = B.upcoming(S, TODAY), sb = allB.filter(b => b.sub), sbY = sb.reduce((t, b) => t + b.a * B.perYear(b), 0);
+    const open = S.goals.filter(g => B.goalSaved(S, g) < g.target), gM = open.reduce((t, g) => t + B.goalMonthly(g, TODAY, S), 0);
+    const r = (go, k, tone, title, small, amt) => `<button class="row" type="button" data-go="${go}">${ticK(k, tone)}<span class="rt"><b>${title}</b><small style="white-space:normal">${small}</small></span>${amt ? `<span class="amt">${amt}</span>` : chev}</button>`;
+    let rows = (inM > 0 ? r('activity', 'piggy', '--c3', kept >= 0 ? `Kept so far in ${monName(CUR, 1)}` : `Spent more than came in`, `${money(inM, { round: true })} in, ${money(outM, { round: true })} out${inP > 0 ? ` · ${monName(PREV, 1)}: ${keptP >= 0 ? 'kept ' : 'short '}${money(Math.abs(keptP), { round: true })}` : ''}`, `<span class="${kept >= 0 ? 'keep' : 'late'}">${kept >= 0 ? '' : '−'}${money(Math.abs(kept), { round: true })}</span>`) : '')
+      + (sb.length ? r('plans', 'sync', '--c4', `${sb.length} subscription${sb.length === 1 ? '' : 's'} cost ${money(sbY, { round: true })} a year`, sb.map(b => esc(b.n) + ' ' + money(b.a)).join(' · ') + '. Not using one? Cancel it, then hide it here.') : '')
+      + (open.length ? r('plans', 'star', '--c5', `${open.length === 1 ? 'Your goal needs' : 'Your goals need'} ${money(gM, { round: true })} a month`, `To finish on time: ${open.map(g => esc(g.n)).join(', ')}. Your assistant sets what you move.`) : '');
+    // what your assistant set to move comes first, then each loan with when it is paid off (debt first)
+    const mv = moveCard(), debts = B.debtsOf(S).filter(d => d.pay && d.months);
+    const debtH = debts.slice(0, 2).map(d => `<button class="row" type="button" data-acct="${esc(d.id)}">${ticK('target', '--c7')}<span class="rt"><b>${esc(d.name)}: debt-free ${(ym => monName(ym, 1) + ' ' + ym.slice(0, 4))(Array.from({ length: d.months }).reduce(y => B.nextYm(y), CUR))}</b><small style="white-space:normal">${money(d.owe, { round: true })} left at ${d.apr}% · ${money(d.pay, { round: true })} a month · ${money(d.interest, { round: true })} interest to go</small></span>${chev}</button>`).join('');
+    rows = mv + debtH + rows;
+    return rows ? sec('Save more') + `<div class="card savemore">${rows}</div>` : ''; })();
+  if (WIDE()) return cols(head + hero + quick + weekH + needsH + recentH + foot, saveH + upH + budH + tiles);
+  return head + hero + quick + weekH + saveH + needsH + budH + upH + tiles + recentH + foot;
 }
 
 /* ---------- Budgets ---------- */
@@ -831,13 +855,20 @@ function plans() {
   const up = B.upcoming(S, TODAY), monthly = up.filter(b => b.every !== 'year'), yearly = up.filter(b => b.every === 'year');
   const subs = up.filter(b => b.sub), subY = subs.reduce((s, b) => s + b.a * B.perYear(b), 0);
   const billM = up.reduce((s, b) => s + b.a * B.perYear(b) / 12, 0);   // weekly and every-2-weeks ones too, over a year
-  const first = new Date(CUR + '-01T12:00:00').getDay(), dim = B.daysIn(CUR), byDay = {};
-  const onDay = (d, b) => (byDay[d] = byDay[d] || []).push(b);
-  up.forEach(b => B.GAP[b.every] ? B.dueDays(b, CUR + '-01', `${CUR}-${dim}`).forEach(x => onDay(+x.slice(8), { ...b, paid: b.paid && x < b.due }))
-    : (b.every !== 'year' || B.ymOf(b.due) === CUR) && onDay(Math.min(b.d, dim), b));
+  // Every bill of the month you picked (arrows by the month's name): paid ones stay on the list, marked Paid.
+  if (!planM || planM < addYm(CUR, -12) || planM > addYm(CUR, 12)) planM = CUR;
+  const PM = planM, first = new Date(PM + '-01T12:00:00').getDay(), dim = B.daysIn(PM), byDay = {}, p2 = n => String(n).padStart(2, '0'), occ = [];
+  up.forEach(b => { const gap = !!B.GAP[b.every];
+    const dates = gap ? B.dueDays(b, PM + '-01', `${PM}-${p2(dim)}`) : b.every === 'year' ? (b.due.slice(5, 7) === PM.slice(5) ? [`${PM}-${p2(Math.min(+b.due.slice(8), dim))}`] : []) : [`${PM}-${p2(Math.min(b.d, dim))}`];
+    dates.forEach(x => { const paid = gap ? x < b.due && x <= TODAY : PM > CUR ? false : (PM === CUR && b.paid) || B.billPaid(S, b, PM), days = Math.round((new Date(x + 'T12:00:00') - new Date(TODAY + 'T12:00:00')) / 864e5);
+      occ.push({ ...b, due: x, paid, days, late: !paid && days < 0, key: b.key }); }); });
+  occ.sort((a, b) => a.due.localeCompare(b.due)); occ.forEach(b => (byDay[+b.due.slice(8)] = byDay[+b.due.slice(8)] || []).push(b));
+  const mTot = occ.reduce((s, b) => s + b.a, 0), mPaid = occ.filter(b => b.paid), mLeft = occ.filter(b => !b.paid).reduce((s, b) => s + b.a, 0);
   let cal = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(d => `<span class="dn">${d}</span>`).join('') + Array(first).fill('<span></span>').join('');
-  for (let d = 1; d <= dim; d++) { const bs = byDay[d], paid = bs && bs.every(b => b.paid); cal += `<span class="d${d === B.dayOf(TODAY) ? ' today' : ''}${bs ? ' has' : ''}${paid ? ' paid' : ''}" ${bs ? `title="${esc(bs.map(b => b.n + ' ' + money(b.a)).join(', '))}"` : ''}>${d}${bs && !paid ? '<i></i>' : ''}</span>`; }
-  const billRow = b => `<button class="row" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.paid ? 'paid' : b.late ? 'late' : '')}<span class="rt"><b>${esc(b.n)}</b><small${b.late && !b.paid ? ' class="late"' : ''}>${b.paid ? 'Paid' : b.days > 45 ? monName(b.due) + ' ' + b.due.slice(0, 4) : whenLabel(b)}${({ year: ' · yearly', '2weeks': ' · every 2 weeks', week: ' · weekly' })[b.every] || ''}${b.mine ? ' · added by you' : b.early ? ' · new' : ' · ' + esc(acct(b.acct).name)}</small></span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`;
+  for (let d = 1; d <= dim; d++) { const bs = byDay[d], paid = bs && bs.every(b => b.paid); cal += `<span class="d${PM === CUR && d === B.dayOf(TODAY) ? ' today' : ''}${bs ? ' has' : ''}${paid ? ' paid' : ''}" ${bs ? `title="${esc(bs.map(b => b.n + ' ' + money(b.a)).join(', '))}"` : ''}>${d}${bs && !paid ? '<i></i>' : ''}</span>`; }
+  const wd = x => new Date(x + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' });
+  const pmPick = `<div class="mpick" role="group" aria-label="Month"><button type="button" data-planm="${addYm(PM, -1)}" ${PM > addYm(CUR, -12) ? '' : 'disabled'} aria-label="Earlier month">${svg('back', '')}</button><span aria-live="polite">${monName(PM, 1)}${PM.slice(0, 4) !== CUR.slice(0, 4) ? ' ' + PM.slice(0, 4) : ''}</span><button type="button" data-planm="${addYm(PM, 1)}" ${PM < addYm(CUR, 12) ? '' : 'disabled'} aria-label="Later month" style="transform:scaleX(-1)">${svg('back', '')}</button></div>`;
+  const billRow = b => `<button class="row" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.paid ? 'paid' : b.late ? 'late' : '')}<span class="rt"><b>${esc(b.n)}</b><small${b.late && !b.paid ? ' class="late"' : ''}>${b.paid ? 'Paid' : b.days > 45 ? monName(b.due) + ' ' + b.due.slice(0, 4) : b.days > 7 ? wd(b.due) : whenLabel(b)}${({ year: ' · yearly', '2weeks': ' · every 2 weeks', week: ' · weekly' })[b.every] || ''}${b.mine ? ' · added by you' : b.early ? ' · new' : ' · ' + esc(acct(b.acct).name)}</small></span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`;
   const goals = S.goals.length ? `<div class="card">${S.goals.map(g => { const sv = B.goalSaved(S, g), p = Math.min(1, sv / g.target); return `<div class="goal"><span class="ring" style="background:conic-gradient(${p >= 1 ? 'var(--cool-ink)' : 'var(--glow)'} ${p * 360}deg,var(--surface-200) 0)"><span>${Math.round(p * 100)}%</span></span>
     <span class="rt"><b>${esc(g.n)}</b><small>${money(sv, { round: true })} of ${money(g.target, { round: true })}${g.acct ? ' · follows ' + esc(acct(g.acct).name) : ''}</small><small>${p >= 1 ? 'Done!' : `${money(B.goalMonthly(g, TODAY, S), { round: true })} a month to finish by ${monName(g.by)} ${g.by.slice(0, 4)}`}</small></span>
     ${p >= 1 && !g.acct ? '<span class="pill good">Done</span>' : `<button class="btn sm${g.acct ? '' : ' primary'}" type="button" data-goal="${g.id}">${g.acct ? 'Edit' : 'Add to goal'}</button>`}</div>`; }).join('')}</div>`
@@ -845,11 +876,10 @@ function plans() {
   const tags = B.tagTotals(S);
   return cols(`<header class="top"><h1>Plans</h1></header>
   ${up.length ? `<section class="hero"><div class="htext"><p class="lbl">Bills and subscriptions</p><p class="line">Every month</p>${bigC(billM)}<p class="hline">${up.length} bill${up.length === 1 ? '' : 's'}, found from charges that repeat${up.some(b => b.bank) ? ' and by your bank' : ''}${(S.myBills || []).length ? ' and ones you added' : ''}${yearly.length ? ', yearly ones spread over 12 months' : ''}. ${monthly.filter(b => !b.paid).length} still to come this month.</p></div></section>
-  ${sec(monName(CUR, 1), '<button class="link" type="button" data-act="addbill">Add a bill</button>')}<div class="card"><div class="cal">${cal}</div></div>
-  <div class="card">${monthly.map(billRow).join('')}</div>
+  <div class="sec-h planh">${pmPick}<button class="link" type="button" data-act="addbill">Add a bill</button></div><div class="card"><div class="cal">${cal}</div></div>
+  <div class="card">${occ.length ? `<p class="billsum"><b>${occ.length} bill${occ.length === 1 ? '' : 's'}, ${money(mTot)}</b><span>${mPaid.length ? `${mPaid.length} paid, ` : ''}${mLeft > 0.004 ? money(mLeft) + ' still to come' : 'all paid'}</span></p>` + occ.map(billRow).join('') : `<p class="billsum"><span>No bills in ${monName(PM, 1)}.</span></p>`}</div>
   ${yearly.length ? sec('Once a year') + `<div class="card">${yearly.map(billRow).join('')}</div>` : ''}
-  <div class="card pad"><b>Remind me before a bill</b><div class="chips" role="group" aria-label="When to remind you" style="margin-top:8px">${[[1, 'Evening before'], [2, '2 days'], [3, '3 days'], [7, 'A week']].map(([n, l]) => `<button class="chip" type="button" data-remind="${n}" aria-pressed="${B.remindDays(S) === n}">${l}</button>`).join('')}</div><p class="small muted" style="margin:6px 0 0">${B.remindDays(S) > 1 ? 'You also get a last nudge the evening before. ' : ''}Needs phone notifications on (Settings). Home it shows the same bills on its Inbox page.</p></div>
-  ${subs.length ? `<div class="card pad"><b>Subscriptions cost ${money(subY, { round: true })} a year</b><p class="small muted" style="margin:4px 0 0">${subs.map(b => esc(b.n) + ' ' + money(b.a)).join(' · ')}. Not using one? Cancel it with the company, then tap it and hide it.</p></div>` : ''}`
+  <p class="small muted" style="margin:8px 4px 0">Reminders come ${B.remindDays(S) === 1 ? 'the evening before' : B.remindDays(S) + ' days before'} each bill. <button class="link" type="button" data-act="settings">Change in Settings</button></p>`
   : emptyCard('No bills found yet', 'Budget it spots bills from charges that repeat each month, like rent, your phone or Netflix. They show up here after a second month. You can add ones it can’t spot.', '<button class="btn" type="button" data-act="addbill">Add a bill</button>')}
 `, `${(() => { const f = hasData() ? B.forecast(S, TODAY, { days: 42 }) : null; if (!f || f.noChequing) return ''; return sec('Money calendar', '<button class="link" type="button" data-act="calendar">Open</button>') + `<button class="card pad" type="button" data-act="calendar" style="display:block;width:100%;text-align:left"><b class="${f.low.bal < 0 ? 'late' : ''}">${esc(lowLine(f))}</b>${calChart(f)}<span class="small muted">Can I afford it? Plan a purchase.</span></button>`; })()}
   ${sec('Savings goals', S.goals.length ? '<button class="link" type="button" data-act="newgoal">New goal</button>' : '')}${goals}
@@ -1676,7 +1706,7 @@ function recapCard() {
 function moveCard() {
   if (!hasData()) return '';
   const m = B.saveMove(S, TODAY); if (!m) return '';
-  return `<button class="needs" type="button" data-act="savemove"><span class="n">${svg('piggy', '')}</span><span><b>${esc(m.from)}: move ${money(m.amount, { round: true })}</b><small>${m.parts.map(x => `${esc(x.n)} ${money(x.amount, { round: true })}`).join(' · ')}</small></span>${svg('back', 'ico chev')}</button>`;
+  return `<button class="row" type="button" data-act="savemove">${ticK('piggy', '--c3')}<span class="rt"><b>${esc(m.from)}: move ${money(m.amount, { round: true })} now</b><small style="white-space:normal">${m.parts.map(x => `${esc(x.n)} ${money(x.amount, { round: true })}`).join(' · ')}${m.note ? '. ' + esc(m.note) : ''}</small></span>${svg('back', 'ico chev')}</button>`;
 }
 function moveSheet() {
   const m = B.saveMove(S, TODAY);
@@ -1795,26 +1825,21 @@ function routinesSheet() {
 function settings() {
   const look = LOOK();
   const row = (act, k, color, title, small) => `<button class="row" type="button" data-act="${act}">${ticK(k, color)}<span class="rt"><b>${title}</b><small>${small}</small></span><span></span></button>`;
-  sheet(`<h3>Settings</h3><b>Look</b>
-  <div class="catgrid" role="group" aria-label="Look">${[['auto', 'Match my phone'], ['light', 'Day'], ['dark', 'Night']].map(([x, l]) => `<button type="button" data-look="${x}" aria-pressed="${look === x}" style="padding:0 16px">${l}</button>`).join('')}</div>
-  <div class="card setlist"><button class="row" type="button" data-sub="accounts">${ticK('bank', '--c1')}<span class="rt"><b>Accounts and banks</b><small>${ownAccts().length} account${ownAccts().length === 1 ? '' : 's'}${VIEW.items.some(i => i.error) ? ' · a bank needs you' : VIEW.items.length ? ' · last updated ' + ago(Math.min(...VIEW.items.map(i => i.syncedAt || 0))) : ''}</small></span><span></span></button>
-  ${row('cats', 'pie', '--c2', 'Categories', `${B.CATS.filter(c => c.custom).length ? B.CATS.filter(c => c.custom).length + ' of your own' : 'Rename them or add your own'}`)}
-  ${row('rules', 'rule', '--c6', 'Rules', `${S.rules.length} rule${S.rules.length === 1 ? '' : 's'}`)}
-  ${row('money', 'bank', '--c5', 'Currencies', `Totals in ${B.homeCur(S)}${Object.keys(S.rates || {}).length ? ' · ' + Object.entries(S.rates).map(([c, r]) => `1 ${esc(c)} = ${r}`).join(', ') : ''}`)}
-  ${row('away', 'lock', '--c6', 'Home and away', 'Open at home, a PIN when you’re away')}
-  ${row('tap', 'credit', '--c4', 'Catch Apple Pay purchases', 'An iPhone shortcut adds them as you pay')}
-  ${row('shopcheck', 'eye', '--c4', 'Before you shop', 'Safe to spend shows when Amazon or Uber Eats opens')}
-  ${row('routines', 'bot', '--c6', 'Assistant routines', 'Ready-made wording for Muse or Claude')}
-  ${row('recap', 'bars', '--c5', S.recapOff ? 'Monthly recap is off' : 'Monthly recap is on', S.recapOff ? 'Tap to get a short recap on the 1st' : 'A short recap of last month on the 1st. Tap to turn off')}
-  ${row('private', 'eye', '--c8', PRIVATE ? 'Show amounts' : 'Hide amounts', PRIVATE ? 'Amounts are blurred on this phone' : 'Blur every number, for checking in public')}
-  ${row('splitit', 'people', '--c3', 'Split it', LAPTOP ? (VIEW.splitit ? 'Connected. Send charges to split' : 'Connect to send charges to split') : CLOUD ? 'Works in the laptop app' : 'Send charges to split with your household')}
-  ${LAPTOP ? row('push', 'bell', '--c4', 'Phone notifications', 'Budgets, bills, a weekly check-in and alerts') + row('friends', 'people', '--c3', 'People and friends', FREQS ? `${FREQS} friend request${FREQS === 1 ? '' : 's'} waiting` : 'Your @tag, find people, invite someone')
-    + row('signin', 'lock', '--c6', 'Your sign-in', 'Password, email and a sign-in code') + row('assistants', 'bot', '--c6', 'AI assistants', 'Connect Claude, Muse or ChatGPT to your budget') + row('mydata', 'file', '--c7', 'Your data', 'Download a copy of it, or delete it and your account') + (VIEW.me.owner ? row('owner', 'gear', '--c1', 'People, backups and health', 'For whoever runs this Budget it') : '') : ''}
-  ${row('export', 'file', '--c5', 'Export transactions', 'Everything as a CSV, for taxes or a spreadsheet')}
-  ${row('whatsnew', 'star', '--c4', "What’s new", 'v' + esc(VIEW.version))}
-  ${S.sample ? row('unsample', 'x', '--c7', 'Remove sample data', 'Keeps your own accounts and anything you added') : ''}
-  ${CLOUD ? row('wipe', 'x', '--c8', 'Start over', 'Delete everything in this budget') : !LAPTOP ? row('reset', 'sync', '--c8', 'Reset the preview', 'Start over with fresh sample data') : `<a class="row" href="/api/logout" data-signout style="text-decoration:none">${ticK('out', '--c8')}<span class="rt"><b>Sign out</b><small>${esc(VIEW.me.name)}</small></span><span></span></a>`}</div>
-  <div class="btns"><button class="btn" type="button" data-close>Done</button></div>`, root => root.querySelectorAll('[data-look]').forEach(b => b.onclick = () => { setLook(b.dataset.look); root.querySelectorAll('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b)); }));
+  const grp = (t, rows) => rows.trim() ? `<b class="setg">${t}</b><div class="card setlist">${rows}</div>` : '';
+  // The same Settings in every app, in the same order: Look, Reminders, You, this app, your other apps, your data, about.
+  sheet(`<h3>Settings</h3><b class="setg">Look</b>
+  <div class="catgrid" role="group" aria-label="Look">${[['auto', 'Auto'], ['light', 'Day'], ['dark', 'Night']].map(([x, l]) => `<button type="button" data-look="${x}" aria-pressed="${look === x}" style="padding:0 16px">${l}</button>`).join('')}</div>
+  <b class="setg">Reminders</b>
+  <div class="card pad"><b>Remind me before a bill</b><div class="chips" role="group" aria-label="When to remind you" style="margin-top:8px;flex-wrap:wrap;overflow:visible">${[[1, 'Evening before'], [2, '2 days'], [3, '3 days'], [7, 'A week']].map(([n, l]) => `<button class="chip" type="button" data-rem="${n}" aria-pressed="${B.remindDays(S) === n}">${l}</button>`).join('')}</div><p class="small muted" style="margin:6px 0 0">With more than a day, you also get a last nudge the evening before. Home it shows the same bills.</p></div>
+  ${grp('', `${LAPTOP ? row('push', 'bell', '--c4', 'Phone notifications', 'Budgets, bills, a weekly check-in and alerts') : ''}${row('recap', 'bars', '--c5', S.recapOff ? 'Monthly recap is off' : 'Monthly recap is on', S.recapOff ? 'Tap to get a short recap on the 1st' : 'A short recap of last month on the 1st. Tap to turn off')}`).replace('<b class="setg"></b>', '')}
+  ${grp('Saving', row('shopcheck', 'eye', '--c4', 'Before you shop', 'Safe to spend shows when Amazon or Uber Eats opens'))}
+  ${grp('You', `${LAPTOP ? row('signin', 'lock', '--c6', 'Your sign-in', 'Password, email and a sign-in code') + row('friends', 'people', '--c3', 'People and friends', FREQS ? `${FREQS} friend request${FREQS === 1 ? '' : 's'} waiting` : 'Your @tag, find people, invite someone') : ''}${row('away', 'lock', '--c6', 'Home and away', 'Open at home, a PIN when you’re away')}${row('private', 'eye', '--c8', PRIVATE ? 'Show amounts' : 'Hide amounts', PRIVATE ? 'Amounts are blurred on this phone' : 'Blur every number, for checking in public')}`)}
+  ${grp('Budget it', `<button class="row" type="button" data-sub="accounts">${ticK('bank', '--c1')}<span class="rt"><b>Accounts and banks</b><small>${ownAccts().length} account${ownAccts().length === 1 ? '' : 's'}${VIEW.items.some(i => i.error) ? ' · a bank needs you' : VIEW.items.length ? ' · last updated ' + ago(Math.min(...VIEW.items.map(i => i.syncedAt || 0))) : ''}</small></span><span></span></button>${row('cats', 'pie', '--c2', 'Categories', `${B.CATS.filter(c => c.custom).length ? B.CATS.filter(c => c.custom).length + ' of your own' : 'Rename them or add your own'}`)}${row('rules', 'rule', '--c6', 'Rules', `${S.rules.length} rule${S.rules.length === 1 ? '' : 's'}`)}${row('money', 'bank', '--c5', 'Currencies', `Totals in ${B.homeCur(S)}${Object.keys(S.rates || {}).length ? ' · ' + Object.entries(S.rates).map(([c, r]) => `1 ${esc(c)} = ${r}`).join(', ') : ''}`)}${row('tap', 'credit', '--c4', 'Catch Apple Pay purchases', 'An iPhone shortcut adds them as you pay')}`)}
+  ${grp('Your other apps and assistants', `${row('splitit', 'people', '--c3', 'Split it', LAPTOP ? (VIEW.splitit ? 'Connected. Send charges to split' : 'Connect to send charges to split') : CLOUD ? 'Works in the laptop app' : 'Send charges to split with your household')}${LAPTOP ? row('assistants', 'bot', '--c6', 'AI assistants', 'Connect Claude, Muse or ChatGPT to your budget') : ''}${row('routines', 'bot', '--c6', 'Assistant routines', 'Ready-made wording for Muse or Claude')}`)}
+  ${grp('Your data', `${LAPTOP ? row('mydata', 'file', '--c7', 'Your data', 'Download a copy of it, or delete it and your account') + (VIEW.me.owner ? row('owner', 'gear', '--c1', 'People, backups and health', 'For whoever runs this Budget it') : '') : ''}${row('export', 'file', '--c5', 'Export transactions', 'Everything as a CSV, for taxes or a spreadsheet')}${S.sample ? row('unsample', 'x', '--c7', 'Remove sample data', 'Keeps your own accounts and anything you added') : ''}`)}
+  ${grp('About', `${row('whatsnew', 'star', '--c4', "What’s new", 'v' + esc(VIEW.version))}${CLOUD ? row('wipe', 'x', '--c8', 'Start over', 'Delete everything in this budget') : !LAPTOP ? row('reset', 'sync', '--c8', 'Reset the preview', 'Start over with fresh sample data') : `<a class="row" href="/api/logout" data-signout style="text-decoration:none">${ticK('out', '--c8')}<span class="rt"><b>Sign out</b><small>${esc(VIEW.me.name)}</small></span><span></span></a>`}`)}
+  <div class="btns"><button class="btn" type="button" data-close>Done</button></div>`, root => { root.querySelectorAll('[data-look]').forEach(b => b.onclick = () => { setLook(b.dataset.look); root.querySelectorAll('[data-look]').forEach(x => x.setAttribute('aria-pressed', x === b)); });
+    root.querySelectorAll('[data-rem]').forEach(b => b.onclick = () => { root.querySelectorAll('[data-rem]').forEach(x => x.setAttribute('aria-pressed', x === b)); api('bill.remind', { days: +b.dataset.rem }); }); });
 }
 // Home currency and the rate for each other currency your accounts use
 function moneySheet() {
@@ -2183,7 +2208,7 @@ function whatsnew() {
 let selecting = false, picked = new Set();
 document.addEventListener('click', e => {
   const so = e.target.closest('[data-signout]'); if (so) { e.preventDefault(); return signOut(); }
-  const el = e.target.closest('[data-year],[data-yc],[data-trend],[data-tab],[data-go],[data-sub],[data-back],[data-txn],[data-bud],[data-goal],[data-acct],[data-act],[data-f],[data-month],[data-search],[data-bill],[data-remind],[data-fix],[data-unlink],[data-alert],[data-close]');
+  const el = e.target.closest('[data-year],[data-yc],[data-trend],[data-tab],[data-go],[data-sub],[data-back],[data-txn],[data-bud],[data-goal],[data-acct],[data-act],[data-f],[data-month],[data-planm],[data-search],[data-bill],[data-remind],[data-fix],[data-unlink],[data-alert],[data-close]');
   if (!el || e.target.closest('[data-look],[data-cat],[data-scat],[data-delrule],[data-grp],[data-icon],[data-color],[data-to],[data-rule],[data-catedit]')) return;
   if (el.matches('[data-close]')) return close();
   const d = el.dataset, L = document.getElementById('layer');
@@ -2197,6 +2222,7 @@ document.addEventListener('click', e => {
   if (d.year) { yr = d.year; render(); return; }
   if (d.yc) { filter = d.yc; q = ''; month = CUR; return nav('activity'); }
   if (d.remind) return api('bill.remind', { days: +d.remind });
+  if (d.planm) { planM = d.planm; return render(); }
   if (d.trend) return trendSheet(d.trend);
   if (d.alert) return alertSheet(d.alert);
   if (d.txn && selecting) { picked.has(d.txn) ? picked.delete(d.txn) : picked.add(d.txn); render(); return; }
