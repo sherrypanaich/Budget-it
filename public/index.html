@@ -366,6 +366,35 @@ nav.tabs .brand,.addlbl,nav.tabs .railonly{display:none}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .catgrid .subcat:not([aria-pressed="true"]){background:transparent;box-shadow:inset 0 0 0 1px var(--line-strong)}.catgrid [hidden]{display:none!important}
 .row.subrow{padding-left:32px}
+/* ---- v1.6.0 look: one glowing card for the number you open the app for (as in Drive it), calmer cards around it ---- */
+.hero.glow{background:var(--glow);color:var(--on-glow);border-color:transparent;box-shadow:var(--shadow-halo);border-radius:28px}
+.hero.glow .lbl{color:inherit;opacity:.78}
+.hero.glow .hline{color:inherit;opacity:.9}
+.hero.glow .link{color:inherit;text-decoration:underline;text-underline-offset:3px;font-weight:700}
+.hero.glow .split,.hero.owing .split{border-top:0;padding-top:0;gap:8px;margin-top:14px}
+.hero.glow .split>*{background:rgba(255,255,255,.34);border-radius:14px;padding:9px 12px;gap:0}
+.hero.glow .split small{color:inherit;opacity:.75;font-size:11px;line-height:15px;letter-spacing:.05em}
+.hero.glow .split b{font-size:20px;line-height:26px}
+.hero.glow .split .plus b,.hero.glow .split .minus b{color:inherit}
+.hero.glow .pace{background:rgba(255,255,255,.4)}.hero.glow .pace i{background:var(--on-glow)}.hero.glow .pace b{background:var(--on-glow)}
+.hero.owing{background:var(--alert-soft);border-color:transparent;border-radius:28px}
+.hero.owing .split>*{background:var(--surface-100);border-radius:14px;padding:9px 12px;gap:0}
+.hero.owing .split small{font-size:11px;line-height:15px;letter-spacing:.05em}
+.sheet .hero.glow{background:var(--glow)}
+.private .hero.glow .big{filter:blur(10px)}
+/* a smaller category, shown beside the main one you picked */
+.chip.sub{background:transparent;box-shadow:inset 0 0 0 1.5px var(--line)}
+.chip.sub[aria-pressed="true"]{background:var(--glow-soft);box-shadow:none}
+/* two things to tap, side by side (Drive it's Add gas / Add a cost) */
+.qtiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.qtiles button{display:grid;justify-items:center;gap:2px;min-height:84px;align-content:center;background:var(--surface-100);border:1.5px solid var(--line);border-radius:20px;padding:10px 8px;color:var(--ink);min-width:0;transition:transform .12s var(--ease)}
+.qtiles button:active{transform:scale(.98)}
+.qtiles button .ico{color:var(--glow-ink);vertical-align:0;margin-bottom:2px}
+.qtiles b{font:600 15px/20px var(--body)}
+.qtiles small{font:500 13px/18px var(--body);color:var(--ink-muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* long button names wrap instead of running off a phone */
+.btn.block{white-space:normal;text-align:center;padding-block:8px}
+@media (min-width:760px){.hero.glow,.hero.owing{border-radius:32px}.hero.glow .split b{font-size:22px;line-height:28px}.qtiles button{min-height:76px}}
 </style>
 </head>
 <body>
@@ -715,12 +744,12 @@ function home() {
   const safe = hasData() ? B.safeToSpend(S, TODAY) : null;
   // Your number: safe to spend until payday first. Without a payday yet, what's left in this month's budgets.
   const hero = safe
-    ? `<section class="hero${safe.amount < 0 ? ' owing' : ''}" aria-label="Safe to spend"><p class="lbl">Until payday, ${dOf(safe.payday.next).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })}</p>
+    ? `<section class="hero${safe.amount < 0 ? ' owing' : ' glow'}" aria-label="Safe to spend"><p class="lbl">Until payday, ${dOf(safe.payday.next).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })}</p>
       <p class="line">${safe.amount < 0 ? 'You’re over by' : 'Safe to spend'}</p>${bigC(Math.abs(safe.amount))}
       <p class="hline">${safe.amount > 0 ? `About ${money(safe.perDay, { round: true })} a day for ${safe.payday.days} day${safe.payday.days === 1 ? '' : 's'}.` : 'Bills before payday are more than what’s in chequing.'} <button class="link" type="button" data-act="safe" style="margin:0;padding:0 4px">How?</button></p>
       <div class="split"><button type="button" data-sub="accounts"><small>In chequing</small><b>${money(safe.cash, { round: true })}</b></button><button type="button" data-act="safe"><small>Spoken for</small><b>${money(safe.billsTotal - safe.cards, { round: true })}</b></button></div></section>`
     : T.limit
-    ? `<section class="hero${T.left < 0 ? ' owing' : ''}" aria-label="This month"><p class="lbl">${monName(CUR, 1)} · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go</p>
+    ? `<section class="hero${T.left < 0 ? ' owing' : ' glow'}" aria-label="This month"><p class="lbl">${monName(CUR, 1)} · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go</p>
       <p class="line">${T.left < 0 ? 'Over budget by' : 'Left to spend'}</p>${bigC(Math.abs(T.left))}
       <div class="pace" role="img" aria-label="${Math.round(pct)}% of budget used, ${Math.round(pace)}% of the month gone"><i class="${T.left < 0 ? 'over' : ''}" style="width:${pct}%"></i><b style="left:${pace}%"></b></div>
       <div class="split"><div><small>Spent</small><b>${money(T.spent, { round: true })}</b></div><div><small>Budget</small><b>${money(T.limit, { round: true })}</b></div></div></section>`
@@ -855,15 +884,15 @@ function activity() {
   const out = B.moneyOut(S, month), inc = B.moneyIn(S, month), nf = fresh().length;
   const head = `<header class="top"><h1>Activity</h1>${mpick()}</header>`;
   const statsH = `  <div class="tiles" style="margin-top:0"><div class="tile"><small>Money in</small>${tileNum(inc, 'color:var(--good)')}</div><div class="tile"><small>Money out</small>${tileNum(out)}</div><div class="tile"><small>${inc - out >= 0 ? 'Kept' : 'Short'}</small>${tileNum(Math.abs(inc - out), inc - out < 0 ? 'color:var(--bad)' : '')}</div></div>
-  <button class="btn block" type="button" data-sub="trends" style="margin-top:12px">See trends over ${Math.min(12, months().length)} months</button>
-  <button class="btn block quiet" type="button" data-act="reports" style="margin-top:8px">Reports: any dates, by store, needs and wants</button>
+  <div class="qtiles"><button type="button" data-sub="trends">${svg('trend')}<b>Trends</b><small>${Math.min(12, months().length)} months</small></button><button type="button" data-act="reports">${svg('bars')}<b>Reports</b><small>Any dates, by store</small></button></div>
   ${month === CUR && hasData() ? sec('Day by day') + `<div class="card"><div class="chartbox">${chart()}</div><div class="legend"><span><i style="border-color:var(--ink)"></i>${monName(CUR, 1)} so far</span><span><i style="border-color:var(--muted);opacity:.6"></i>${monName(PREV, 1)}</span>${B.budgeted(S).length ? '<span><i style="border-color:var(--bad);border-top-style:dashed"></i>Everyday budget</span>' : ''}</div></div>
   <p class="small muted" style="margin:10px 4px 0">Home &amp; bills, income and transfers are left out so you see everyday spending.</p>` : ''}
 `;
   const mainH = `  ${nf ? `<button class="btn primary block" type="button" data-act="review" style="margin-top:16px">Check ${nf} new charge${nf > 1 ? 's' : ''}</button>` : ''}
   <div style="display:flex;gap:10px;align-items:center"><label class="search" style="flex:1">${svg('search')}<input id="q" type="search" placeholder="Store, amount or #tag" value="${esc(q)}" aria-label="Search transactions"></label>
   <button class="btn sm" type="button" data-act="${selecting ? 'selectoff' : 'select'}" style="margin-top:16px">${selecting ? 'Done' : 'Select'}</button></div>
-  <div class="chips" role="group" aria-label="Filter by category"><button class="chip" type="button" data-f="all" aria-pressed="${filter === 'all'}">All</button>${B.CATS.map(c => `<button class="chip" type="button" data-f="${c.id}" aria-pressed="${filter === c.id}">${esc(c.name)}</button>`).join('')}</div>
+  <div class="chips" role="group" aria-label="Filter by category"><button class="chip" type="button" data-f="all" aria-pressed="${filter === 'all'}">All</button>${(() => { const fc = B.CATS.find(c => c.id === filter), top = fc && fc.parent ? fc.parent : filter;   // main categories; a main one you pick opens its own smaller ones beside it
+    return B.CATS.filter(c => !c.parent).flatMap(c => [c].concat(c.id === top ? B.CATS.filter(k => k.parent === c.id) : [])).map(c => `<button class="chip${c.parent ? ' sub' : ''}" type="button" data-f="${c.id}" aria-pressed="${filter === c.id}">${esc(c.name)}</button>`).join(''); })()}</div>
   ${q && list.length ? `<p class="small muted" style="margin:0 4px 8px">${list.length} match${list.length === 1 ? '' : 'es'} in every month, ${money(-list.reduce((s, t) => s + (t.a < 0 && !t.other && !t.hidden && t.c !== 'transfer' ? t.a : 0), 0))} spent.</p>` : ''}
   ${selecting ? '<p class="small muted" style="margin:0 4px 8px">Tap charges to pick them, then change them all at once below.</p>' : ''}<div class="card">${html || `<p class="pad muted" style="margin:0">${q || filter !== 'all' ? 'Nothing matches. Try another word or amount.' : 'Nothing this month yet.'}</p>`}</div>
   ${list.length > shown ? `<button class="btn block" type="button" data-act="more" style="margin-top:12px">Show ${Math.min(200, list.length - shown)} more</button>` : ''}`;
