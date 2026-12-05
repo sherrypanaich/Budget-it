@@ -1,0 +1,103 @@
+// v1.6.0 look: the glowing Safe to spend card, Trends and Reports as two tiles, and the Activity category
+// filter that shows main categories and opens the smaller ones of the one you pick. Opens the page in a real
+// (headless) Chromium on sample data, at 320px and 390px. Without Playwright and Chromium that part is skipped.
+// Run with: node --test test/new-look.test.js
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const PAGE = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+const css = PAGE.slice(PAGE.indexOf('<style>'), PAGE.indexOf('</style>'));
+let pw = null, why = false;
+try { pw = require('playwright'); if (!fs.existsSync(pw.chromium.executablePath())) why = 'Chromium for Playwright is not installed'; }
+catch { why = 'Playwright is not installed'; }
+
+test('one glowing card, alert-soft when over, and two side-by-side tiles on Activity', () => {
+  assert.match(css, /\.hero\.glow\{background:var\(--glow\)/);
+  assert.match(css, /\.hero\.owing\{background:var\(--alert-soft\)/);
+  assert.match(css, /\.qtiles\{display:grid;grid-template-columns:1fr 1fr/);
+  assert.match(PAGE, /<div class="qtiles"><button type="button" data-sub="trends">/);
+  assert.match(PAGE, /safe\.amount < 0 \? ' owing' : ' glow'/);
+});
+
+// The page, served the way the laptop serves it, with no laptop behind /api: it opens on sample data.
+async function openPhone(browser, width) {
+  const ctx = await browser.newContext({ viewport: { width, height: 800 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+  await ctx.route('http://budget.test/**', route => {
+    const p = new URL(route.request().url()).pathname;
+    if (p.startsWith('/api/')) return route.fulfill({ status: 404, body: 'no laptop here' });
+    const f = p === '/' ? path.join(ROOT, 'public', 'index.html') : [path.join(ROOT, 'public', p), path.join(ROOT, p)].find(x => x.startsWith(ROOT) && fs.existsSync(x) && fs.statSync(x).isFile());
+    if (!f) return route.fulfill({ status: 404, body: '' });
+    const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }[path.extname(f)] || 'application/octet-stream';
+    return route.fulfill({ status: 200, contentType: type, body: fs.readFileSync(f) });
+  });
+  const page = await ctx.newPage(); page.setDefaultTimeout(10000);
+  page.errors = []; page.on('pageerror', e => page.errors.push(String(e))); page.on('dialog', d => d.dismiss().catch(() => {}));
+  await page.goto('http://budget.test/');
+  await page.waitForSelector('.hero');
+  return page;
+}
+// everything on the page stays inside the screen (rows that scroll sideways on purpose, like the chips, are allowed to)
+const sideways = page => page.evaluate(() => {
+  const W = document.documentElement.clientWidth, bad = [];
+  if (document.documentElement.scrollWidth > W) bad.push('page is ' + document.documentElement.scrollWidth + 'px wide');
+  for (const el of document.querySelectorAll('main *, #app *')) {
+    const b = el.getBoundingClientRect(); if (!b.width) continue;
+    if (el.closest('.chips,.mpick,[data-swipe]') && !el.matches('.chips,.mpick')) continue;
+    if (b.right > W + 0.5) bad.push(`${el.tagName.toLowerCase()}.${el.className} "${(el.innerText || '').slice(0, 30)}" ends at ${Math.round(b.right)}`);
+  }
+  return [...new Set(bad)].slice(0, 8);
+});
+
+test('Activity fits a 320px and a 390px phone, and the category filter opens the smaller ones beside the main one', { skip: why, timeout: 120000 }, async () => {
+  const browser = await pw.chromium.launch();
+  try {
+    for (const width of [320, 390]) {
+      const page = await openPhone(browser, width);
+      assert.deepEqual(await sideways(page), [], `Home at ${width}px`);
+      assert.match(await page.getAttribute('.hero', 'class'), /\b(glow|owing)\b/, 'the home card is the glowing one (or alert-soft when over)');
+
+      await page.click('[data-tab="activity"]'); await page.waitForSelector('.qtiles');
+      assert.deepEqual(await sideways(page), [], `Activity at ${width}px`);
+      const tiles = await page.$$eval('.qtiles button', bs => bs.map(b => ({ name: b.querySelector('b').innerText, fits: b.scrollWidth <= b.clientWidth + 1 })));
+      assert.deepEqual(tiles.map(t => t.name), ['Trends', 'Reports']);
+      for (const t of tiles) assert.ok(t.fits, `${t.name} fits its tile at ${width}px`);
+
+      const chips = () => page.$$eval('.chips .chip', cs => cs.map(c => (c.classList.contains('sub') ? '>' : '') + c.dataset.f + (c.getAttribute('aria-pressed') === 'true' ? '*' : '')));
+      let c = await chips();
+      assert.equal(c[0], 'all*');
+      assert.ok(c.includes('dining') && !c.some(x => x.startsWith('>')), 'only main categories until you pick one: ' + c.join(' '));
+      assert.ok(!c.includes('coffee'), 'Coffee waits inside Dining out');
+
+      await page.click('.chips [data-f="dining"]'); await page.waitForTimeout(100);
+      c = await chips();
+      const at = c.indexOf('dining*');
+      assert.ok(at > 0, 'Dining out is picked: ' + c.join(' '));
+      assert.deepEqual(c.slice(at + 1, at + 4), ['>coffee', '>delivery', '>bars'], 'its smaller ones open right after it');
+      assert.ok(!c.includes('>gas'), 'other categories stay closed');
+
+      await page.click('.chips [data-f="coffee"]'); await page.waitForTimeout(100);
+      c = await chips();
+      assert.ok(c.includes('dining') && c.includes('>coffee*') && c.includes('>delivery'), 'picking a smaller one keeps its family open: ' + c.join(' '));
+      assert.deepEqual(await sideways(page), [], `Activity with a category open at ${width}px`);
+
+      // a category of your own inside Dining out shows up with the others; one of your own on its own is a main chip
+      await page.evaluate(async () => { await api('cat.add', { name: 'Bubble tea', parent: 'dining' }, true); await api('cat.add', { name: 'Garden' }, true); });
+      await page.click('[data-tab="activity"]'); await page.waitForSelector('.qtiles');
+      const mine = await page.$$eval('.chips .chip', cs => cs.map(c => ({ f: c.dataset.f, name: c.innerText, sub: c.classList.contains('sub'), on: c.getAttribute('aria-pressed') === 'true' })));
+      const tea = mine.find(x => x.name === 'Bubble tea'), garden = mine.find(x => x.name === 'Garden');
+      assert.ok(garden && !garden.sub, 'Garden is a main chip');
+      if (mine.some(x => x.on && x.f === 'coffee')) assert.ok(tea && tea.sub, 'Bubble tea opens with Dining out');
+      await page.click('.chips [data-f="all"]'); await page.waitForTimeout(100);
+      assert.ok(!(await chips()).some(x => x.startsWith('>')), 'All closes them again');
+      await page.click('.chips [data-f="dining"]'); await page.waitForTimeout(100);
+      assert.ok((await page.$$eval('.chips .chip.sub', cs => cs.map(c => c.innerText))).includes('Bubble tea'), 'your own smaller category opens inside Dining out');
+
+      assert.deepEqual(page.errors, [], 'no page errors');
+      await page.context().close();
+    }
+  } finally { await browser.close(); }
+});

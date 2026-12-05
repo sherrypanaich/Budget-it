@@ -1,5 +1,15 @@
 # What's new in Budget it
 
+## v1.6.0 · December 5, 2026
+
+**A new look.** One glowing card for the number you open Budget it for, and a tidier Activity page, on your phone and on the laptop.
+
+### Improved
+- **Safe to spend glows.** On Home, Safe to spend (or Left to spend, before you set a payday) is a glowing amber card, with its two numbers in soft tiles underneath. When you’re over, the card turns soft red instead, so you can tell at a glance.
+- **Trends and Reports sit side by side** on Activity as two tiles, instead of two full-width buttons. “Reports: any dates, by store, needs and wants” used to run off a 390px phone.
+- **A shorter category filter on Activity.** It shows main categories only. Pick one and its smaller ones (yours too) open right beside it, like Coffee, Takeout and Bars beside Dining out. What each one finds hasn’t changed.
+- **Long button names wrap** onto a second line instead of running off the screen.
+
 ## v1.5.1 · December 5, 2026
 
 **Feels like an app on your phone.** Screens stay put when you drag them.
