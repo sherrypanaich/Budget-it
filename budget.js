@@ -717,15 +717,23 @@
 
   // ---------- this week ----------
   // Everyday spending in the last 7 days, and in a usual week (the 8 weeks before).
-  function week(st, today) {
+  function week(st, today, pick = everyday) {
     const T = new Date(today + 'T12:00:00').getTime(), back = n => ymd(new Date(T - n * 864e5));
-    const every = (from, to) => round2(mine(st).filter(t => t.date > from && t.date <= to && t.a < 0 && everyday(t.c)).reduce((s, t) => s - t.a, 0));
+    const every = (from, to) => round2(mine(st).filter(t => t.date > from && t.date <= to && t.a < 0 && pick(t.c)).reduce((s, t) => s - t.a, 0));
     const spentNow = every(back(7), today), first = mine(st).reduce((m, t) => t.date < m ? t.date : m, today);
     const weeks = Math.min(8, Math.floor((T - new Date(first + 'T12:00:00').getTime()) / (7 * 864e5)) - 1);
     const usual = weeks > 0 ? round2(every(back(7 * (weeks + 1)), back(7)) / weeks) : null;
     // each of the last 7 days, oldest first, today last
     const days = Array.from({ length: 7 }, (_, i) => every(back(7 - i), back(6 - i)));
     return { spent: spentNow, usual, days };
+  }
+
+  // The spending Home's card watches: dining out and shopping (with their smaller categories). Groceries, bills and
+  // the rest are needs and don't count against you. Days without eating out are days you cooked at home.
+  const WANTS = ['dining', 'shopping'];
+  function wantsWeek(st, today) {
+    const all = week(st, today, c => WANTS.includes(topOf(c))), dining = week(st, today, c => topOf(c) === 'dining'), shopping = week(st, today, c => topOf(c) === 'shopping');
+    return { ...all, dining: dining.spent, shopping: shopping.spent, diningUsual: dining.usual, shoppingUsual: shopping.usual, homeDays: dining.days.filter(v => !v).length, ateOutToday: dining.days[6] > 0 };
   }
 
   // ---------- things worth a heads-up ----------
@@ -1115,7 +1123,7 @@
     return out;
   }
 
-  const api = { cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, nice, niceAcct, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };

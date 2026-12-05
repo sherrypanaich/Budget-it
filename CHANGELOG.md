@@ -28,6 +28,7 @@
 - **Card payments in Plans and Coming up.** Each card with a statement day shows what’s left on its last statement and when it’s due, and the next statement as it builds, worked out from the card’s balance and purchases.
 
 ### Improved
+- **The Home card watches dining out and shopping.** It compares the last 7 days of dining out and shopping with your usual week. Groceries, bills and other needs no longer count against you. Two tiles show dining out and shopping, each with its usual week. It also counts the days you cooked at home (days with no eating out). This replaces the no-spend days tile.
 - **A card needs only its statement day.** Type the day your statement comes and the payment is taken as due 21 days later (the least a Canadian card gives). Type the due day too if your statement says another day. The money calendar, safe to spend and reminders use it. Assistants: `set_card_dates` with only `close_day`.
 - Goal names wrap instead of being cut off, and the Plans section is called Goals.
 

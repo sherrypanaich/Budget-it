@@ -792,22 +792,25 @@ function home() {
   const daysLeft = B.daysIn(CUR) - B.dayOf(TODAY) + 1, nw = B.worth(S);
   const nf = fresh().length, chev = svg('back', 'ico chev');
   const head = `<header class="top"><h1>Hi ${esc(VIEW.me.name.split(' ')[0])}</h1><span style="display:flex;gap:8px"><button class="icon-btn" type="button" data-apps style="display:none" aria-label="Your apps" aria-haspopup="menu" aria-expanded="false">${svg('apps')}</button><button class="icon-btn" type="button" data-act="private" aria-label="${PRIVATE ? 'Show amounts' : 'Hide amounts'}" aria-pressed="${!!PRIVATE}">${svg(PRIVATE ? 'eyeoff' : 'eye')}</button><button class="icon-btn" type="button" data-act="settings" aria-label="Settings"><span class="av">${esc(VIEW.me.name[0] || '?')}</span></button></span></header>`;
-  const safe = hasData() ? B.safeToSpend(S, TODAY) : null, wk = hasData() ? B.week(S, TODAY) : null;
-  // Your number: how your last 7 days of everyday spending compare with your usual week. It grows when you spend less.
+  const safe = hasData() ? B.safeToSpend(S, TODAY) : null, wk = hasData() ? B.wantsWeek(S, TODAY) : null;
+  // Your number: the last 7 days of dining out and shopping against your usual week. Groceries, bills and the rest are
+  // needs, so they don't count against you, and a day without eating out counts as a day you cooked at home.
   // Safe to spend stays one tap away (What's left until payday?), never the big number: a big number to spend invites spending.
   const hero = wk && (wk.usual != null || wk.spent > 0) ? (() => {
-    const diff = wk.usual == null ? null : B.round2(wk.usual - wk.spent), today0 = !wk.days[6], nos = wk.days.filter(v => !v).length;
-    const st = diff == null ? 'new' : diff >= 10 ? 'under' : diff <= -10 ? 'over' : 'same', M = v => money(v, { round: true });
+    const diff = wk.usual == null ? null : B.round2(wk.usual - wk.spent), M = v => money(v, { round: true });
+    const st = diff == null ? 'new' : diff >= 10 ? 'under' : diff <= -10 ? 'over' : 'same';
     const line = { under: 'Under your usual week by', over: 'Over your usual week by', same: 'Right at your usual week', new: 'Spent in the last 7 days' }[st];
     const big = st === 'under' ? diff : st === 'over' ? -diff : wk.spent;
-    let hl = st === 'new' ? 'Your usual week shows up after 2 weeks of history.' : st === 'same' ? `Your usual week is ${M(wk.usual)}. A quiet day gets you under.` : `${M(wk.spent)} spent. Your usual week is ${M(wk.usual)}.`;
-    if (today0) hl += st === 'over' ? ' Nothing spent today so far. Keep it there.' : ' Nothing spent today so far.';
+    let hl = st === 'new' ? 'Your usual week shows up after 2 weeks of history.' : st === 'same' ? `Your usual week is ${M(wk.usual)}. A night in gets you under.` : `${M(wk.spent)} spent. Your usual week is ${M(wk.usual)}.`;
+    const home = wk.homeDays === 7 ? 'You cooked at home all 7 days.' : wk.homeDays ? `You cooked at home ${wk.homeDays} of the last 7 days.` : '';
+    if (home) hl += ' ' + home + (wk.ateOutToday ? '' : ' Nothing eaten out today so far.');
     const top = Math.max(wk.spent, wk.usual || 0) * 1.25 || 1;
     const bar = st === 'new' ? '' : `<div class="pace" role="img" aria-label="${M(wk.spent)} spent, usual week ${M(wk.usual)}"><i class="${st === 'over' ? 'over' : ''}" style="width:${Math.min(100, wk.spent / top * 100)}%"></i><b style="left:${wk.usual / top * 100}%"></b></div>`;
-    return `<section class="hero${st === 'over' ? ' owing' : st === 'new' ? '' : ' glow'}" aria-label="Everyday spending, last 7 days"><p class="lbl">Everyday spending · last 7 days</p>
+    const tile = (k, v, u) => `<button type="button" data-bud="${k}"><small>${k === 'dining' ? 'Dining out' : 'Shopping'}</small><b>${M(v)}</b>${u != null ? `<small style="text-transform:none;letter-spacing:0">usual ${M(u)}</small>` : ''}</button>`;
+    return `<section class="hero${st === 'over' ? ' owing' : st === 'new' ? '' : ' glow'}" aria-label="Dining out and shopping, last 7 days"><p class="lbl">Dining out and shopping · last 7 days</p>
       <p class="line">${line}</p>${bigC(big)}${bar}<p class="hline">${hl}</p>
-      <div class="split"><button type="button" data-go="activity"><small>Today</small><b>${M(wk.days[6])}</b></button><button type="button" data-go="activity"><small>No-spend days</small><b>${nos} of 7</b></button></div>
-      ${safe ? `<p class="hline">Payday ${dOf(safe.payday.next).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })} · <button class="link" type="button" data-act="safe" style="margin:-10px 0;padding:10px 0">What’s left until then?</button></p>` : ''}</section>`; })()
+      <div class="split">${tile('dining', wk.dining, wk.diningUsual)}${tile('shopping', wk.shopping, wk.shoppingUsual)}</div>
+      <p class="hline">Groceries and bills don’t count here.${safe ? ` Payday ${dOf(safe.payday.next).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })} · <button class="link" type="button" data-act="safe" style="margin:-10px 0;padding:10px 0">What’s left until then?</button>` : ''}</p></section>`; })()
     : T.limit
     ? `<section class="hero${T.left < 0 ? ' owing' : ' glow'}" aria-label="This month"><p class="lbl">${monName(CUR, 1)} · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go</p>
       <p class="line">${T.left < 0 ? 'Over budget by' : 'Left to spend'}</p>${bigC(Math.abs(T.left))}
@@ -2276,7 +2279,7 @@ function whatsnew() {
   <details class="rel"><summary><b>v1.9.0 · Pay off debt as a goal</b></summary><div>
   <p style="margin:-4px 0 0">Make paying off a loan or a card a goal, and give a card just its statement day to see what to pay and when.</p>
   <div class="rel"><h4>New</h4><ul><li>Pay off a debt as a goal: in Plans, New goal, Pay off a debt. Pick a loan or card and when you want to be debt-free. The goal starts at what you owe and fills in as it goes down, and shows what to pay each month, interest included.</li><li>Card payments in Plans and Coming up: what’s left on the last statement and when it’s due, and the next one as it builds.</li></ul>
-  <h4>Improved</h4><ul><li>A card needs only its statement day. The payment is taken as due 21 days later, or type the due day if your statement says another.</li><li>Goal names wrap instead of being cut off.</li></ul></div></div></details>
+  <h4>Improved</h4><ul><li>The Home card watches dining out and shopping only, against your usual week. Groceries and bills don’t count against you, and it counts the days you cooked at home.</li><li>A card needs only its statement day. The payment is taken as due 21 days later, or type the due day if your statement says another.</li><li>Goal names wrap instead of being cut off.</li></ul></div></div></details>
   <details class="rel"><summary><b>v1.8.0 · Spend less</b></summary><div>
   <p style="margin:-4px 0 0">Home shows how your last 7 days compare with your usual week, so the big number grows when you spend less. Bills every 2 weeks show and count each payment.</p>
   <div class="rel"><h4>New</h4><ul><li>Spend less card: how far under or over your usual week of everyday spending you are, what you spent today, and your no-spend days this week. It turns soft red only when you’re over. Safe to spend is one tap away under it.</li></ul>
