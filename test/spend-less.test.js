@@ -59,6 +59,8 @@ test('Home leads with spending less, and keeps safe to spend one tap away', () =
   assert.match(PAGE, /Over your usual week by/);
   assert.match(PAGE, /Dining out and shopping · last 7 days/);
   assert.match(PAGE, /cooked at home/);
+  assert.match(PAGE, /<small>Wasted<\/small>/);
+  assert.ok(PAGE.includes('data-goal="${esc(goal.id)}"'), 'the goal tile opens the goal');
   assert.doesNotMatch(PAGE, /No-spend days/);
   assert.match(PAGE, /What’s left until then\?/);
   assert.doesNotMatch(PAGE, /<small>Spoken for<\/small>/);

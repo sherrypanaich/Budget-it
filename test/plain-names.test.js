@@ -1,4 +1,4 @@
-// v1.9.1: stores, bills and accounts read in plain words instead of the bank's raw text, and nothing on a
+// v1.9.3: stores, bills and accounts read in plain words instead of the bank's raw text, and nothing on a
 // phone or laptop screen is cut off or left hanging. The names part runs anywhere; the screen part opens the page
 // in a real (headless) Chromium with bank-style names. Without Playwright and Chromium that part is skipped.
 // Run with: node --test test/plain-names.test.js
@@ -149,8 +149,8 @@ test('opening a charge shows the plain name and the line from the statement unde
   } finally { await browser.close(); }
 });
 
-test('version and notes say v1.9.1', () => {
-  assert.match(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8'), /const VERSION = '1\.9\.1'/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8'), /^## v1\.9\.1 · /m);
-  assert.match(PAGE, /<span class="ver">v1\.9\.1<\/span>/);
+test('version and notes say v1.9.3', () => {
+  assert.match(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8'), /const VERSION = '1\.9\.3'/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8'), /^## v1\.9\.3 · /m);
+  assert.match(PAGE, /<span class="ver">v1\.9\.3<\/span>/);
 });

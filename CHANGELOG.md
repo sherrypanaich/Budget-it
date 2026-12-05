@@ -1,6 +1,6 @@
 # What's new in Budget it
 
-## v1.9.1 · December 5, 2026
+## v1.9.3 · December 5, 2026
 
 **Plain names, nothing cut off.** Stores, bills and accounts read the way you’d say them instead of the way your bank prints them, and nothing on a screen is cut short.
 
@@ -18,6 +18,15 @@
 - “What’s left until then?” on Home is easier to tap.
 - “What it can do” under Your AI assistant lists plain sentences instead of code names.
 - Budget rows show whole dollars left, the same as the other rows.
+## v1.9.2 · December 5, 2026
+
+**A shorter Home.** Home no longer repeats your budgets and bills, which have their own pages.
+
+### Improved
+- **Your goal on the top card.** The card on Home now shows your goal next to what you spent: how far along it is and what’s left (a goal to pay off a debt comes first). Tap it to open the goal.
+- **Wasted.** Dining out and shopping are one number on the card, Wasted, with your usual week under it.
+- **Bills on Home are one line.** The next payment and when it’s due, how many payments and how much in the next 3 weeks, and chequing’s lowest point. Tap it for Plans, where every bill of the month is.
+- **The budgets list left Home.** It’s all on Budgets. A budget that’s over still shows under Needs you.
 
 ## v1.9.0 · December 5, 2026
 
