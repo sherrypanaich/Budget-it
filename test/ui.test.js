@@ -75,9 +75,10 @@ test('picked charges are named in the sheet titles', () => {
 });
 
 test('nothing slides sideways on a phone: pages and sheets are locked, and iPhone date boxes fit their column', () => {
-  assert.match(css, /html\{overflow-x:hidden;overflow-x:clip;overscroll-behavior:none/);
+  assert.match(css, /html\{overflow-x:hidden;overflow-x:clip;overscroll-behavior:none;touch-action:pan-y;/);
+  for (const f of ['index.html', 'login.html', 'join.html']) { const p = read(f); assert.match(p, /maximum-scale=1, user-scalable=no/, f); assert.match(p, /gesturestart/, f); }
   assert.match(css, /body\{overflow-x:clip/);
-  assert.match(css, /\.sheet\{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y pinch-zoom\}/);
+  assert.match(css, /\.sheet\{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y\}/);
   assert.match(css, /\.inp:is\(\[type=date\][^{]*\{-webkit-appearance:none;appearance:none;display:block;max-width:100%/);
   assert.match(css, /label\.f>\*\{min-width:0;max-width:100%\}/);
 });
