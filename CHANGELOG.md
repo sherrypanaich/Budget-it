@@ -1,5 +1,18 @@
 # What's new in Budget it
 
+## v1.8.0 · December 5, 2026
+
+**Spend less, and every bill payment counted.** Home now shows how your last 7 days compare with your usual week, so the big number grows when you spend less. Bills that come every 2 weeks show and count each payment.
+
+### New
+- **Spend less card on Home.** The big card shows how far under (or over) your usual week of everyday spending you are, for the last 7 days, with a bar against your usual week. Two tiles show what you spent today and how many no-spend days you had this week. The card glows amber when you’re under or level and turns soft red only when you’re over your usual week. Safe to spend is still one tap away under the card (“What’s left until then?”), and Before you shop keeps using it. When bills before payday are more than what’s in chequing, it shows under Needs you.
+
+### Improved
+- **Bills every 2 weeks, counted twice.** Plans counts payments, not bills: a loan every 2 weeks shows both December payments, each marked “Every 2 weeks · 1 of 2” and “2 of 2”. The month’s card says what’s still to pay and how many payments are left, and it always matches the list under it.
+- **Coming up on Home** lists every payment due in the next 3 weeks, so both loan payments show, with the total in the header.
+- **Bill names read clearly.** Long names wrap onto a second line instead of being cut off, names in capitals read in normal case (“Loan Payment”), and the bank’s raw account name is gone from bill rows. The bill’s own page shows the account as “Chequing ···005”.
+- Each bill row says when it’s due in words: “Monday · in 2 days”, “Paid Tuesday” or “Late? Was due Monday”.
+
 ## v1.7.0 · December 5, 2026
 
 **Saving on autopilot.** Your assistant works out what you can put away this month, Budget it reminds you to move it, and your iPhone shows what’s safe to spend the moment you open a shopping app.

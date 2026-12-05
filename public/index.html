@@ -404,6 +404,8 @@ nav.tabs .brand,.addlbl,nav.tabs .railonly{display:none}
 h3+.setg{margin-top:4px}
 .amt .keep{color:var(--cool-ink)}
 .savemore .rt b{white-space:normal}
+.row.bill .rt b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+
 .savemore .chev{transform:rotate(180deg);color:var(--ink-muted);width:20px;height:20px;flex:none}
 </style>
 <script>/* feels like an app: no pinch zoom on iPhone (Safari ignores user-scalable=no) */document.addEventListener("gesturestart",function(e){e.preventDefault()},{passive:false});</script>
@@ -532,7 +534,7 @@ async function cloudBoot() {
   if (!st) { document.getElementById('view').innerHTML = `<div class="empty" style="margin-top:30vh;flex-direction:column;text-align:center"><span><strong>Couldn’t open your budget</strong>Check your connection, then try again.</span><div class="btns" style="justify-content:center"><button class="btn primary" type="button" onclick="location.reload()">Try again</button></div></div>`; return true; }
   CLOUD = true; TODAY = B.ymd(new Date());
   DEMO_OPS = window.makeBudgetOps(B, { today: () => TODAY, rid: p => p + Math.random().toString(16).slice(2, 10), sample: window.budgetSample });
-  setView({ me: { id: uid, name: name.split(' ')[0] || 'there', owner: true }, today: TODAY, version: '1.7.0', plaid: { configured: false, env: 'sandbox' }, items: [], cloud: true, state: st });
+  setView({ me: { id: uid, name: name.split(' ')[0] || 'there', owner: true }, today: TODAY, version: '1.8.0', plaid: { configured: false, env: 'sandbox' }, items: [], cloud: true, state: st });
   if (B.noteWorth(S, TODAY)) cloudSave();
   // Open on a second device too: when the other one saves, this one catches up.
   CCOL.doc('state').onSnapshot(sn => {
@@ -595,7 +597,7 @@ function demoBoot() {
   TODAY = B.ymd(new Date());
   let st = store.get('bi-demo-v1');
   if (!st || st.day !== TODAY) st = { day: TODAY, state: { hiddenBills: [], seenNew: 0, ...window.budgetSample(TODAY) } };
-  setView({ me: { id: 'demo', name: 'Sherry', owner: true }, today: TODAY, version: '1.7.0', plaid: { configured: false, env: 'sandbox' }, items: [], demo: true, state: st.state });
+  setView({ me: { id: 'demo', name: 'Sherry', owner: true }, today: TODAY, version: '1.8.0', plaid: { configured: false, env: 'sandbox' }, items: [], demo: true, state: st.state });
 }
 async function api(op, args, quiet) {
   if (!LAPTOP) {
@@ -728,6 +730,19 @@ function txnRow(t) {
   return `<button class="row${t.hidden ? ' off' : ''}${on ? ' picked' : ''}" type="button" data-txn="${esc(t.id)}" ${selecting ? `aria-pressed="${on}"` : ''}>${selecting && !t.other ? `<span class="tic pick">${on ? svg('plus', '') : ''}</span>` : tic(t.c)}<span class="rt"><b>${esc(t.m)}${t.fresh ? '<span class="newdot" title="New"></span>' : ''}</b><small>${t.hidden ? 'Not counted · ' : ''}${esc(B.catName(t.c))}${t.pair ? ' (matched)' : ''} · ${t.tap ? 'Waiting for the bank · ' : t.pending ? 'Pending · ' : ''}${t.tap ? (t.tap.card ? esc(t.tap.card) : 'Apple Pay') : esc(a.name)}${t.other ? ' · ' + esc(a.owner) : ''}${t.split ? ' · Split' : ''}${t.sentTo ? ' · In Split it' : ''}${t.receipt ? ' · Receipt' : ''}${t.refund && !t.refund.off ? (t.refund.got ? ' · Money back' : ' · Money coming back') : ''}${t.returnBy && !t.returned && t.returnBy >= TODAY ? ' · Return by ' + esc(monName(B.ymOf(t.returnBy))) + ' ' + +t.returnBy.slice(8) : ''}${t.refundOf ? ' · Refund' : ''}${(t.tags || []).map(x => ' · #' + esc(x)).join('')}${t.note ? ' · ' + esc(t.note) : ''}</small></span><span class="amt ${t.a > 0 ? 'in' : ''}">${t.a > 0 ? '+' : ''}${money(t.a, { abs: t.a > 0 })}</span></button>`;
 }
 const whenLabel = b => b.late ? 'Late?' : b.days === 0 ? 'Today' : b.days === 1 ? 'Tomorrow' : `In ${b.days} days`;
+// A bill's name as people say it: "LOAN PAYMENT - Pre-Authorized" reads "Loan Payment - Pre-Authorized". Short caps like RBC stay.
+const billName = n => { const w = String(n || '').match(/\b[A-Z]{4,}\b/g) || []; return w.length >= 2 ? n.replace(/\b[A-Z]{4,}\b/g, x => x[0] + x.slice(1).toLowerCase()) : n; };
+// An account as "Chequing ···005", never the bank's raw account name
+const acctShort = id => { const a = S.accounts.find(x => x.id === id); return a ? `${a.type || 'Account'}${a.mask ? ' ···' + String(a.mask).slice(-3) : ''}` : ''; };
+const wdName = x => new Date(x + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' });
+// One bill payment: the date tile, the name on up to 2 lines, when it's due, and how often it comes ("Every 2 weeks · 1 of 2 this month")
+function payRow(b, thisMonth, tags = true) {
+  const near = b.days >= 0 && b.days <= 1 ? (b.days ? 'Tomorrow' : 'Today') : null;
+  const when = b.paid ? 'Paid ' + wdName(b.due) : b.late ? 'Late? Was due ' + wdName(b.due) : near || (b.days > 0 && b.days <= 31 ? `${wdName(b.due)} · in ${b.days} days` : wdName(b.due));
+  const nth = b.of > 1 && (thisMonth || B.ymOf(b.due) === CUR) ? ` · ${b.nth} of ${b.of}` : '';
+  const how = [({ year: 'Once a year', '2weeks': 'Every 2 weeks' + nth, week: 'Every week' + nth })[b.every], !tags ? null : b.mine ? 'Added by you' : b.early ? 'New' : null].filter(Boolean).join(' · ');
+  return `<button class="row bill" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.paid ? 'paid' : b.late ? 'late' : '')}<span class="rt"><b>${esc(billName(b.n))}</b><small${b.late && !b.paid ? ' class="late"' : ''}>${when}</small>${how ? `<small>${how}</small>` : ''}</span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`;
+}
 const sec = (t, right = '') => `<div class="sec-h"><h2>${t}</h2>${right}</div>`;
 const mpick = () => { const ms = months(), i = ms.indexOf(month);
   return `<div class="mpick" role="group" aria-label="Month"><button type="button" data-month="${ms[i - 1] || ''}" ${i > 0 ? '' : 'disabled'} aria-label="Earlier month">${svg('back', '')}</button><span aria-live="polite">${monName(month)}${month.slice(0, 4) !== CUR.slice(0, 4) ? ' ' + month.slice(2, 4).replace(/^/, "'") : ''}</span><button type="button" data-month="${ms[i + 1] || ''}" ${i < ms.length - 1 ? '' : 'disabled'} aria-label="Later month" style="transform:scaleX(-1)">${svg('back', '')}</button></div>`; };
@@ -754,13 +769,22 @@ function home() {
   const daysLeft = B.daysIn(CUR) - B.dayOf(TODAY) + 1, nw = B.worth(S);
   const nf = fresh().length, chev = svg('back', 'ico chev');
   const head = `<header class="top"><h1>Hi ${esc(VIEW.me.name.split(' ')[0])}</h1><span style="display:flex;gap:8px"><button class="icon-btn" type="button" data-apps style="display:none" aria-label="Your apps" aria-haspopup="menu" aria-expanded="false">${svg('apps')}</button><button class="icon-btn" type="button" data-act="private" aria-label="${PRIVATE ? 'Show amounts' : 'Hide amounts'}" aria-pressed="${!!PRIVATE}">${svg(PRIVATE ? 'eyeoff' : 'eye')}</button><button class="icon-btn" type="button" data-act="settings" aria-label="Settings"><span class="av">${esc(VIEW.me.name[0] || '?')}</span></button></span></header>`;
-  const safe = hasData() ? B.safeToSpend(S, TODAY) : null;
-  // Your number: safe to spend until payday first. Without a payday yet, what's left in this month's budgets.
-  const hero = safe
-    ? `<section class="hero${safe.amount < 0 ? ' owing' : ' glow'}" aria-label="Safe to spend"><p class="lbl">Until payday, ${dOf(safe.payday.next).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })}</p>
-      <p class="line">${safe.amount < 0 ? 'You’re over by' : 'Safe to spend'}</p>${bigC(Math.abs(safe.amount))}
-      <p class="hline">${safe.amount > 0 ? `About ${money(safe.perDay, { round: true })} a day for ${safe.payday.days} day${safe.payday.days === 1 ? '' : 's'}.` : 'Bills before payday are more than what’s in chequing.'} <button class="link" type="button" data-act="safe" style="margin:0;padding:0 4px">How?</button></p>
-      <div class="split"><button type="button" data-sub="accounts"><small>In chequing</small><b>${money(safe.cash, { round: true })}</b></button><button type="button" data-act="safe"><small>Spoken for</small><b>${money(safe.billsTotal - safe.cards, { round: true })}</b></button></div></section>`
+  const safe = hasData() ? B.safeToSpend(S, TODAY) : null, wk = hasData() ? B.week(S, TODAY) : null;
+  // Your number: how your last 7 days of everyday spending compare with your usual week. It grows when you spend less.
+  // Safe to spend stays one tap away (What's left until payday?), never the big number: a big number to spend invites spending.
+  const hero = wk && (wk.usual != null || wk.spent > 0) ? (() => {
+    const diff = wk.usual == null ? null : B.round2(wk.usual - wk.spent), today0 = !wk.days[6], nos = wk.days.filter(v => !v).length;
+    const st = diff == null ? 'new' : diff >= 10 ? 'under' : diff <= -10 ? 'over' : 'same', M = v => money(v, { round: true });
+    const line = { under: 'Under your usual week by', over: 'Over your usual week by', same: 'Right at your usual week', new: 'Spent in the last 7 days' }[st];
+    const big = st === 'under' ? diff : st === 'over' ? -diff : wk.spent;
+    let hl = st === 'new' ? 'Your usual week shows up after 2 weeks of history.' : st === 'same' ? `Your usual week is ${M(wk.usual)}. A quiet day gets you under.` : `${M(wk.spent)} spent. Your usual week is ${M(wk.usual)}.`;
+    if (today0) hl += st === 'over' ? ' Nothing spent today so far. Keep it there.' : ' Nothing spent today so far.';
+    const top = Math.max(wk.spent, wk.usual || 0) * 1.25 || 1;
+    const bar = st === 'new' ? '' : `<div class="pace" role="img" aria-label="${M(wk.spent)} spent, usual week ${M(wk.usual)}"><i class="${st === 'over' ? 'over' : ''}" style="width:${Math.min(100, wk.spent / top * 100)}%"></i><b style="left:${wk.usual / top * 100}%"></b></div>`;
+    return `<section class="hero${st === 'over' ? ' owing' : st === 'new' ? '' : ' glow'}" aria-label="Everyday spending, last 7 days"><p class="lbl">Everyday spending · last 7 days</p>
+      <p class="line">${line}</p>${bigC(big)}${bar}<p class="hline">${hl}</p>
+      <div class="split"><button type="button" data-go="activity"><small>Today</small><b>${M(wk.days[6])}</b></button><button type="button" data-go="activity"><small>No-spend days</small><b>${nos} of 7</b></button></div>
+      ${safe ? `<p class="hline">Payday ${dOf(safe.payday.next).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })} · <button class="link" type="button" data-act="safe" style="margin:0;padding:0">What’s left until then?</button></p>` : ''}</section>`; })()
     : T.limit
     ? `<section class="hero${T.left < 0 ? ' owing' : ' glow'}" aria-label="This month"><p class="lbl">${monName(CUR, 1)} · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go</p>
       <p class="line">${T.left < 0 ? 'Over budget by' : 'Left to spend'}</p>${bigC(Math.abs(T.left))}
@@ -785,13 +809,13 @@ function home() {
   watch.forEach(x => needs.push(`<button class="needs" type="button" data-bud="${x.cat}">${ni(iconOf(x.cat), x.state !== 'over')}<span><b>${esc(x.name)} is ${x.state === 'over' ? 'over by ' + money(-x.left, { round: true }) : Math.round(x.spent / x.limit * 100) + '% used'}</b><small>${x.state === 'over' ? 'Move money from another budget, or raise it' : money(x.left) + ' left for ' + daysLeft + ' days'}</small></span>${chev}</button>`));
   for (const al of B.alerts(S, TODAY).slice(0, 4)) needs.push(`<button class="needs" type="button" data-alert="${esc(al.key)}">${ni(al.kind === 'priceup' ? 'trend' : al.kind === 'newsub' ? 'repeat' : 'warn', !(al.kind === 'big' || al.kind === 'low'))}<span><b>${esc(al.title)}</b><small>${esc(al.body)}</small></span>${chev}</button>`);
   for (const x of B.needsYou(S, TODAY)) needs.push(`<button class="needs" type="button" ${x.kind === 'card' ? `data-acct="${esc(x.id)}"` : `data-txn="${esc(x.id)}"`}>${ni(x.kind === 'card' ? 'credit' : x.kind === 'tap' ? 'question' : x.kind === 'return' ? 'cal' : 'swap', x.kind === 'return')}<span><b>${esc(x.title)}</b><small>${esc(x.body)}</small></span>${chev}</button>`);
+  if (safe && safe.amount < 0) needs.unshift(`<button class="needs" type="button" data-act="safe">${ni('warn')}<span><b>Bills before payday are more than what’s in chequing</b><small>Short by ${money(-safe.amount, { round: true })} · tap to see why</small></span>${chev}</button>`);
   const rc = recapCard(); if (rc) needs.unshift(rc);
   for (const d of B.debtsOf(S).filter(x => x.type === 'Loan' && (!x.hasApr || !x.pay)).slice(0, 2)) needs.push(`<button class="needs" type="button" data-acct="${esc(d.id)}">${ni('target', true)}<span><b>Plan paying off ${esc(d.name)}</b><small>You owe ${money(d.owe, { round: true })}. Add its interest rate and what you pay each month, and your assistant can count it when it plans what you move.</small></span>${chev}</button>`);
   if (!B.budgeted(S).length) needs.push(`<button class="needs" type="button" data-go="budgets">${ni('pie', true)}<span><b>Set your budgets</b><small>Start from what you spent last month</small></span>${chev}</button>`);
-  const up = B.upcoming(S, TODAY).filter(b => !b.paid).slice(0, 3);
-  const recent = [...S.txns].sort(byNewest).slice(0, WIDE() ? 8 : 4), wk = B.week(S, TODAY);
+  const upAll = B.comingUp(S, TODAY, 21), up = upAll.slice(0, 5), upMore = upAll.slice(5), upSum = upAll.reduce((t, b) => t + b.a, 0);
+  const recent = [...S.txns].sort(byNewest).slice(0, WIDE() ? 8 : 4);
   const bs = B.budgetStatus(S, CUR, TODAY).filter(b => !B.isHome(b.cat)).sort((a, b) => (b.state === 'over') - (a.state === 'over') || b.spent / b.limit - a.spent / a.limit).slice(0, 3);
-  const weekH = wk.usual != null && wk.spent ? `<p class="qhint">This week: <b class="num">${money(wk.spent, { round: true })}</b> on everyday spending, ${Math.abs(wk.spent - wk.usual) < 10 ? 'about the same as usual' : `<span class="num">${money(Math.abs(wk.spent - wk.usual), { round: true })}</span> ${wk.spent < wk.usual ? 'less' : 'more'} than a usual week`}.</p>` : '';
   const tiles = `<div class="tiles"><button class="tile" type="button" data-go="activity"><small>${monName(CUR)} spend</small>${tileNum(B.moneyOut(S, CUR))}</button>
     <button class="tile" type="button" data-go="budgets"><small>Per day</small>${tileNum(B.perDay(S, TODAY))}</button>
     <button class="tile" type="button" data-sub="accounts"><small>Net worth</small>${tileNum(nw)}</button></div>`;
@@ -799,7 +823,7 @@ function home() {
   const budH = bs.length ? sec('Budgets', '<button class="link" type="button" data-go="budgets">All budgets</button>') + `<div class="card">${bs.map(budRow).join('')}</div>` : '';
   const fc = hasData() ? B.forecast(S, TODAY, { days: 42 }) : null;
   const calH = fc && !fc.noChequing ? `<button class="needs" type="button" data-act="calendar">${ni('calcheck', fc.low.bal >= fc.cushion)}<span><b>${esc(lowLine(fc))}</b><small>Money calendar · the next six weeks of chequing</small></span>${chev}</button>` : '';
-  const upH = (up.length || calH) ? sec('Coming up', '<button class="link" type="button" data-go="plans">Plans</button>') + `<div class="card">${calH}${up.map(b => `<button class="row" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.late ? 'late' : '')}<span class="rt"><b>${esc(b.n)}</b><small${b.late ? ' class="late"' : ''}>${whenLabel(b)} · ${esc(acct(b.acct).name)}</small></span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`).join('')}</div>` : '';
+  const upH = (up.length || calH) ? sec('Coming up', `<button class="link" type="button" data-go="plans">${upAll.length ? `${upAll.length} payment${upAll.length === 1 ? '' : 's'} · ${money(upSum, { round: true })}` : 'Plans'}</button>`) + `<div class="card">${calH}${up.map(b => payRow(b, false, false)).join('')}${upMore.length ? `<button class="row noic" type="button" data-go="plans"><span class="rt"><b>${upMore.length} more in the next 3 weeks</b><small>See them all in Plans</small></span><span class="amt">${money(upMore.reduce((t, b) => t + b.a, 0), { round: true })}</span></button>` : ''}</div>` : '';
   const recentH = sec('Recent', '<button class="link" type="button" data-go="activity">See all</button>') + `<div class="card">${recent.map(txnRow).join('') || '<p class="pad muted" style="margin:0">Nothing yet.</p>'}</div>`;
   const foot = `<p class="foot">Budget it v${esc(VIEW.version)}${VIEW.demo ? ' preview · sample data' : VIEW.cloud ? ' · saved privately to your Claude account' : ''} · <button class="link" type="button" data-act="whatsnew">What’s new</button></p>`;
   // Save more: what you kept this month, and the easy places to keep more. This is what the app is for.
@@ -816,8 +840,8 @@ function home() {
     const debtH = debts.slice(0, 2).map(d => `<button class="row" type="button" data-acct="${esc(d.id)}">${ticK('target', '--c7')}<span class="rt"><b>${esc(d.name)}: debt-free ${(ym => monName(ym, 1) + ' ' + ym.slice(0, 4))(Array.from({ length: d.months }).reduce(y => B.nextYm(y), CUR))}</b><small style="white-space:normal">${money(d.owe, { round: true })} left at ${d.apr}% · ${money(d.pay, { round: true })} a month · ${money(d.interest, { round: true })} interest to go</small></span>${chev}</button>`).join('');
     rows = mv + debtH + rows;
     return rows ? sec('Save more') + `<div class="card savemore">${rows}</div>` : ''; })();
-  if (WIDE()) return cols(head + hero + quick + weekH + needsH + recentH + foot, saveH + upH + budH + tiles);
-  return head + hero + quick + weekH + saveH + needsH + budH + upH + tiles + recentH + foot;
+  if (WIDE()) return cols(head + hero + quick + needsH + recentH + foot, saveH + upH + budH + tiles);
+  return head + hero + quick + saveH + needsH + budH + upH + tiles + recentH + foot;
 }
 
 /* ---------- Budgets ---------- */
@@ -858,29 +882,29 @@ function plans() {
   const billM = up.reduce((s, b) => s + b.a * B.perYear(b) / 12, 0);   // weekly and every-2-weeks ones too, over a year
   // Every bill of the month you picked (arrows by the month's name): paid ones stay on the list, marked Paid.
   if (!planM || planM < addYm(CUR, -12) || planM > addYm(CUR, 12)) planM = CUR;
-  const PM = planM, first = new Date(PM + '-01T12:00:00').getDay(), dim = B.daysIn(PM), byDay = {}, p2 = n => String(n).padStart(2, '0'), occ = [];
-  up.forEach(b => { const gap = !!B.GAP[b.every];
-    const dates = gap ? B.dueDays(b, PM + '-01', `${PM}-${p2(dim)}`) : b.every === 'year' ? (b.due.slice(5, 7) === PM.slice(5) ? [`${PM}-${p2(Math.min(+b.due.slice(8), dim))}`] : []) : [`${PM}-${p2(B.billDom(b, PM))}`];
-    dates.forEach(x => { const paid = gap ? x < b.due && x <= TODAY : PM > CUR ? false : (PM === CUR && b.paid) || B.billPaid(S, b, PM), days = Math.round((new Date(x + 'T12:00:00') - new Date(TODAY + 'T12:00:00')) / 864e5);
-      occ.push({ ...b, due: x, paid, days, late: !paid && days < 0, key: b.key }); }); });
-  occ.sort((a, b) => a.due.localeCompare(b.due)); occ.forEach(b => (byDay[+b.due.slice(8)] = byDay[+b.due.slice(8)] || []).push(b));
-  const mTot = occ.reduce((s, b) => s + b.a, 0), mPaid = occ.filter(b => b.paid), mLeft = occ.filter(b => !b.paid).reduce((s, b) => s + b.a, 0);
+  const PM = planM, first = new Date(PM + '-01T12:00:00').getDay(), dim = B.daysIn(PM), byDay = {};
+  const occ = B.monthBills(S, TODAY, PM);   // one row per payment: a loan every 2 weeks shows twice
+  occ.forEach(b => (byDay[+b.due.slice(8)] = byDay[+b.due.slice(8)] || []).push(b));
+  const mTot = occ.reduce((s, b) => s + b.a, 0), mPaid = occ.filter(b => b.paid), mLeft = occ.filter(b => !b.paid).reduce((s, b) => s + b.a, 0), nLeft = occ.length - mPaid.length;
+  const nBills = new Set(occ.map(b => b.key)).size, pay = n => `${n} payment${n === 1 ? '' : 's'}`, mName = monName(PM, 1) + (PM.slice(0, 4) !== CUR.slice(0, 4) ? ' ' + PM.slice(0, 4) : '');
   let cal = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(d => `<span class="dn">${d}</span>`).join('') + Array(first).fill('<span></span>').join('');
-  for (let d = 1; d <= dim; d++) { const bs = byDay[d], paid = bs && bs.every(b => b.paid); cal += `<span class="d${PM === CUR && d === B.dayOf(TODAY) ? ' today' : ''}${bs ? ' has' : ''}${paid ? ' paid' : ''}" ${bs ? `title="${esc(bs.map(b => b.n + ' ' + money(b.a)).join(', '))}"` : ''}>${d}${bs && !paid ? '<i></i>' : ''}</span>`; }
-  const wd = x => new Date(x + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' });
-  const pmPick = `<div class="mpick" role="group" aria-label="Month"><button type="button" data-planm="${addYm(PM, -1)}" ${PM > addYm(CUR, -12) ? '' : 'disabled'} aria-label="Earlier month">${svg('back', '')}</button><span aria-live="polite">${monName(PM, 1)}${PM.slice(0, 4) !== CUR.slice(0, 4) ? ' ' + PM.slice(0, 4) : ''}</span><button type="button" data-planm="${addYm(PM, 1)}" ${PM < addYm(CUR, 12) ? '' : 'disabled'} aria-label="Later month" style="transform:scaleX(-1)">${svg('back', '')}</button></div>`;
-  const billRow = b => `<button class="row" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.paid ? 'paid' : b.late ? 'late' : '')}<span class="rt"><b>${esc(b.n)}</b><small${b.late && !b.paid ? ' class="late"' : ''}>${b.paid ? 'Paid' : b.days > 45 ? monName(b.due) + ' ' + b.due.slice(0, 4) : b.days > 7 ? wd(b.due) : whenLabel(b)}${({ year: ' · yearly', '2weeks': ' · every 2 weeks', week: ' · weekly' })[b.every] || ''}${b.mine ? ' · added by you' : b.early ? ' · new' : ' · ' + esc(acct(b.acct).name)}</small></span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`;
+  for (let d = 1; d <= dim; d++) { const bs = byDay[d], paid = bs && bs.every(b => b.paid); cal += `<span class="d${PM === CUR && d === B.dayOf(TODAY) ? ' today' : ''}${bs ? ' has' : ''}${paid ? ' paid' : ''}" ${bs ? `title="${esc(bs.map(b => billName(b.n) + ' ' + money(b.a)).join(', '))}"` : ''}>${d}${bs && !paid ? '<i></i>' : ''}</span>`; }
+  const pmPick = `<div class="mpick" role="group" aria-label="Month"><button type="button" data-planm="${addYm(PM, -1)}" ${PM > addYm(CUR, -12) ? '' : 'disabled'} aria-label="Earlier month">${svg('back', '')}</button><span aria-live="polite">${mName}</span><button type="button" data-planm="${addYm(PM, 1)}" ${PM < addYm(CUR, 12) ? '' : 'disabled'} aria-label="Later month" style="transform:scaleX(-1)">${svg('back', '')}</button></div>`;
+  // The hero is the month you picked, counted in payments, so it always matches the list under it
+  const billHero = !occ.length ? `<section class="hero"><div class="htext"><p class="lbl">Bills in ${mName}</p><p class="line">No bills</p></div></section>`
+    : PM === CUR ? `<section class="hero"><div class="htext"><p class="lbl">Bills in ${mName}</p><p class="line">${nLeft ? 'Still to pay' : 'All paid'}</p>${bigC(nLeft ? mLeft : mTot)}<p class="hline">${nLeft ? `${nLeft} of ${pay(occ.length)} left. ${money(mTot)} for the whole month.` : `${pay(occ.length)} this month. Nothing left to pay.`}</p></div></section>`
+    : `<section class="hero"><div class="htext"><p class="lbl">Bills in ${mName}</p><p class="line">${PM > CUR ? 'Coming in ' : 'Paid in '}${mName}</p>${bigC(mTot)}<p class="hline">${pay(occ.length)}.</p></div></section>`;
+  const billSum = occ.length ? `<p class="billsum"><b>${occ.length === nBills ? `${nBills} bill${nBills === 1 ? '' : 's'}` : `${pay(occ.length)} from ${nBills} bill${nBills === 1 ? '' : 's'}`}</b><span>${!mPaid.length ? (PM > CUR ? 'Nothing paid yet' : PM < CUR ? 'Not seen paid' : 'Nothing paid yet') : !nLeft ? 'All paid' : `${mPaid.length} paid · ${nLeft} to go`}</span></p>` : '';
   const goals = S.goals.length ? `<div class="card">${S.goals.map(g => { const sv = B.goalSaved(S, g), p = Math.min(1, sv / g.target); return `<div class="goal"><span class="ring" style="background:conic-gradient(${p >= 1 ? 'var(--cool-ink)' : 'var(--glow)'} ${p * 360}deg,var(--surface-200) 0)"><span>${Math.round(p * 100)}%</span></span>
     <span class="rt"><b>${esc(g.n)}</b><small>${money(sv, { round: true })} of ${money(g.target, { round: true })}${g.acct ? ' · follows ' + esc(acct(g.acct).name) : ''}</small><small>${p >= 1 ? 'Done!' : `${money(B.goalMonthly(g, TODAY, S), { round: true })} a month to finish by ${monName(g.by)} ${g.by.slice(0, 4)}`}</small></span>
     ${p >= 1 && !g.acct ? '<span class="pill good">Done</span>' : `<button class="btn sm${g.acct ? '' : ' primary'}" type="button" data-goal="${g.id}">${g.acct ? 'Edit' : 'Add to goal'}</button>`}</div>`; }).join('')}</div>`
     : emptyCard('No goals yet', 'Saving for a trip, a laptop or a rainy day? Budget it tells you how much to put away each month.', '<button class="btn primary" type="button" data-act="newgoal">New goal</button>');
   const tags = B.tagTotals(S);
   return cols(`<header class="top"><h1>Plans</h1></header>
-  ${up.length ? `<section class="hero"><div class="htext"><p class="lbl">Bills and subscriptions</p><p class="line">Every month</p>${bigC(billM)}<p class="hline">${up.length} bill${up.length === 1 ? '' : 's'}, found from charges that repeat${up.some(b => b.bank) ? ' and by your bank' : ''}${(S.myBills || []).length ? ' and ones you added' : ''}${yearly.length ? ', yearly ones spread over 12 months' : ''}. ${monthly.filter(b => !b.paid).length} still to come this month.</p></div></section>
-  <div class="sec-h planh">${pmPick}<button class="link" type="button" data-act="addbill">Add a bill</button></div><div class="card"><div class="cal">${cal}</div></div>
-  <div class="card">${occ.length ? `<p class="billsum"><b>${occ.length} bill${occ.length === 1 ? '' : 's'}, ${money(mTot)}</b><span>${mPaid.length ? `${mPaid.length} paid, ` : ''}${mLeft > 0.004 ? money(mLeft) + ' still to come' : 'all paid'}</span></p>` + occ.map(billRow).join('') : `<p class="billsum"><span>No bills in ${monName(PM, 1)}.</span></p>`}</div>
-  ${yearly.length ? sec('Once a year') + `<div class="card">${yearly.map(billRow).join('')}</div>` : ''}
-  <p class="small muted" style="margin:8px 4px 0">Reminders come ${B.remindDays(S) === 1 ? 'the evening before' : B.remindDays(S) + ' days before'} each bill. <button class="link" type="button" data-act="settings">Change in Settings</button></p>`
+  ${up.length ? `<div class="sec-h planh">${pmPick}<button class="link" type="button" data-act="addbill">Add a bill</button></div>${billHero}<div class="card"><div class="cal">${cal}</div></div>
+  <div class="card">${occ.length ? billSum + occ.map(b => payRow(b, PM === CUR)).join('') : `<p class="billsum"><span>No bills in ${mName}.</span></p>`}</div>
+  ${yearly.length ? sec('Once a year') + `<div class="card">${yearly.map(b => payRow({ ...b, of: 1 }, false)).join('')}</div>` : ''}
+  <p class="small muted" style="margin:8px 4px 0">About ${money(billM, { round: true })} a month across the year${yearly.length ? ', yearly bills included' : ''}. Found from charges that repeat${up.some(b => b.bank) ? ' and by your bank' : ''}${(S.myBills || []).length ? ', plus ones you added' : ''}. Reminders come ${B.remindDays(S) === 1 ? 'the evening before' : B.remindDays(S) + ' days before'} each bill. <button class="link" type="button" data-act="settings">Change in Settings</button></p>`
   : emptyCard('No bills found yet', 'Budget it spots bills from charges that repeat each month, like rent, your phone or Netflix. They show up here after a second month. You can add ones it can’t spot.', '<button class="btn" type="button" data-act="addbill">Add a bill</button>')}
 `, `${(() => { const f = hasData() ? B.forecast(S, TODAY, { days: 42 }) : null; if (!f || f.noChequing) return ''; return sec('Money calendar', '<button class="link" type="button" data-act="calendar">Open</button>') + `<button class="card pad" type="button" data-act="calendar" style="display:block;width:100%;text-align:left"><b class="${f.low.bal < 0 ? 'late' : ''}">${esc(lowLine(f))}</b>${calChart(f)}<span class="small muted">Can I afford it? Plan a purchase.</span></button>`; })()}
   ${sec('Savings goals', S.goals.length ? '<button class="link" type="button" data-act="newgoal">New goal</button>' : '')}${goals}
@@ -1361,7 +1385,7 @@ function billSheet(key) {
   const b = B.upcoming(S, TODAY).find(x => x.key === key); if (!b) return;
   if (b.mine) return billForm((S.myBills || []).find(x => x.id === b.id));
   const how = b.bank ? 'Your bank spotted this one as a bill that repeats.' : b.early ? 'This looks like a subscription from its first charge, so Budget it expects it again next month.' : B.GAP[b.every] ? 'Budget it found this from charges that come every ' + (b.every === 'week' ? 'week.' : '2 weeks.') : 'Budget it found this from charges that repeat.';
-  sheet(`<h3>${esc(b.n)}</h3><p class="muted" style="margin:-8px 0 0">${b.varies ? 'About ' : ''}${money(b.a)} ${b.every === 'year' ? `once a year, in ${monName(b.due, 1)}` : B.GAP[b.every] ? B.everyText(b) : `around the ${ordinal(b.d)} of each month`}${b.acct ? `, from ${esc(acct(b.acct).name)}` : ''}.</p>
+  sheet(`<h3>${esc(billName(b.n))}</h3><p class="muted" style="margin:-8px 0 0">${b.varies ? 'About ' : ''}${money(b.a)} ${b.every === 'year' ? `once a year, in ${monName(b.due, 1)}` : B.GAP[b.every] ? B.everyText(b) : `around the ${ordinal(b.d)} of each month`}${b.acct && acctShort(b.acct) ? `, from ${esc(acctShort(b.acct))}` : ''}.</p>
   <p class="note">${b.paid ? `Paid${B.GAP[b.every] ? '' : ' this month'}. Next one about ${monName(b.due, 1)} ${+b.due.slice(8)}.` : `Expected ${monName(b.due, 1)} ${+b.due.slice(8)}.`} ${how} Not a bill, or cancelled? Hide it.</p>
   <div class="btns"><button class="btn" type="button" id="hide">Not a bill, hide it</button><button class="btn primary" type="button" data-close>Done</button></div>`, root => root.querySelector('#hide').onclick = () => { close(); api('bill.hide', { m: b.m }); });
 }
@@ -2184,9 +2208,13 @@ function personSheet(p) {
   });
 }
 function whatsnew() {
-  sheet(`<span><span class="ver">v1.7.0</span> <span class="muted small" style="font-weight:700">December 5, 2026</span></span><h3>Saving on autopilot</h3>
+  sheet(`<span><span class="ver">v1.8.0</span> <span class="muted small" style="font-weight:700">December 5, 2026</span></span><h3>Spend less</h3>
+  <p style="margin:-4px 0 0">Home shows how your last 7 days compare with your usual week, so the big number grows when you spend less. Bills every 2 weeks show and count each payment.</p>
+  <div class="rel"><h4>New</h4><ul><li>Spend less card: how far under or over your usual week of everyday spending you are, what you spent today, and your no-spend days this week. It turns soft red only when you’re over. Safe to spend is one tap away under it.</li></ul>
+  <h4>Improved</h4><ul><li>A loan every 2 weeks shows both payments in a month, marked 1 of 2 and 2 of 2, and Plans counts payments so the month’s total matches the list.</li><li>Coming up on Home lists every payment in the next 3 weeks.</li><li>Bill names wrap instead of being cut off, read in normal case, and the bank’s raw account name is gone from bill rows.</li></ul></div>
+  <details class="rel"><summary><b>v1.7.0 · Saving on autopilot</b></summary><div>
   <p style="margin:-4px 0 0">Your assistant works out what you can put away this month, and Budget it reminds you to move it. Your iPhone shows what’s safe to spend the moment you open a shopping app.</p>
-  <div class="rel"><h4>New</h4><ul><li>Move what your assistant sets: Muse looks at how your month ends (pay still coming, bills, card payments, your usual spending, your loans and goals) and sets how much to move and where. It shows at the top of Home and on your phone. Tap I moved it and each part goes into its goal, or comes off a loan you keep yourself. No fixed percentage: the amount is yours each month.</li><li>Debt first: a loan with its interest rate and monthly payment shows when you’ll be debt-free, highest interest first, and your assistant sees it when it plans the move. A loan without them shows “Plan paying off” under Needs you.</li><li>Before you shop: an iPhone automation shows what’s safe to spend, and how that shop’s budget is doing, as soon as you open Amazon, Shein, Uber Eats or any app you pick. Settings, Before you shop has the steps.</li></ul><h4>Improved</h4><ul><li>Bills due before the month ends: add rent as “1 day before month end” (the 30th in December, the 27th in February), any number of days up to 9, or the last day.</li></ul></div>
+  <div class="rel"><h4>New</h4><ul><li>Move what your assistant sets: Muse looks at how your month ends (pay still coming, bills, card payments, your usual spending, your loans and goals) and sets how much to move and where. It shows at the top of Home and on your phone. Tap I moved it and each part goes into its goal, or comes off a loan you keep yourself. No fixed percentage: the amount is yours each month.</li><li>Debt first: a loan with its interest rate and monthly payment shows when you’ll be debt-free, highest interest first, and your assistant sees it when it plans the move. A loan without them shows “Plan paying off” under Needs you.</li><li>Before you shop: an iPhone automation shows what’s safe to spend, and how that shop’s budget is doing, as soon as you open Amazon, Shein, Uber Eats or any app you pick. Settings, Before you shop has the steps.</li></ul><h4>Improved</h4><ul><li>Bills due before the month ends: add rent as “1 day before month end” (the 30th in December, the 27th in February), any number of days up to 9, or the last day.</li></ul></div></div></details>
   <details class="rel"><summary><b>v1.6.0 · A new look</b></summary><div>
   <p style="margin:-4px 0 0">One glowing card for the number you open Budget it for, every bill of the month you pick, Settings in one place, and a Save more card on Home.</p>
   <h4>Improved</h4><ul><li>Safe to spend (or Left to spend) glows amber on Home, with its two numbers in soft tiles underneath. When you’re over, the card turns soft red instead.</li><li>Activity: Trends and Reports sit side by side as two tiles, so neither name runs off a small phone.</li><li>The category filter on Activity shows main categories only. Pick one and its smaller ones open beside it.</li><li>Plans: pick a month and see every bill due in it, paid ones too, with a total of what’s paid and what’s still to come.</li><li>Settings in one place, in named groups, the same in all your apps. Look is Auto, Day or Night, and bill reminders moved there.</li><li>Save more on Home: what you kept this month, what subscriptions cost a year, and what your goals need.</li><li>Long button names wrap onto a second line instead of running off the screen.</li></ul></div></details>

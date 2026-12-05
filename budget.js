@@ -513,6 +513,39 @@
     return out;
   }
 
+  // Every payment of every bill in one month, oldest first: a bill that comes every 2 weeks shows twice (or three
+  // times), each with which one it is ("1 of 2"). Paid ones stay, marked paid.
+  function monthBills(st, today, ym) {
+    const cur = ymOf(today), dim = daysIn(ym), last = `${ym}-${pad(dim)}`, out = [];
+    for (const b of upcoming(st, today)) {
+      const gap = !!GAP[b.every];
+      const dates = gap ? dueDays(b, ym + '-01', last) : b.every === 'year' ? (b.due.slice(5, 7) === ym.slice(5) ? [`${ym}-${pad(Math.min(+b.due.slice(8), dim))}`] : []) : [`${ym}-${pad(billDom(b, ym))}`];
+      dates.forEach((x, i) => {
+        const paid = gap ? x < b.due && x <= today : ym > cur ? false : (ym === cur && b.paid) || billPaid(st, b, ym), days = daysFrom(today, x);
+        out.push({ ...b, due: x, paid, days, late: !paid && days < 0, nth: i + 1, of: dates.length });
+      });
+    }
+    return out.sort((a, b) => a.due.localeCompare(b.due) || a.n.localeCompare(b.n));
+  }
+  // Which payment of its month this is, for a bill that comes every week or 2 weeks: { nth, of }
+  function repeatOf(b, day) {
+    if (!GAP[b.every]) return null;
+    const ym = ymOf(day), ds = dueDays(b, ym + '-01', `${ym}-${pad(daysIn(ym))}`);
+    return ds.length ? { nth: ds.indexOf(day) + 1, of: ds.length } : null;
+  }
+  // The payments still to make in the next `days` days, one row per payment (both loan payments, not one), late ones first.
+  function comingUp(st, today, days = 21) {
+    const end = addDays(today, days), out = [];
+    const put = (b, due, late) => { const r = repeatOf(b, due); out.push({ ...b, due, days: daysFrom(today, due), paid: false, late, nth: r ? r.nth : 1, of: r ? r.of : 1 }); };
+    for (const b of upcoming(st, today)) {
+      if (b.late) put(b, b.due, true);
+      if (GAP[b.every]) { for (const d of dueDays(b, b.late ? addDays(b.due, 1) : b.due, end)) if (d >= today) put(b, d, false); continue; }
+      const n = b.every === 'year' ? b.due : (b.next || b.due);
+      if (n >= today && n <= end && !(b.every === 'year' && b.paid)) put(b, n, false);
+    }
+    return out.sort((a, b) => (b.late - a.late) || a.due.localeCompare(b.due));
+  }
+
   // ---------- goals ----------
   // How much to put away each month to finish by the goal's month (at least one month away).
   // A goal can follow a savings account: then what's saved is that account's balance.
@@ -597,7 +630,9 @@
     const spentNow = every(back(7), today), first = mine(st).reduce((m, t) => t.date < m ? t.date : m, today);
     const weeks = Math.min(8, Math.floor((T - new Date(first + 'T12:00:00').getTime()) / (7 * 864e5)) - 1);
     const usual = weeks > 0 ? round2(every(back(7 * (weeks + 1)), back(7)) / weeks) : null;
-    return { spent: spentNow, usual };
+    // each of the last 7 days, oldest first, today last
+    const days = Array.from({ length: 7 }, (_, i) => every(back(7 - i), back(6 - i)));
+    return { spent: spentNow, usual, days };
   }
 
   // ---------- things worth a heads-up ----------
@@ -985,7 +1020,7 @@
     return out;
   }
 
-  const api = { billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };

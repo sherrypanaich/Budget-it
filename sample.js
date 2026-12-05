@@ -56,6 +56,8 @@
       txns: T,
       budgets: { groceries: 600, dining: 250, transport: 180, home: 1900, shopping: 200, fun: 120, health: 80 }, rollover: { groceries: true },
       expectIncome: 5700, rules: [{ match: 'Costco', cat: 'groceries' }],
+      // A loan paid every 2 weeks, so most months show two payments of it (three now and then)
+      myBills: [{ id: 'bsl', n: 'Car loan', a: 232.66, d: 7, every: '2weeks', month: null, c: 'home', sub: false, start: `${cur}-07` }],
       goals: [{ id: 'g1', n: 'Emergency fund', target: 5000, saved: 3200, by: later(7) }, { id: 'g2', n: 'Japan trip', target: 3000, saved: 1150, by: later(5) },
         { id: 'g3', n: 'New laptop', target: 1500, saved: 1440, by: later(1) }],
       // Net worth at the end of each past month, so the chart on Accounts has a story

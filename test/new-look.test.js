@@ -20,7 +20,8 @@ test('one glowing card, alert-soft when over, and two side-by-side tiles on Acti
   assert.match(css, /\.hero\.owing\{background:var\(--alert-soft\)/);
   assert.match(css, /\.qtiles\{display:grid;grid-template-columns:1fr 1fr/);
   assert.match(PAGE, /<div class="qtiles"><button type="button" data-sub="trends">/);
-  assert.match(PAGE, /safe\.amount < 0 \? ' owing' : ' glow'/);
+  // Home's card turns soft red only when the last 7 days are over your usual week
+  assert.match(PAGE, /st === 'over' \? ' owing' : st === 'new' \? '' : ' glow'/);
 });
 
 // The page, served the way the laptop serves it, with no laptop behind /api: it opens on sample data.
@@ -123,15 +124,15 @@ test('Plans shows every bill of the month you pick, Settings is in named groups,
       const month = () => page.$eval('.mpick [aria-live]', e => e.innerText);
       const list = () => page.evaluate(() => { const s = document.querySelector('.billsum'); return { sum: s ? s.innerText : '', rows: s ? s.parentElement.querySelectorAll('[data-bill]').length : 0 }; });
       const now = await list(), m0 = await month();
-      const n = +/^(\d+) bills?/.exec(now.sum)[1];
-      assert.equal(now.rows, n, 'the total line counts every bill listed: ' + now.sum);
-      assert.match(now.sum, /\$[\d,]+\.\d\d/);
+      const n = +/^(\d+) (bills?|payments?)/.exec(now.sum)[1];
+      assert.equal(now.rows, n, 'the total line counts every payment listed: ' + now.sum);
+      assert.match(await page.$eval('.planh + .hero', e => e.innerText), /\$[\d,]+/, 'the month\'s hero shows its amount');
       // next month: a different month, every bill still listed (none drop off once paid)
       await page.click('.mpick [data-planm]:last-of-type'); await page.waitForTimeout(150);
       assert.notEqual(await month(), m0, 'the month changed');
       const next = await list();
       assert.ok(next.rows >= n - 2 && next.rows > 0, `next month lists its bills too (${next.sum})`);
-      assert.match(next.sum, /still to come/, 'a month ahead has nothing paid yet');
+      assert.match(next.sum, /Nothing paid yet/, 'a month ahead has nothing paid yet');
       assert.deepEqual(await sideways(page), [], `Plans next month at ${width}px`);
       // Settings: the same groups, in the same order, as every app
       await page.evaluate(() => settings()); await page.waitForSelector('.sheet .setg');
