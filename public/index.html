@@ -1680,10 +1680,10 @@ function paydayCard() {
 function paySaveSheet() {
   const ps = B.paydaySave(S, TODAY);
   if (!ps) return toast('Nothing to put away right now. The card comes back on your next payday.', false);
-  const why = x => { if (x.debt) { const d = B.debtsOf(S).find(y => y.id === x.id); return d ? `You owe ${money(d.owe, { round: true })} at ${d.apr}%${d.months ? ` · debt-free in ${d.months} month${d.months === 1 ? '' : 's'}` : ''}` : ''; }
+  const why = x => { if (x.debt) { const d = B.debtsOf(S).find(y => y.id === x.id); return d ? `You owe ${money(d.owe, { round: true })} at ${d.apr}%${d.months ? ` · debt-free in ${d.months} month${d.months === 1 ? '' : 's'} (${(() => { const ym = B.ymOf(B.addDays(TODAY, Math.round(d.months * 30.44))); return monName(ym, 1) + ' ' + ym.slice(0, 4); })()})` : ''}` : ''; }
     const g = x.id && (S.goals || []).find(y => y.id === x.id); if (!g) return '';
     return `${money(B.goalSaved(S, g), { round: true })} of ${money(g.target, { round: true })}${g.by ? ', done by ' + monName(g.by, 1) + (g.by.slice(0, 4) !== TODAY.slice(0, 4) ? ' ' + g.by.slice(0, 4) : '') : ''}${x.follows ? ' · follows its account' : ''}`; };
-  sheet(`<h3>${ps.parts.some(x => x.debt) ? 'Debt first, then savings' : 'Pay yourself first'}</h3><p class="muted" style="margin:-6px 0 0">Your pay of ${money(ps.pay)} landed ${esc(longDate(ps.date))}. Move this to savings now, before it gets spent.</p>
+  sheet(`<h3>${ps.parts.some(x => x.debt) ? 'Debt first, then savings' : 'Pay yourself first'}</h3><p class="muted" style="margin:-6px 0 0">Your pay of ${money(ps.pay)} landed ${esc(longDate(ps.date))}. ${ps.parts.some(x => x.debt) ? 'Pay this now' : 'Move this to savings now'}, before it gets spent.</p>
   <div class="card loose">${ps.parts.map(x => `<div class="row noic"><span class="rt"><b>${esc(x.n)}</b><small>${esc(why(x))}</small></span><span class="amt">${money(x.amount, { round: true })}</span></div>`).join('')}
   <div class="row noic"><span class="rt"><b>Total to move</b>${ps.left != null ? `<small>Still ${money(ps.left, { round: true })} safe to spend until payday</small>` : ''}</span><span class="amt"><b>${money(ps.total, { round: true })}</b></span></div></div>
   <p class="small muted" style="margin:0">Pay it in your bank’s app (to the loan, and a transfer to savings), then tap I moved it. Budget it adds each amount to its goal${ps.parts.some(x => x.debt) ? ', and takes it off a loan you keep by hand' : ''}.</p>
