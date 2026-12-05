@@ -101,3 +101,11 @@ test('Activity fits a 320px and a 390px phone, and the category filter opens the
     }
   } finally { await browser.close(); }
 });
+
+test('details show whole: second lines wrap, chart words are readable, night arrows and bars can be seen', () => {
+  assert.match(css, /\.rt small\{display:block;font:500 14px\/20px var\(--body\);color:var\(--ink-muted\);white-space:normal/, 'no “…” on a row’s second line');
+  assert.doesNotMatch(PAGE, /font-size="9\.5"/, 'chart words were about 8px on a phone');
+  assert.doesNotMatch(PAGE, /background:var\(\$\{r\.ch > 0 \? '--bad' : '--good'\}\);color:#fff/, 'white on pale red was unreadable at night');
+  assert.doesNotMatch(PAGE, /fill="var\(--surface-200\)" stroke="var\(--surface-100\)"/, 'Home & bills bars vanished at night');
+  assert.match(PAGE, /f\.low\.date === TODAY \? `Never below/, 'a lowest point that is today reads as never below');
+});
