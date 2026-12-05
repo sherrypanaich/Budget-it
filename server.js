@@ -23,7 +23,7 @@ const dns = require('dns');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const STARTED = Date.now();
 
 // Optional settings file next to this one: KEY=value per line (see budget-it.env.example).
@@ -188,9 +188,9 @@ function viewFor(uid) {
 // ---------- changes the page (and the assistant) can make ----------
 // Sample data is made up, so its accounts are nobody else's business: `shared: true` would mean everyone here
 const ownSample = d => { const x = sample(d); for (const a of x.accounts) a.shared = []; return x; };
-const { OPS, num, text, bad } = require('./ops')(B, { today: () => today(), rid, sample: ownSample });
+const { OPS, num, text, bad, mergeTap } = require('./ops')(B, { today: () => today(), rid, sample: ownSample });
 function applyOp(uid, op, args = {}, inside) {
-  if ((op === 'txn.receipt' || op === 'txn.sent' || op === 'txn.share' || op === 'txn.inbox' || op === 'txn.inboxDone') && !inside) bad('Unknown change: ' + op);
+  if ((op === 'txn.receipt' || op === 'txn.sent' || op === 'txn.share' || op === 'txn.inbox' || op === 'txn.inboxDone' || op === 'tap.add') && !inside) bad('Unknown change: ' + op);
   if (op === 'undo') {
     const st = undo.get(uid) || []; const prev = st.pop();
     if (!prev) bad('Nothing to undo.');
@@ -258,7 +258,17 @@ function settleOldHistory() {
   }
   return n;
 }
-async function syncItem(itemId) {
+// One update at a time per bank. A webhook, the timer and a tap on Update can arrive together: each waits for the one
+// before it and then asks Plaid from where that one left off, so the same charges never come in twice side by side.
+// (Every charge is kept by Plaid's own id too, so even a repeated answer only updates what is already there.)
+const syncing = new Map();
+function syncItem(itemId) {
+  const run = (syncing.get(itemId) || Promise.resolve()).catch(() => {}).then(() => syncOnce(itemId));
+  syncing.set(itemId, run);
+  run.finally(() => { if (syncing.get(itemId) === run) syncing.delete(itemId); }).catch(() => {});
+  return run;
+}
+async function syncOnce(itemId) {
   const it = db.items[itemId]; if (!it) return { added: 0 };
   const s = stateOf(it.uid), token = plaid.open(it.token);
   // Disconnected (or a backup restored) while Plaid was answering: what it said is about a connection that's gone
@@ -311,6 +321,13 @@ async function syncItem(itemId) {
     // follows on a later one. Only charges from the two weeks before the bank was connected, or newer, wait in
     // "New from your bank". (A bank from before connections had a date keeps the old rule: its first update's last two weeks.)
     const freshFrom = freshSince(it);
+    // A pending charge that a phone tap was put together with, and that the bank now takes back (it posted under a new
+    // id): the tap goes back to waiting, so the posted charge below lands in it instead of beside it.
+    for (const x of r.removed) {
+      const t = byPlaid.get(x.transaction_id); if (!t || !t.tapped || !t.pending) continue;
+      byPlaid.delete(x.transaction_id); t.tap = { at: typeof t.tapped === 'number' ? t.tapped : Date.now(), acct: t.acct }; t.manual = true;
+      delete t.plaidId; delete t.pending; delete t.tapped;
+    }
     let added = 0;
     for (const p of [...r.added, ...r.modified]) {
       let old = byPlaid.get(p.transaction_id) || (p.pending_transaction_id && byPlaid.get(p.pending_transaction_id));
@@ -332,7 +349,10 @@ async function syncItem(itemId) {
         if ((old.split || old.sentTo) && Math.abs(now - was) >= 0.005) old.changed = { was: old.changed ? old.changed.was : was, now, ...(old.orig ? { cur: old.orig.cur } : {}) };
         byPlaid.set(p.transaction_id, old);
       } else {
-        const t = { id: rid('t'), ...fields, m, c: B.pickCat(s, m, B.plaidCat(p.personal_finance_category, m, a)), note: '', fresh: fields.date >= freshFrom };
+        const c = B.pickCat(s, m, B.plaidCat(p.personal_finance_category, m, a)), tap = B.tapFor(s, fields, m);
+        // A purchase tapped on the phone already waits for this: the bank's copy goes into it, never beside it
+        if (tap) { mergeTap(s, tap, { ...fields, m, c, id: '' }); byPlaid.set(p.transaction_id, tap); continue; }
+        const t = { id: rid('t'), ...fields, m, c, note: '', fresh: fields.date >= freshFrom };
         s.txns.push(t); byPlaid.set(p.transaction_id, t); added++;
       }
     }
@@ -359,6 +379,7 @@ async function syncItem(itemId) {
     if (added) s.seenNew = 0;
     saveDb();
     if (added) B.matchTransfers(s);
+    if (added) B.matchRefunds(s);   // money coming back that just arrived
     saveDb();
     // The update itself worked: a notification that can't be sent is no reason to show the bank as broken
     try { await nudge(it.uid, before); await headsUp(it.uid); } catch (e) { console.error(`Notifications after a bank update (${it.inst}):`, e.message); }
@@ -563,6 +584,8 @@ const splitGroupsFrom = txt => String(txt || '').split('\n').map(l => {
 let pushKeys = push.loadKeys(PUSH_KEYS_FILE);
 async function notify(uid, message, only) {   // only: one phone's endpoint
   let sent = 0, changed = false;
+  // Someone else is home (Home it says so): the phone's notification says what happened, not how much
+  if (await hideMoneyFor(uid)) message = { ...message, title: noAmounts(message.title), body: noAmounts(message.body) };
   for (const sub of [...(pushes.subs[uid] || [])]) {
     if (only && sub.endpoint !== only) continue;
     const r = await push.sendOne(pushKeys, sub, { url: '/', ...message }, PUSH_CONTACT);
@@ -621,11 +644,12 @@ async function billReminders() {
     if (!pushes.subs[uid]?.length || s.remindedOn === t) continue;
     s.remindedOn = t; saveDb();
     try {   // one budget that can't be worked out never keeps the others from their reminders
-      const due = B.billNudges(s, t); if (!due.length) continue;
+      const due = B.billNudges(s, t);
       const one = due[0], same = due.every(x => x.days === one.days);
-      await notify(uid, { title: due.length === 1 ? `${one.b.n} is due ${when(one.b, one.days)}` : same ? `${due.length} bills due ${when(one.b, one.days)}` : `${due.length} bills coming up`,
+      if (due.length) await notify(uid, { title: due.length === 1 ? `${one.b.n} is due ${when(one.b, one.days)}` : same ? `${due.length} bills due ${when(one.b, one.days)}` : `${due.length} bills coming up`,
         body: due.map(x => `${x.b.n} $${x.b.a.toFixed(2)}${same ? '' : ' ' + when(x.b, x.days)}`).join(', '), tag: 'bills' });
     } catch (e) { console.error('Bill reminders:', e.message); }
+    try { await moneyReminders(uid, s, t); } catch (e) { console.error('Reminders:', e.message); }
   }
 }
 
@@ -976,6 +1000,7 @@ function removeUser(id) {
   delete pushes.subs[id]; savePushes();
   for (const [iid, it] of Object.entries(db.items)) if (it.uid === id) { plaid.remove(plaid.open(it.token)).catch(() => {}); delete db.items[iid]; }
   if (db.splitit) delete db.splitit[id];
+  dropTapKey(id);
   for (const o of Object.values(db.people)) for (const a of o.accounts || []) if (Array.isArray(a.shared)) a.shared = a.shared.filter(x => x !== id);
   for (const k of Object.keys(friendDocs())) if (k.startsWith(`data/users/${id}/`) || k.endsWith('/friends/' + id)) delete db.friends[k];
   if (users.friendReqs) { for (const [k, r] of Object.entries(users.friendReqs)) if (r.from === id || r.to === id) delete users.friendReqs[k]; saveUsers(); }
@@ -1034,7 +1059,7 @@ const PUBLIC_FILES = new Set(['/manifest.webmanifest', '/sw.js', '/qr.js', '/ico
 
 // ---------- the assistant connector and accounts ----------
 // (a handed-over sign-in can't approve an assistant with one tap: the page asks for the name and password instead)
-const mcp = require('./mcp')({ DATA_DIR, users: () => users, findUser, checkLogin, tooManyTries, noteMiss, secure, B, sessionUid: req => (accounts.handedOver(req) ? null : sessionUid(req)), clientIp, clientKey,
+const mcp = require('./mcp')({ DATA_DIR, users: () => users, findUser, checkLogin, tooManyTries, noteMiss, secure, B, sessionUid: req => (accounts.handedOver(req) ? null : sessionUid(req)), clientIp, clientKey, internalIp,
   stateOf, applyOp, today, nameFor, plaidSync: uid => syncAll(uid), version: VERSION, moveToSplitIt, checkSplitInbox, splitItLinked: uid => !!db.splitit?.[uid],
   needsCode: uid => accounts.needsCode(uid), checkCode: (uid, code) => accounts.checkCode(uid, code) });
 // Friends (made by invite links, @tag requests and friend links) live in db.friends, keyed the way accounts.js
@@ -1093,6 +1118,135 @@ function diskWarning() {
 // For the owner: the budgets were put back from a safety copy at start (db.json was damaged), until they dismiss it.
 const recoveryNote = () => recovered && !recovered.dismissed ? { from: recovered.from, copyAt: recovered.copyAt, at: recovered.at, damaged: recovered.damaged } : null;
 
+// ---------- exchange rates ----------
+// Today's rates for the currencies a person's accounts use. A CAD home uses the Bank of Canada (free, no key); other
+// homes the European Central Bank's daily rates (frankfurter.app). -> { msg } or { error }
+async function refreshRates(uid) {
+  const s = stateOf(uid), home = B.homeCur(s);
+  const want = [...new Set([...(s.accounts || []).filter(a => !a.other && a.cur).map(a => a.cur), ...Object.keys(s.rates || {})])].filter(c => c !== home);
+  if (!want.length) return { msg: `All your accounts are in ${home}.`, none: true };
+  let got = [], day;
+  if (home !== 'CAD') {
+    let rates;
+    try {
+      const r = await fetch((process.env.FX_URL || 'https://api.frankfurter.app') + `/latest?from=${home}&to=${want.join(',')}`, { signal: AbortSignal.timeout(10000) });
+      if (!r.ok) throw new Error(r.status); const j = await r.json(); rates = j.rates || {}; day = j.date;
+    } catch { return { error: `Couldn’t get today’s rates for ${home}. Try again later, or enter the rate yourself.` }; }
+    // it answers "1 home = r other"; we keep "1 other = x home"
+    got = want.filter(c => +rates[c] > 0);
+    for (const c of got) applyOp(uid, 'money.rate', { cur: c, rate: +(1 / +rates[c]).toFixed(6) }, true);
+  } else {
+    let obs;
+    try {
+      const r = await fetch((process.env.BOC_URL || 'https://www.bankofcanada.ca/valet') + '/observations/' + want.map(c => 'FX' + c + 'CAD').join(',') + '/json?recent=1', { signal: AbortSignal.timeout(10000) });
+      if (!r.ok) throw new Error(r.status); obs = ((await r.json()).observations || [])[0] || {};
+    } catch { return { error: 'Couldn’t reach the Bank of Canada. Try again later, or enter the rate yourself.' }; }
+    got = want.filter(c => +(obs['FX' + c + 'CAD'] || {}).v > 0); day = obs.d;
+    for (const c of got) applyOp(uid, 'money.rate', { cur: c, rate: +obs['FX' + c + 'CAD'].v }, true);
+  }
+  const st = stateOf(uid); st.ratesOn = { day: day || today(), at: Date.now(), got }; saveDb();
+  const miss = want.filter(c => !got.includes(c));
+  return { msg: (got.length ? `Updated ${got.join(', ')} (${day || 'today'})` : 'No rates came back') + (miss.length ? `. Enter ${miss.join(', ')} yourself.` : '') };
+}
+// Every morning after 7: today's rates for everyone with an account in another currency, unless they turned it off.
+// The Bank of Canada publishes once a business day, so a weekend morning just gets Friday's again.
+// The evening's other reminders: a card payment due (as many days ahead as bills), a return's last days, and money
+// that should have come back by now. Each one once.
+async function moneyReminders(uid, s, t) {
+  B.useCats(s);
+  const ahead = B.remindDays(s), sent = new Set(s.alerted || []), fresh = [];
+  const when = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+  for (const c of B.cardCycles(s, t)) if (c.left >= 0.5 && !c.late && (c.payNext.days === ahead || c.payNext.days === 1))
+    fresh.push({ key: `card:${c.id}:${c.lastDue}:${c.payNext.days}`, title: `Pay ${c.name} ${when(c.payNext.days)}`, body: `$${c.left.toFixed(2)} left on the statement, due ${c.lastDue}. Pay it in full to skip the interest.`, tag: 'card-' + c.id });
+  for (const r of B.returnsDue(s, t)) if (r.days === B.RETURN_WARN || r.days === 0)
+    fresh.push({ key: `return:${r.id}:${r.days}`, title: r.days ? `Last day to return ${r.m} is ${new Date(r.by + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' })}` : `Last day to return ${r.m}`, body: `$${r.a.toFixed(2)}${r.receipt ? ', receipt in Budget it' : ''}.`, tag: 'return-' + r.id });
+  for (const r of B.refundsWaiting(s, t)) if (r.late)
+    fresh.push({ key: `refund:${r.id}`, title: `No money back yet from ${r.m}`, body: `$${r.a.toFixed(2)} was coming back. It’s been ${r.days} days.`, tag: 'refund-' + r.id });
+  const todo = fresh.filter(x => !sent.has(x.key)); if (!todo.length) return;
+  s.alerted = [...sent, ...todo.map(x => x.key)].slice(-300); saveDb();
+  for (const x of todo) await notify(uid, { title: x.title, body: x.body, tag: x.tag, url: '/' });
+}
+// On the 1st, in the morning: how last month went, in one notification.
+async function monthlyRecap() {
+  const now = new Date(); if (now.getDate() !== 1 || now.getHours() < 9) return;
+  const last = B.prevYm(B.ymOf(today()));
+  for (const [uid, s] of Object.entries(db.people)) {
+    if (!pushes.subs[uid]?.length || s.recapOff || s.recapFor === last || !s.txns?.length) continue;
+    s.recapFor = last; saveDb();
+    try {
+      B.useCats(s);
+      const r = B.recap(s, last); if (!r.spent && !r.earned) continue;
+      const mon = new Date(last + '-15T12:00:00').toLocaleDateString('en-CA', { month: 'long' }), f = v => '$' + Math.round(Math.abs(v)).toLocaleString('en-CA');
+      await notify(uid, { title: `${mon}: ${f(r.earned)} in, ${f(r.spent)} out`, tag: 'recap', url: '/?go=reports',
+        body: ([r.kept >= 0 ? `You kept ${f(r.kept)}.` : `${f(r.kept)} more out than in.`, r.top ? `Most went to ${r.top.name} (${f(r.top.spent)}).` : '', r.vsLast !== null && Math.abs(r.vsLast) >= 25 ? `${f(r.vsLast)} ${r.vsLast < 0 ? 'less' : 'more'} than the month before.` : ''].filter(Boolean).join(' ')) });
+    } catch (e) { console.error('Monthly recap:', e.message); }
+  }
+}
+const rateTries = new Map();
+async function dailyRates() {
+  if (new Date().getHours() < 7) return;
+  const t = today();
+  for (const [uid, s] of Object.entries(db.people)) {
+    if (!users.users[uid] || s.autoRates === false || s.ratesTried === t || Date.now() - (rateTries.get(uid) || 0) < 2 * 3600e3) continue;
+    if (!(s.accounts || []).some(a => !a.other && a.cur && a.cur !== B.homeCur(s))) continue;
+    rateTries.set(uid, Date.now());   // not reachable: tried again in two hours, not every few minutes
+    try { const r = await refreshRates(uid); if (r.error) console.error('Daily rates:', r.error); else { s.ratesTried = t; saveDb(); changed(householdOf(uid)); } }
+    catch (e) { console.error('Daily rates:', e.message); }
+  }
+}
+
+// ---------- home and away (presence.js) ----------
+// Settings per person: users.users[uid].lock = { on, pin: { salt, hash } } and db.homeit[uid] = { key (sealed) }.
+// A sign-in that typed the PIN stays open for UNLOCK_HOURS (kept in memory: a restart asks again).
+const HOME_IT_URL = (() => { try { const u = new URL(process.env.HOME_IT_URL || ''); return /^https?:$/.test(u.protocol) ? u.origin : ''; } catch { return ''; } })();
+async function homeItCall(url, key, tool, args) {
+  const r = await fetch(url + '/mcp', { redirect: 'error', method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: 'Bearer ' + key },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } }), signal: AbortSignal.timeout(6000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error || j.result?.isError) throw new Error(j.result?.content?.[0]?.text || j.error?.message || 'Home it didn’t answer.');
+  return j.result;
+}
+const presence = require('./presence')({ internalIp, homeItUrl: HOME_IT_URL, homeIps: process.env.HOME_IPS || '', learn: !/^off$/i.test(process.env.HOME_IP_CHECK || ''), call: homeItCall });
+const UNLOCK_HOURS = 12, unlocked = new Map();
+const homeItKey = uid => { const c = db.homeit?.[uid]; try { return c && HOME_IT_URL ? plaid.open(c.key) : null; } catch { return null; } };
+const lockOf = uid => users.users[uid]?.lock || null;
+const sessKey = req => sha(cookies(req).bi || '');
+async function lockState(req, uid) {
+  const l = lockOf(uid), key = homeItKey(uid);
+  if (!(l && l.on) && !key) return { on: false, home: true, hideMoney: false };
+  const st = await presence.status(uid, clientIp(req), key);
+  const open = (unlocked.get(sessKey(req)) || 0) > Date.now();
+  // The PIN is asked only when the lock is on; Home it's "hide money" works on its own
+  return { on: !!(l && l.on), ...st, locked: !!(l && l.on) && !st.home && !open };
+}
+async function hideMoneyFor(uid) {
+  const key = homeItKey(uid); if (!key) return false;
+  try { return (await presence.status(uid, null, key)).hideMoney; } catch { return false; }
+}
+const noAmounts = v => typeof v === 'string' ? v.replace(/-?(CA)?\$\s?\d[\d,]*(\.\d+)?/g, '$…') : v;
+
+// ---------- the Apple Pay shortcut's key ----------
+// One key per person, kept hashed in db.tapKeys. It only adds tapped purchases (/api/tap); a new one replaces the old.
+const sha = v => crypto.createHash('sha256').update(String(v)).digest('hex');
+function tapKeyOwner(req) {
+  const mm = /^Bearer\s+(\S+)/i.exec(req.headers.authorization || ''); if (!mm) return null;
+  const rec = (db.tapKeys || {})[sha(mm[1])]; if (!rec || !users.users[rec.uid]) return null;
+  if (Date.now() - (rec.used || 0) > 3600e3) { rec.used = Date.now(); saveDb(); }
+  return rec.uid;
+}
+function makeTapKey(uid) {
+  db.tapKeys = Object.fromEntries(Object.entries(db.tapKeys || {}).filter(([, r]) => r.uid !== uid));
+  const k = 'bit_' + crypto.randomBytes(24).toString('base64url');
+  db.tapKeys[sha(k)] = { uid, at: Date.now() }; saveDb();
+  return k;
+}
+const tapKeyOf = uid => Object.values(db.tapKeys || {}).find(r => r.uid === uid) || null;
+const dropTapKey = uid => { const n = Object.keys(db.tapKeys || {}).length; db.tapKeys = Object.fromEntries(Object.entries(db.tapKeys || {}).filter(([, r]) => r.uid !== uid)); if (Object.keys(db.tapKeys).length !== n) saveDb(); };
+const tapTimes = new Map();
+const tooManyTaps = uid => { const now = Date.now(), l = (tapTimes.get(uid) || []).filter(t => now - t < 3600e3); l.push(now); tapTimes.set(uid, l); return l.length > 40; };
+// What Wallet hands the shortcut: "$12.50", "CA$1,234.56", "12,50 $" or a number
+const tapAmount = v => { if (typeof v === 'number') return v; const x = String(v ?? '').replace(/[^\d.,-]/g, ''); return /,\d{2}$/.test(x) && !/\./.test(x) ? x.replace(/\./g, '').replace(',', '.') : x.replace(/,/g, ''); };
+
 async function handle(req, res) {
   // Laptop commands (node server.js set-password NAME ...) reach the running app here. Only from this computer,
   // never through a tunnel or proxy, and only with the secret from data/server.lock.
@@ -1114,6 +1268,18 @@ async function handle(req, res) {
     if (msg && typeof msg === 'object') plaidHook(msg);
     return send(res, 200, { ok: true });
   }
+  // A purchase tapped with Apple Pay, sent by the iPhone shortcut (Settings, Catch Apple Pay purchases). It signs in
+  // with its own key, which can do nothing else: add a purchase that waits for the bank.
+  if (p === '/api/tap') {
+    if (m !== 'POST') return send(res, 405, { error: 'POST only' });
+    const who = tapKeyOwner(req); if (!who) return send(res, 401, { error: 'That key doesn’t work any more. Make a new one in Budget it: Settings, Catch Apple Pay purchases.' });
+    if (tooManyTaps(who)) return send(res, 429, { error: 'Too many purchases in an hour. Try again later.' });
+    const b = await readBody(req, 8e3);
+    const r = applyOp(who, 'tap.add', { amount: tapAmount(b.amount), m: b.merchant || b.name, card: b.card }, true);
+    const s = stateOf(who), id = s.lastTap; delete s.lastTap;
+    durable(); changed(householdOf(who));
+    return send(res, 200, { ok: true, msg: r.msg, id, open: (process.env.PUBLIC_URL || '').replace(/\/$/, '') + '/?txn=' + encodeURIComponent(id || '') });
+  }
   if (p.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(m) && otherSite(req)) return send(res, 403, { error: 'That came from another website, so Budget it didn’t do it. Open Budget it itself and try again.' });
   const uid = sessionUid(req);
   if (uid && !p.startsWith('/auth/')) keepSession(req, res);
@@ -1121,7 +1287,7 @@ async function handle(req, res) {
   if (PUBLIC_FILES.has(p)) return file(res, p.slice(1), null, /^\/(sw|qr)\.js$|webmanifest$/.test(p) ? 'no-cache' : 'public, max-age=86400');
   // The Budget iT fonts, kept here rather than fetched from Google
   if (/^\/ds\/fonts\/[A-Za-z-]+\.woff2$/.test(p)) return file(res, p.slice(1), null, 'public, max-age=2592000, immutable');
-  if (p === '/budget.js' || p === '/sample.js' || p === '/ops.js') return file(res, p.slice(1), null, 'no-cache', __dirname);
+  if (p === '/budget.js' || p === '/sample.js' || p === '/ops.js' || p === '/routines.js') return file(res, p.slice(1), null, 'no-cache', __dirname);
   // Opening Budget it from Home it already signed in (links.js). Home it holds a linked-apps key (mcp-key NAME --apps)
   // and asks for a one-time address; that address signs this browser in once, within a minute.
   if (p === '/api/handoff' && m === 'POST') {
@@ -1160,6 +1326,53 @@ async function handle(req, res) {
   }
   const me = users.users[uid];
   if (!me.lastSeen || Date.now() - me.lastSeen > 3600e3) { me.lastSeen = Date.now(); saveUsers(); }
+  // ---------- home and away ----------
+  if (p === '/api/lock' && m === 'GET') {
+    const st = await lockState(req, uid), l = lockOf(uid);
+    return send(res, 200, { on: !!l?.on, hasPin: !!l?.pin, homeIt: !!db.homeit?.[uid], canHomeIt: !!HOME_IT_URL, level: st.level || null, source: st.source || null, home: !!st.home, network: !!st.network, hideMoney: !!st.hideMoney, partner: st.partner || '', locked: !!st.locked, hours: UNLOCK_HOURS });
+  }
+  if (p === '/api/lock/unlock' && m === 'POST') {
+    const { pin } = await readBody(req, 4e3), k = 'pin:' + uid;
+    if (recent(k) >= 5) return send(res, 429, { error: 'Too many wrong PINs. Wait 15 minutes, or sign out and sign in with your password.' });
+    let ok = false;
+    const key = homeItKey(uid), l = lockOf(uid);
+    if (key) { try { const r = await presence.checkPin(key, pin); ok = r.ok; if (!ok && r.wait) return send(res, 429, { error: `Too many wrong PINs. Wait ${r.wait} minutes.` }); } catch { ok = false; } }
+    if (!ok && l?.pin) ok = presence.pinOk(l.pin, pin);
+    if (!ok) { bump(k); return send(res, 401, { error: recent(k) >= 5 ? 'Too many wrong PINs. Wait 15 minutes.' : 'That PIN isn’t right.' }); }
+    misses.delete(k); unlocked.set(sessKey(req), Date.now() + UNLOCK_HOURS * 3600e3);
+    for (const [x, until] of unlocked) if (until < Date.now()) unlocked.delete(x);
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/lock/set' && m === 'POST') {
+    if (accounts.handedOver(req)) return send(res, 403, { error: accounts.handedMsg, need: 'signin' });
+    const { on, pin, old } = await readBody(req, 4e3), l = lockOf(uid) || {};
+    // Changing it needs the PIN you have now (or your password), so a phone left open can't turn it off
+    if (l.pin && (pin !== undefined || on === false)) {
+      const k = 'pin:' + uid; if (recent(k) >= 5) return send(res, 429, { error: 'Too many wrong PINs. Wait 15 minutes.' });
+      if (!presence.pinOk(l.pin, old) && !checkPw(String(old || ''), me)) { bump(k); return send(res, 401, { error: 'Type your PIN now (or your password) to change it.' }); }
+    }
+    if (pin !== undefined && pin !== null && pin !== '') { if (!presence.goodPin(pin)) return send(res, 400, { error: 'A PIN is 4 to 8 digits.' }); l.pin = presence.hashPin(pin); }
+    if (on !== undefined) { if (on && !l.pin && !homeItKey(uid)) return send(res, 400, { error: 'Pick a PIN first.' }); l.on = !!on; }
+    me.lock = l; saveUsers();
+    unlocked.set(sessKey(req), Date.now() + UNLOCK_HOURS * 3600e3);   // the phone that set it isn't locked out right away
+    return send(res, 200, { ok: true, msg: l.on ? 'Away from home, Budget it asks for your PIN' : 'Budget it opens without a PIN' });
+  }
+  if (p === '/api/homeit/connect' && m === 'POST') {
+    if (accounts.handedOver(req)) return send(res, 403, { error: accounts.handedMsg, need: 'signin' });
+    const { key } = await readBody(req, 4e3);
+    if (!key) { if (db.homeit) delete db.homeit[uid]; presence.forget(uid); saveDb(); return send(res, 200, { ok: true, msg: 'Home it disconnected' }); }
+    if (!HOME_IT_URL) return send(res, 400, { error: 'Add HOME_IT_URL to budget-it.env first (where Home it runs), then restart.' });
+    if (!/^[A-Za-z0-9_\-.]{20,200}$/.test(String(key))) return send(res, 400, { error: 'Paste the key Home it gave you.' });
+    try { await homeItCall(HOME_IT_URL, String(key), 'who_is_home', {}); } catch (e) { return send(res, 400, { error: 'Home it didn’t accept that: ' + e.message }); }
+    db.homeit = db.homeit || {}; db.homeit[uid] = { key: plaid.seal(String(key)), at: Date.now() }; presence.forget(uid); saveDb();
+    return send(res, 200, { ok: true, msg: 'Connected to Home it' });
+  }
+  // Away from home with the lock on: nothing else answers until the PIN is typed (the page shows the PIN pad)
+  if (p.startsWith('/api/') && p !== '/api/push/key') {
+    const ls = await lockState(req, uid);
+    if (ls.locked) return send(res, 423, { locked: true, error: 'Type your PIN to open Budget it.', level: ls.level, source: ls.source });
+    req.privacy = ls.hideMoney ? { hide: true, partner: ls.partner || '' } : null;
+  }
   // A sign-in handed over by another app can use Budget it, but not run it, delete the account or hand out keys (accounts.js)
   if ((p.startsWith('/api/admin/') || p === '/api/me/delete' || (p.startsWith('/api/assistants/') && m !== 'GET')) && accounts.handedOver(req))
     return send(res, 403, { error: accounts.handedMsg, need: 'signin' });
@@ -1167,7 +1380,7 @@ async function handle(req, res) {
   // Where a bank's own app or site sends people back after they approve the connection (needs PLAID_REDIRECT_URI).
   // The page itself picks the connection up again; nothing from the address is kept on the laptop.
   if (p === '/plaid/return' && m === 'GET') { res.writeHead(302, { Location: '/?bank=back' + (url.search ? '&' + url.search.slice(1) : ''), 'Cache-Control': 'no-store' }); return res.end(); }
-  if (p === '/api/state' && m === 'GET') { checkSplitInbox(uid).catch(() => {}); return send(res, 200, viewFor(uid)); }
+  if (p === '/api/state' && m === 'GET') { checkSplitInbox(uid).catch(() => {}); return send(res, 200, { ...viewFor(uid), privacy: req.privacy || null }); }
   // The "Your apps" button: where Split it and Home it are, and opening one of them (links.js).
   // Split it opens already signed in when it's linked with a key for your other apps (`node server.js link-split NAME`).
   if (p === '/apps.js' && m === 'GET') return file(res, 'apps.js', null, 'no-cache');
@@ -1370,35 +1583,10 @@ async function handle(req, res) {
   }
   // Today's exchange rates from the Bank of Canada (free, no key). Only for a CAD home, which is what it publishes.
   if (p === '/api/rates/today' && m === 'POST') {
-    const s = stateOf(uid);
-    const home = B.homeCur(s);
-    const want = [...new Set([...(s.accounts || []).filter(a => !a.other && a.cur).map(a => a.cur), ...Object.keys(s.rates || {})])].filter(c => c !== home);
-    if (home !== 'CAD') {   // other home currencies: the European Central Bank's daily rates (frankfurter.app, free, no key)
-      const others = want.filter(c => c !== home);
-      if (!others.length) return send(res, 200, { ok: true, msg: `All your accounts are in ${home}.`, ...viewFor(uid) });
-      let rates, day;
-      try {
-        const r = await fetch((process.env.FX_URL || 'https://api.frankfurter.app') + `/latest?from=${home}&to=${others.join(',')}`, { signal: AbortSignal.timeout(10000) });
-        if (!r.ok) throw new Error(r.status); const j = await r.json(); rates = j.rates || {}; day = j.date;
-      } catch { return send(res, 502, { error: `Couldn’t get today’s rates for ${home}. Try again later, or enter the rate yourself.` }); }
-      // it answers "1 home = r other"; we keep "1 other = x home"
-      const got = others.filter(c => +rates[c] > 0);
-      for (const c of got) applyOp(uid, 'money.rate', { cur: c, rate: +(1 / +rates[c]).toFixed(6) }, true);
-      changed(householdOf(uid));
-      const miss = others.filter(c => !got.includes(c));
-      return send(res, 200, { ok: true, msg: (got.length ? `Updated ${got.join(', ')} (${day || 'today'})` : 'No rates came back') + (miss.length ? `. Enter ${miss.join(', ')} yourself.` : ''), ...viewFor(uid) });
-    }
-    if (!want.length) return send(res, 200, { ok: true, msg: 'All your accounts are in CAD.', ...viewFor(uid) });
-    let obs;
-    try {
-      const r = await fetch((process.env.BOC_URL || 'https://www.bankofcanada.ca/valet') + '/observations/' + want.map(c => 'FX' + c + 'CAD').join(',') + '/json?recent=1', { signal: AbortSignal.timeout(10000) });
-      if (!r.ok) throw new Error(r.status); obs = ((await r.json()).observations || [])[0] || {};
-    } catch { return send(res, 502, { error: 'Couldn’t reach the Bank of Canada. Try again later, or enter the rate yourself.' }); }
-    const got = want.filter(c => +(obs['FX' + c + 'CAD'] || {}).v > 0);
-    for (const c of got) applyOp(uid, 'money.rate', { cur: c, rate: +obs['FX' + c + 'CAD'].v }, true);
+    const r = await refreshRates(uid);
+    if (r.error) return send(res, 502, { error: r.error });
     changed(householdOf(uid));
-    const miss = want.filter(c => !got.includes(c));
-    return send(res, 200, { ok: true, msg: (got.length ? `Updated ${got.join(', ')} (${obs.d || 'today'})` : 'No rates came back') + (miss.length ? `. Enter ${miss.join(', ')} yourself.` : ''), ...viewFor(uid) });
+    return send(res, 200, { ok: true, msg: r.msg, ...viewFor(uid) });
   }
   if (p === '/api/events' && m === 'GET') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
@@ -1459,6 +1647,12 @@ async function handle(req, res) {
     return send(res, 200, { ok: true });
   }
   // ---------- your own AI assistants: the link, keys you make, and disconnecting them (see mcp.js) ----------
+  if (p === '/api/tap/key' && m === 'GET') { const k = tapKeyOf(uid); return send(res, 200, { has: !!k, at: k?.at || null, used: k?.used || null, url: (process.env.PUBLIC_URL || mcp.address(req).replace(/\/mcp$/, '')).replace(/\/$/, '') + '/api/tap' }); }
+  if (p === '/api/tap/key' && m === 'POST') {
+    if (accounts.handedOver(req)) return send(res, 403, { error: accounts.handedMsg, need: 'signin' });
+    return send(res, 200, { key: makeTapKey(uid), url: (process.env.PUBLIC_URL || mcp.address(req).replace(/\/mcp$/, '')).replace(/\/$/, '') + '/api/tap' });
+  }
+  if (p === '/api/tap/key/remove' && m === 'POST') { dropTapKey(uid); return send(res, 200, { ok: true, msg: 'The shortcut’s key is removed. Taps stop coming in.' }); }
   if (p === '/api/assistants' && m === 'GET') return send(res, 200, { url: mcp.address(req), list: mcp.mine(uid), idleDays: mcp.idleDays });
   if (p === '/api/assistants/key' && m === 'POST') {
     const { name, readOnly } = await readBody(req);
@@ -1613,6 +1807,9 @@ if (require.main === module) {
     setInterval(() => { for (const uid of Object.keys(db.splitit || {})) checkSplitInbox(uid).catch(e => console.error('Split it to-split check:', e.message)); }, 10 * 60e3);
     setInterval(() => billReminders().catch(e => console.error('Bill reminders:', e.message)), 15 * 60e3);
     setInterval(() => weeklyCheckIn().catch(e => console.error('Weekly check-in:', e.message)), 15 * 60e3);
+    setInterval(() => monthlyRecap().catch(e => console.error('Monthly recap:', e.message)), 15 * 60e3);
+    setInterval(() => dailyRates().catch(e => console.error('Daily rates:', e.message)), 15 * 60e3);
+    setTimeout(() => dailyRates().catch(e => console.error('Daily rates:', e.message)), 60e3).unref?.();
     if (plaid.configured && plaid.webhook) pointBanksAtWebhook().catch(e => console.error('Bank webhook:', e.message));
     if (plaid.configured) setInterval(() => syncAll().then(r => r.errors.length && console.error('Bank sync:', r.errors.join(' '))).catch(e => console.error('Bank sync:', e.message)), SYNC_HOURS * 3600e3);
     // The timer above starts over with every restart, so an update or a laptop that was off could push the next bank

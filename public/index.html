@@ -137,6 +137,7 @@ button.row:active{background:var(--surface-200)}
 .date.late{background:var(--alert-soft);color:var(--alert-ink)}.date.late i{color:var(--alert-ink)}
 .date.paid{background:var(--cool-soft);color:var(--cool-ink)}.date.paid i{color:var(--cool-ink)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.two>*{min-width:0}
 .payoff{margin-top:16px}
 .payoff .f{margin-top:8px}
 .tic.rank{font:600 17px/1 var(--display);color:var(--ink)}
@@ -240,6 +241,7 @@ nav.tabs .add svg{width:28px;height:28px}
 @keyframes up{from{transform:translateY(48px);opacity:.3}}
 @keyframes pop{from{transform:translate(-50%,-48%) scale(.98);opacity:.4}}
 label.f{display:flex;flex-direction:column;gap:8px;font:600 17px/22px var(--body)}
+label.f[hidden]{display:none}
 .inp{border:2px solid var(--line-strong);border-radius:16px;min-height:56px;padding:12px 16px;background:var(--surface-000);color:var(--ink);font:400 17px/24px var(--body);min-width:0;width:100%}
 .inp::placeholder{color:var(--ink-muted);opacity:1}
 .amtin{display:flex;align-items:center;justify-content:center;gap:8px;min-height:96px;border:2px solid var(--line-strong);border-radius:24px;background:var(--surface-000);padding:12px 16px}
@@ -367,6 +369,7 @@ nav.tabs .brand,.addlbl,nav.tabs .railonly{display:none}
 <script src="budget.js"></script>
 <script src="ops.js"></script>
 <script src="sample.js"></script>
+<script src="routines.js"></script>
 <script src="apps.js" defer></script>
 <script>
 'use strict';
@@ -429,12 +432,16 @@ async function boot() {
   let swCopy = null;
   try {
     if (window.BI_PREVIEW) throw new Error('preview');
-    const r = await fetch('/api/state', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    // a laptop that answers but never finishes must not leave the phone on "Opening your budget" for good
+    const r = await fetch('/api/state', { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined });
     if (r.status === 401) { try { localStorage.removeItem('bi-view'); } catch {} try { navigator.serviceWorker?.controller?.postMessage('clear-data'); } catch {} location.href = /(?:^#|&)add=/.test(location.hash) ? '/login?next=' + encodeURIComponent('/' + location.hash) : '/login'; return; }   // a friend link waits through signing in
+    if (r.status === 423) { LAPTOP = true; return pinScreen(await r.json().catch(() => ({}))); }   // away from home: the PIN first
     if (!r.ok || !/json/.test(r.headers.get('content-type') || '')) throw new Error('no laptop');
     // the service worker's copy, from when the laptop last answered: the one saved here can be newer (changes made offline)
     if (r.headers.get('X-From-Cache')) { swCopy = await r.json().catch(() => null); throw new Error('offline'); }
     LAPTOP = true; setView(await r.json());
+    // Someone else is home (Home it says so): amounts start blurred on this visit; the eye shows them
+    if (VIEW.privacy && VIEW.privacy.hide && !sessionStorage.getItem('bi-shown')) PRIVATE = true;
     store.set('bi-view', VIEW);
     live(); flushQueue();
     history.replaceState({ bi: 'page', tab: 'home', sub: null }, '');
@@ -476,7 +483,7 @@ async function cloudBoot() {
   if (!st) { document.getElementById('view').innerHTML = `<div class="empty" style="margin-top:30vh;flex-direction:column;text-align:center"><span><strong>Couldn’t open your budget</strong>Check your connection, then try again.</span><div class="btns" style="justify-content:center"><button class="btn primary" type="button" onclick="location.reload()">Try again</button></div></div>`; return true; }
   CLOUD = true; TODAY = B.ymd(new Date());
   DEMO_OPS = window.makeBudgetOps(B, { today: () => TODAY, rid: p => p + Math.random().toString(16).slice(2, 10), sample: window.budgetSample });
-  setView({ me: { id: uid, name: name.split(' ')[0] || 'there', owner: true }, today: TODAY, version: '1.4.0', plaid: { configured: false, env: 'sandbox' }, items: [], cloud: true, state: st });
+  setView({ me: { id: uid, name: name.split(' ')[0] || 'there', owner: true }, today: TODAY, version: '1.5.0', plaid: { configured: false, env: 'sandbox' }, items: [], cloud: true, state: st });
   if (B.noteWorth(S, TODAY)) cloudSave();
   // Open on a second device too: when the other one saves, this one catches up.
   CCOL.doc('state').onSnapshot(sn => {
@@ -539,7 +546,7 @@ function demoBoot() {
   TODAY = B.ymd(new Date());
   let st = store.get('bi-demo-v1');
   if (!st || st.day !== TODAY) st = { day: TODAY, state: { hiddenBills: [], seenNew: 0, ...window.budgetSample(TODAY) } };
-  setView({ me: { id: 'demo', name: 'Sherry', owner: true }, today: TODAY, version: '1.4.0', plaid: { configured: false, env: 'sandbox' }, items: [], demo: true, state: st.state });
+  setView({ me: { id: 'demo', name: 'Sherry', owner: true }, today: TODAY, version: '1.5.0', plaid: { configured: false, env: 'sandbox' }, items: [], demo: true, state: st.state });
 }
 async function api(op, args, quiet) {
   if (!LAPTOP) {
@@ -631,6 +638,7 @@ async function post(url, body, quiet, op, canQueue) {
   catch { if (canQueue) return 'offline'; toast('Couldn’t reach the laptop. Check your connection and try again.', false); return false; }
   if (unreachable(r)) { if (canQueue) return 'offline'; toast('Couldn’t reach the laptop. It might be off or asleep. Try again in a bit.', false); return false; }
   if (r.status === 401) { location.href = '/login'; return false; }
+  if (r.status === 423) { location.reload(); return false; }   // the PIN is asked again
   if (!r.ok) { toast(j.error || 'That didn’t work. Try again.', false); return false; }
   if (j.state) { setView(j); store.set('bi-view', VIEW); }
   afterChange(j.msg, op, quiet); return j;
@@ -668,7 +676,7 @@ const months = () => { const first = S.txns.reduce((m, t) => t.date < m ? t.date
 function txnRow(t) {
   const a = acct(t.acct);
   const on = selecting && picked.has(t.id);
-  return `<button class="row${t.hidden ? ' off' : ''}${on ? ' picked' : ''}" type="button" data-txn="${esc(t.id)}" ${selecting ? `aria-pressed="${on}"` : ''}>${selecting && !t.other ? `<span class="tic pick">${on ? svg('plus', '') : ''}</span>` : tic(t.c)}<span class="rt"><b>${esc(t.m)}${t.fresh ? '<span class="newdot" title="New"></span>' : ''}</b><small>${t.hidden ? 'Not counted · ' : ''}${esc(B.catName(t.c))}${t.pair ? ' (matched)' : ''} · ${t.pending ? 'Pending · ' : ''}${esc(a.name)}${t.other ? ' · ' + esc(a.owner) : ''}${t.split ? ' · Split' : ''}${t.sentTo ? ' · In Split it' : ''}${t.receipt ? ' · Receipt' : ''}${(t.tags || []).map(x => ' · #' + esc(x)).join('')}${t.note ? ' · ' + esc(t.note) : ''}</small></span><span class="amt ${t.a > 0 ? 'in' : ''}">${t.a > 0 ? '+' : ''}${money(t.a, { abs: t.a > 0 })}</span></button>`;
+  return `<button class="row${t.hidden ? ' off' : ''}${on ? ' picked' : ''}" type="button" data-txn="${esc(t.id)}" ${selecting ? `aria-pressed="${on}"` : ''}>${selecting && !t.other ? `<span class="tic pick">${on ? svg('plus', '') : ''}</span>` : tic(t.c)}<span class="rt"><b>${esc(t.m)}${t.fresh ? '<span class="newdot" title="New"></span>' : ''}</b><small>${t.hidden ? 'Not counted · ' : ''}${esc(B.catName(t.c))}${t.pair ? ' (matched)' : ''} · ${t.tap ? 'Waiting for the bank · ' : t.pending ? 'Pending · ' : ''}${t.tap ? (t.tap.card ? esc(t.tap.card) : 'Apple Pay') : esc(a.name)}${t.other ? ' · ' + esc(a.owner) : ''}${t.split ? ' · Split' : ''}${t.sentTo ? ' · In Split it' : ''}${t.receipt ? ' · Receipt' : ''}${t.refund && !t.refund.off ? (t.refund.got ? ' · Money back' : ' · Money coming back') : ''}${t.returnBy && !t.returned && t.returnBy >= TODAY ? ' · Return by ' + esc(monName(B.ymOf(t.returnBy))) + ' ' + +t.returnBy.slice(8) : ''}${t.refundOf ? ' · Refund' : ''}${(t.tags || []).map(x => ' · #' + esc(x)).join('')}${t.note ? ' · ' + esc(t.note) : ''}</small></span><span class="amt ${t.a > 0 ? 'in' : ''}">${t.a > 0 ? '+' : ''}${money(t.a, { abs: t.a > 0 })}</span></button>`;
 }
 const whenLabel = b => b.late ? 'Late?' : b.days === 0 ? 'Today' : b.days === 1 ? 'Tomorrow' : `In ${b.days} days`;
 const sec = (t, right = '') => `<div class="sec-h"><h2>${t}</h2>${right}</div>`;
@@ -726,6 +734,8 @@ function home() {
   for (const t of mineTx().filter(x => x.changed)) needs.push(`<button class="needs" type="button" data-txn="${esc(t.id)}">${ni('swap')}<span><b>${esc(t.m)} changed from ${changedAmt(t, 'was')} to ${changedAmt(t, 'now')} after you split it</b><small>Check the split</small></span>${chev}</button>`);
   watch.forEach(x => needs.push(`<button class="needs" type="button" data-bud="${x.cat}">${ni(iconOf(x.cat), x.state !== 'over')}<span><b>${esc(x.name)} is ${x.state === 'over' ? 'over by ' + money(-x.left, { round: true }) : Math.round(x.spent / x.limit * 100) + '% used'}</b><small>${x.state === 'over' ? 'Move money from another budget, or raise it' : money(x.left) + ' left for ' + daysLeft + ' days'}</small></span>${chev}</button>`));
   for (const al of B.alerts(S, TODAY).slice(0, 4)) needs.push(`<button class="needs" type="button" data-alert="${esc(al.key)}">${ni(al.kind === 'priceup' ? 'trend' : al.kind === 'newsub' ? 'repeat' : 'warn', !(al.kind === 'big' || al.kind === 'low'))}<span><b>${esc(al.title)}</b><small>${esc(al.body)}</small></span>${chev}</button>`);
+  for (const x of B.needsYou(S, TODAY)) needs.push(`<button class="needs" type="button" ${x.kind === 'card' ? `data-acct="${esc(x.id)}"` : `data-txn="${esc(x.id)}"`}>${ni(x.kind === 'card' ? 'credit' : x.kind === 'tap' ? 'question' : x.kind === 'return' ? 'cal' : 'swap', x.kind === 'return')}<span><b>${esc(x.title)}</b><small>${esc(x.body)}</small></span>${chev}</button>`);
+  const rc = recapCard(); if (rc) needs.unshift(rc);
   if (!B.budgeted(S).length) needs.push(`<button class="needs" type="button" data-go="budgets">${ni('pie', true)}<span><b>Set your budgets</b><small>Start from what you spent last month</small></span>${chev}</button>`);
   const up = B.upcoming(S, TODAY).filter(b => !b.paid).slice(0, 3);
   const recent = [...S.txns].sort(byNewest).slice(0, WIDE() ? 8 : 4), wk = B.week(S, TODAY);
@@ -736,7 +746,9 @@ function home() {
     <button class="tile" type="button" data-sub="accounts"><small>Net worth</small>${tileNum(nw)}</button></div>`;
   const needsH = needs.length ? sec('Needs you', `<span class="pill bad">${needs.length}</span>`) + `<div class="card">${needs.join('')}</div>` : '';
   const budH = bs.length ? sec('Budgets', '<button class="link" type="button" data-go="budgets">All budgets</button>') + `<div class="card">${bs.map(budRow).join('')}</div>` : '';
-  const upH = up.length ? sec('Coming up', '<button class="link" type="button" data-go="plans">Plans</button>') + `<div class="card">${up.map(b => `<button class="row" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.late ? 'late' : '')}<span class="rt"><b>${esc(b.n)}</b><small${b.late ? ' class="late"' : ''}>${whenLabel(b)} · ${esc(acct(b.acct).name)}</small></span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`).join('')}</div>` : '';
+  const fc = hasData() ? B.forecast(S, TODAY, { days: 42 }) : null;
+  const calH = fc && !fc.noChequing ? `<button class="needs" type="button" data-act="calendar">${ni('calcheck', fc.low.bal >= fc.cushion)}<span><b>${esc(lowLine(fc))}</b><small>Money calendar · the next six weeks of chequing</small></span>${chev}</button>` : '';
+  const upH = (up.length || calH) ? sec('Coming up', '<button class="link" type="button" data-go="plans">Plans</button>') + `<div class="card">${calH}${up.map(b => `<button class="row" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.late ? 'late' : '')}<span class="rt"><b>${esc(b.n)}</b><small${b.late ? ' class="late"' : ''}>${whenLabel(b)} · ${esc(acct(b.acct).name)}</small></span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`).join('')}</div>` : '';
   const recentH = sec('Recent', '<button class="link" type="button" data-go="activity">See all</button>') + `<div class="card">${recent.map(txnRow).join('') || '<p class="pad muted" style="margin:0">Nothing yet.</p>'}</div>`;
   const foot = `<p class="foot">Budget it v${esc(VIEW.version)}${VIEW.demo ? ' preview · sample data' : VIEW.cloud ? ' · saved privately to your Claude account' : ''} · <button class="link" type="button" data-act="whatsnew">What’s new</button></p>`;
   if (WIDE()) return cols(head + hero + quick + weekH + needsH + recentH + foot, upH + budH + tiles);
@@ -777,13 +789,15 @@ function budgets() {
 /* ---------- Plans ---------- */
 function plans() {
   const up = B.upcoming(S, TODAY), monthly = up.filter(b => b.every !== 'year'), yearly = up.filter(b => b.every === 'year');
-  const subs = up.filter(b => b.sub), subY = subs.reduce((s, b) => s + b.a * (b.every === 'year' ? 1 : 12), 0);
-  const billM = monthly.reduce((s, b) => s + b.a, 0) + yearly.reduce((s, b) => s + b.a / 12, 0);
+  const subs = up.filter(b => b.sub), subY = subs.reduce((s, b) => s + b.a * B.perYear(b), 0);
+  const billM = up.reduce((s, b) => s + b.a * B.perYear(b) / 12, 0);   // weekly and every-2-weeks ones too, over a year
   const first = new Date(CUR + '-01T12:00:00').getDay(), dim = B.daysIn(CUR), byDay = {};
-  up.filter(b => b.every !== 'year' || B.ymOf(b.due) === CUR).forEach(b => { const d = Math.min(b.d, dim); (byDay[d] = byDay[d] || []).push(b); });
+  const onDay = (d, b) => (byDay[d] = byDay[d] || []).push(b);
+  up.forEach(b => B.GAP[b.every] ? B.dueDays(b, CUR + '-01', `${CUR}-${dim}`).forEach(x => onDay(+x.slice(8), { ...b, paid: b.paid && x < b.due }))
+    : (b.every !== 'year' || B.ymOf(b.due) === CUR) && onDay(Math.min(b.d, dim), b));
   let cal = ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(d => `<span class="dn">${d}</span>`).join('') + Array(first).fill('<span></span>').join('');
   for (let d = 1; d <= dim; d++) { const bs = byDay[d], paid = bs && bs.every(b => b.paid); cal += `<span class="d${d === B.dayOf(TODAY) ? ' today' : ''}${bs ? ' has' : ''}${paid ? ' paid' : ''}" ${bs ? `title="${esc(bs.map(b => b.n + ' ' + money(b.a)).join(', '))}"` : ''}>${d}${bs && !paid ? '<i></i>' : ''}</span>`; }
-  const billRow = b => `<button class="row" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.paid ? 'paid' : b.late ? 'late' : '')}<span class="rt"><b>${esc(b.n)}</b><small${b.late && !b.paid ? ' class="late"' : ''}>${b.paid ? 'Paid' : b.days > 45 ? monName(b.due) + ' ' + b.due.slice(0, 4) : whenLabel(b)}${b.every === 'year' ? ' · yearly' : ''}${b.mine ? ' · added by you' : b.early ? ' · new' : ' · ' + esc(acct(b.acct).name)}</small></span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`;
+  const billRow = b => `<button class="row" type="button" data-bill="${esc(b.key)}">${dateTile(b.due, b.paid ? 'paid' : b.late ? 'late' : '')}<span class="rt"><b>${esc(b.n)}</b><small${b.late && !b.paid ? ' class="late"' : ''}>${b.paid ? 'Paid' : b.days > 45 ? monName(b.due) + ' ' + b.due.slice(0, 4) : whenLabel(b)}${({ year: ' · yearly', '2weeks': ' · every 2 weeks', week: ' · weekly' })[b.every] || ''}${b.mine ? ' · added by you' : b.early ? ' · new' : ' · ' + esc(acct(b.acct).name)}</small></span><span class="amt">${b.varies ? '~' : ''}${money(b.a)}</span></button>`;
   const goals = S.goals.length ? `<div class="card">${S.goals.map(g => { const sv = B.goalSaved(S, g), p = Math.min(1, sv / g.target); return `<div class="goal"><span class="ring" style="background:conic-gradient(${p >= 1 ? 'var(--cool-ink)' : 'var(--glow)'} ${p * 360}deg,var(--surface-200) 0)"><span>${Math.round(p * 100)}%</span></span>
     <span class="rt"><b>${esc(g.n)}</b><small>${money(sv, { round: true })} of ${money(g.target, { round: true })}${g.acct ? ' · follows ' + esc(acct(g.acct).name) : ''}</small><small>${p >= 1 ? 'Done!' : `${money(B.goalMonthly(g, TODAY, S), { round: true })} a month to finish by ${monName(g.by)} ${g.by.slice(0, 4)}`}</small></span>
     ${p >= 1 && !g.acct ? '<span class="pill good">Done</span>' : `<button class="btn sm${g.acct ? '' : ' primary'}" type="button" data-goal="${g.id}">${g.acct ? 'Edit' : 'Add to goal'}</button>`}</div>`; }).join('')}</div>`
@@ -797,7 +811,8 @@ function plans() {
   <div class="card pad"><b>Remind me before a bill</b><div class="chips" role="group" aria-label="When to remind you" style="margin-top:8px">${[[1, 'Evening before'], [2, '2 days'], [3, '3 days'], [7, 'A week']].map(([n, l]) => `<button class="chip" type="button" data-remind="${n}" aria-pressed="${B.remindDays(S) === n}">${l}</button>`).join('')}</div><p class="small muted" style="margin:6px 0 0">${B.remindDays(S) > 1 ? 'You also get a last nudge the evening before. ' : ''}Needs phone notifications on (Settings). Home it shows the same bills on its Inbox page.</p></div>
   ${subs.length ? `<div class="card pad"><b>Subscriptions cost ${money(subY, { round: true })} a year</b><p class="small muted" style="margin:4px 0 0">${subs.map(b => esc(b.n) + ' ' + money(b.a)).join(' · ')}. Not using one? Cancel it with the company, then tap it and hide it.</p></div>` : ''}`
   : emptyCard('No bills found yet', 'Budget it spots bills from charges that repeat each month, like rent, your phone or Netflix. They show up here after a second month. You can add ones it can’t spot.', '<button class="btn" type="button" data-act="addbill">Add a bill</button>')}
-`, `${sec('Savings goals', S.goals.length ? '<button class="link" type="button" data-act="newgoal">New goal</button>' : '')}${goals}
+`, `${(() => { const f = hasData() ? B.forecast(S, TODAY, { days: 42 }) : null; if (!f || f.noChequing) return ''; return sec('Money calendar', '<button class="link" type="button" data-act="calendar">Open</button>') + `<button class="card pad" type="button" data-act="calendar" style="display:block;width:100%;text-align:left"><b class="${f.low.bal < 0 ? 'late' : ''}">${esc(lowLine(f))}</b>${calChart(f)}<span class="small muted">Can I afford it? Plan a purchase.</span></button>`; })()}
+  ${sec('Savings goals', S.goals.length ? '<button class="link" type="button" data-act="newgoal">New goal</button>' : '')}${goals}
   ${sec('Tags and trips')}${tags.length ? `<div class="card">${tags.map(x => `<button class="row" type="button" data-search="#${esc(x.tag)}">${ticK('tag', '--c4')}<span class="rt"><b>#${esc(x.tag)}</b><small>${x.count} charge${x.count === 1 ? '' : 's'} · ${monName(B.ymOf(x.from))} ${+x.from.slice(8)}${x.from !== x.to ? ' to ' + monName(B.ymOf(x.to)) + ' ' + +x.to.slice(8) : ''}</small></span><span class="amt">${money(x.spent)}</span></button>`).join('')}</div>`
     : `<div class="card pad"><p class="small muted" style="margin:0">Tag charges like <b>#japan-trip</b> or <b>#wedding</b> to see what something cost across every category. Tap a charge to tag it, or use Select in Activity to tag many.</p></div>`}`, true);
 }
@@ -833,6 +848,7 @@ function activity() {
   const head = `<header class="top"><h1>Activity</h1>${mpick()}</header>`;
   const statsH = `  <div class="tiles" style="margin-top:0"><div class="tile"><small>Money in</small>${tileNum(inc, 'color:var(--good)')}</div><div class="tile"><small>Money out</small>${tileNum(out)}</div><div class="tile"><small>${inc - out >= 0 ? 'Kept' : 'Short'}</small>${tileNum(Math.abs(inc - out), inc - out < 0 ? 'color:var(--bad)' : '')}</div></div>
   <button class="btn block" type="button" data-sub="trends" style="margin-top:12px">See trends over ${Math.min(12, months().length)} months</button>
+  <button class="btn block quiet" type="button" data-act="reports" style="margin-top:8px">Reports: any dates, by store, needs and wants</button>
   ${month === CUR && hasData() ? sec('Day by day') + `<div class="card"><div class="chartbox">${chart()}</div><div class="legend"><span><i style="border-color:var(--ink)"></i>${monName(CUR, 1)} so far</span><span><i style="border-color:var(--muted);opacity:.6"></i>${monName(PREV, 1)}</span>${B.budgeted(S).length ? '<span><i style="border-color:var(--bad);border-top-style:dashed"></i>Everyday budget</span>' : ''}</div></div>
   <p class="small muted" style="margin:10px 4px 0">Home &amp; bills, income and transfers are left out so you see everyday spending.</p>` : ''}
 `;
@@ -981,7 +997,7 @@ function accounts() {
   const nw = own.reduce((s, a) => s + hb(a), 0), have = own.filter(a => a.bal > 0).reduce((s, a) => s + hb(a), 0), owe = -own.filter(a => a.bal < 0).reduce((s, a) => s + hb(a), 0);
   const groups = {}; own.forEach(a => { (groups[a.type] = groups[a.type] || []).push(a); });
   const newest = Math.max(0, ...own.map(a => a.synced || 0));
-  const row = a => `<button class="row" type="button" data-acct="${esc(a.id)}">${ticK(a.type === 'Credit card' ? 'credit' : a.type === 'Savings' ? 'piggy' : a.csv ? 'file' : 'bank', '')}<span class="rt"><b>${esc(a.name)}</b><small>${esc(a.inst)}${a.mask ? ' ···' + esc(a.mask) : ''} · ${a.disconnected ? 'Disconnected · history kept' : a.other ? 'Shared by ' + esc(a.owner) : sharedLine(a)}</small></span><span class="amt">${a.csv ? '' : curMoney(a.bal, a.cur, { abs: true })}<small>${a.csv ? 'imported' : a.cur && B.rate(S, a.cur) ? '≈ ' + money(hb(a), { abs: true, round: true }) + (a.bal < 0 ? ' owing' : '') : a.disconnected ? 'last known' : a.bal < 0 ? 'owing' : gainLine(a) || 'available'}</small></span></button>`;
+  const row = a => `<button class="row" type="button" data-acct="${esc(a.id)}">${ticK(a.type === 'Credit card' ? 'credit' : a.type === 'Savings' ? 'piggy' : a.csv ? 'file' : 'bank', '')}<span class="rt"><b>${esc(a.name)}</b><small>${esc(a.inst)}${a.mask ? ' ···' + esc(a.mask) : ''} · ${a.disconnected ? 'Disconnected · history kept' : a.other ? 'Shared by ' + esc(a.owner) : sharedLine(a)}${(() => { const c = B.cardCycle(S, a, TODAY); return c ? ` · ${c.left >= 0.5 ? (c.late ? 'payment late' : money(c.left, { round: true }) + ' due ' + monName(B.ymOf(c.lastDue)) + ' ' + +c.lastDue.slice(8)) : 'closes in ' + c.closesIn + ' days at ' + money(c.owe, { round: true }) + ', due ' + monName(B.ymOf(c.nextDue)) + ' ' + +c.nextDue.slice(8)}` : ''; })()}</small></span><span class="amt">${a.csv ? '' : curMoney(a.bal, a.cur, { abs: true })}<small>${a.csv ? 'imported' : a.cur && B.rate(S, a.cur) ? '≈ ' + money(hb(a), { abs: true, round: true }) + (a.bal < 0 ? ' owing' : '') : a.disconnected ? 'last known' : a.bal < 0 ? 'owing' : gainLine(a) || 'available'}</small></span></button>`;
   const page = `<header class="top"><button class="icon-btn" type="button" data-back aria-label="Back">${svg('back')}</button><h1>Accounts</h1>${VIEW.items.length ? `<button class="icon-btn" type="button" data-act="sync" aria-label="Update from banks">${svg('sync')}</button>` : ''}</header>
   <section class="hero"><p class="lbl">Everything you have, less what you owe${newest ? ' · updated ' + ago(newest) : ''}</p><p class="line">Net worth</p>${bigC(nw)}
   <div class="split"><div class="plus"><small>You have</small><b>${money(have, { round: true })}</b></div><div class="minus"><small>You owe</small><b>${money(owe, { round: true })}</b></div></div></section>
@@ -1112,6 +1128,14 @@ function editTxn(id) {
   <div class="rcpt">${t.receipt ? `<a href="${esc(receiptSrc(t.receipt))}" target="_blank" rel="noopener"><img src="${esc(receiptSrc(t.receipt))}" alt="Receipt photo"></a>` : ''}
     <button class="btn sm" type="button" id="rpBtn">${svg('cam', 'ico')} ${t.receipt ? 'Replace receipt' : 'Add a receipt photo'}</button><input type="file" id="rp" accept="image/*" capture="environment" hidden aria-label="Receipt photo">
     ${t.receipt ? '<button class="btn sm" type="button" id="rr">Remove</button>' : ''}</div>
+  ${t.tap ? `<p class="note"><b>Tapped on your phone, waiting for the bank.</b> When your bank sends this charge, the two become one, so it counts once.${B.daysFrom(t.date, TODAY) >= 7 ? ' It’s been a week: if the payment was declined, delete it. If it was cash, keep it.' : ''}</p><div class="btns" style="margin-top:0"><button class="btn sm" type="button" id="tm">The bank sent it another way</button>${B.daysFrom(t.date, TODAY) >= 3 ? '<button class="btn sm" type="button" id="tk">It was cash, keep it</button>' : ''}</div>` : t.tapped ? '<p class="small muted" style="margin:0">Caught from Apple Pay, then matched with your bank’s charge.</p>' : ''}
+  ${t.refundOf ? `<p class="note">Money back for ${esc((S.txns.find(x => x.id === t.refundOf) || { m: 'a purchase' }).m)}, so it lowers that category.</p>` : ''}
+  ${t.a < 0 ? `<details ${t.refund || t.returnBy || t.warranty ? 'open' : ''}><summary style="font-weight:800;cursor:pointer">Returns, money back and warranty</summary><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
+    <label class="chk"><input type="checkbox" id="rf" ${t.refund && !t.refund.off ? 'checked' : ''}><span><b>Money is coming back</b><br><span class="muted small">${t.refund && t.refund.got ? `Back on ${esc(longDate(t.refund.on))}: ${money(t.refund.amt)}.` : t.refund && !t.refund.off ? `Waiting ${B.daysFrom(t.refund.since || t.date, TODAY)} days. It’s ticked off when the credit arrives.` : 'A return, a work expense, a deposit. It’s ticked off when the credit arrives, and shows under Needs you if nothing comes in two weeks.'}</span></span></label>
+    <label class="f">How much is coming back<input class="inp" id="rfa" inputmode="decimal" value="${(t.refund && !t.refund.off ? +t.refund.a : -t.a).toFixed(2)}"></label>
+    <div class="two"><label class="f">Return by<input class="inp" id="rb" type="date" value="${esc(t.returnBy || '')}"></label><label class="f">Warranty until<input class="inp" id="wu" type="date" value="${esc(t.warranty || '')}"></label></div>
+    ${t.returnBy ? `<label class="chk"><input type="checkbox" id="rtd" ${t.returned ? 'checked' : ''}><span>I returned it</span></label>` : ''}
+    <p class="small muted" style="margin:0">A reminder comes two days before the last day to return it. Add the receipt photo above to keep it with the warranty.</p></div></details>` : ''}
   ${t.a < 0 && t.inbox ? `<p class="note">Waiting in Split it under <b>To split</b>. Once you divide it there, only your share counts here.</p>` : ''}
   ${t.a < 0 && !t.inbox ? `<button class="btn block" type="button" id="si">${t.sentTo ? 'Sent to Split it (' + esc(t.sentTo) + '). Send again' : 'Split it with someone'}</button>` : ''}
   ${t.a < 0 && !t.inbox && !t.split && !t.sentTo ? `<button class="btn block quiet" type="button" id="sl">Move to Split it, divide later</button>` : ''}
@@ -1121,6 +1145,8 @@ function editTxn(id) {
     const del = root.querySelector('#del'); if (del) del.onclick = () => { close(); api('txn.delete', { id }); };
     const si = root.querySelector('#si'); if (si) si.onclick = () => splitSheet(t);
     const sl = root.querySelector('#sl'); if (sl) sl.onclick = () => moveLater(t);
+    const tm = root.querySelector('#tm'); if (tm) tm.onclick = () => tapMergeSheet(t);
+    const tk = root.querySelector('#tk'); if (tk) tk.onclick = () => { close(); api('tap.keep', { id }); };
     if (CLOUD && t.receipt === 'rc') CCOL.doc('rc-' + t.id).get().then(d => { const x = d.exists && d.data().data; if (!x) return; root.querySelectorAll('.rcpt img').forEach(i => { i.src = x; }); const l = root.querySelector('.rcpt a'); if (l) l.href = x; }).catch(() => {});
     root.querySelector('#rpBtn').onclick = () => root.querySelector('#rp').click();
     // removing a photo takes a second tap, so it isn't removed by accident
@@ -1132,7 +1158,13 @@ function editTxn(id) {
     };
     root.querySelector('#ok').onclick = async () => {
       const sa = num(root.querySelector('#sa')?.value), sc = gs();
+      const rf = root.querySelector('#rf'), rfa = num(root.querySelector('#rfa')?.value), rb = root.querySelector('#rb')?.value, wu = root.querySelector('#wu')?.value, rtd = root.querySelector('#rtd');
       close();
+      if (rf) { const was = !!(t.refund && !t.refund.off);
+        if (rf.checked && (!was || (rfa > 0 && Math.abs(rfa - t.refund.a) >= 0.005))) await api('txn.refund', { id, amount: rfa > 0 ? rfa : undefined }, true);
+        else if (!rf.checked && was) await api('txn.refund', { id, off: true }, true);
+        const dates = {}; if ((rb || '') !== (t.returnBy || '')) dates.returnBy = rb || null; if ((wu || '') !== (t.warranty || '')) dates.warranty = wu || null; if (rtd && rtd.checked !== !!t.returned) dates.returned = rtd.checked;
+        if (Object.keys(dates).length) await api('txn.dates', { id, ...dates }, true); }
       const ok = await api('txn.update', { id, c: gc(), m: root.querySelector('#nm').value, note: root.querySelector('#nt').value, tags: root.querySelector('#tg').value, hidden: root.querySelector('#hd').checked, rule: root.querySelector('#rule').checked });
       if (ok && sa > 0 && sc) await api('txn.split', { id, amount: sa, c: sc });
     };
@@ -1257,27 +1289,29 @@ function income() {
 function billSheet(key) {
   const b = B.upcoming(S, TODAY).find(x => x.key === key); if (!b) return;
   if (b.mine) return billForm((S.myBills || []).find(x => x.id === b.id));
-  const how = b.bank ? 'Your bank spotted this one as a bill that repeats.' : b.early ? 'This looks like a subscription from its first charge, so Budget it expects it again next month.' : 'Budget it found this from charges that repeat.';
-  sheet(`<h3>${esc(b.n)}</h3><p class="muted" style="margin:-8px 0 0">${b.varies ? 'About ' : ''}${money(b.a)} ${b.every === 'year' ? `once a year, in ${monName(b.due, 1)}` : `around the ${ordinal(b.d)} of each month`}${b.acct ? `, from ${esc(acct(b.acct).name)}` : ''}.</p>
-  <p class="note">${b.paid ? `Paid this month. Next one about ${monName(b.due, 1)} ${+b.due.slice(8)}.` : `Expected ${monName(b.due, 1)} ${+b.due.slice(8)}.`} ${how} Not a bill, or cancelled? Hide it.</p>
+  const how = b.bank ? 'Your bank spotted this one as a bill that repeats.' : b.early ? 'This looks like a subscription from its first charge, so Budget it expects it again next month.' : B.GAP[b.every] ? 'Budget it found this from charges that come every ' + (b.every === 'week' ? 'week.' : '2 weeks.') : 'Budget it found this from charges that repeat.';
+  sheet(`<h3>${esc(b.n)}</h3><p class="muted" style="margin:-8px 0 0">${b.varies ? 'About ' : ''}${money(b.a)} ${b.every === 'year' ? `once a year, in ${monName(b.due, 1)}` : B.GAP[b.every] ? B.everyText(b) : `around the ${ordinal(b.d)} of each month`}${b.acct ? `, from ${esc(acct(b.acct).name)}` : ''}.</p>
+  <p class="note">${b.paid ? `Paid${B.GAP[b.every] ? '' : ' this month'}. Next one about ${monName(b.due, 1)} ${+b.due.slice(8)}.` : `Expected ${monName(b.due, 1)} ${+b.due.slice(8)}.`} ${how} Not a bill, or cancelled? Hide it.</p>
   <div class="btns"><button class="btn" type="button" id="hide">Not a bill, hide it</button><button class="btn primary" type="button" data-close>Done</button></div>`, root => root.querySelector('#hide').onclick = () => { close(); api('bill.hide', { m: b.m }); });
 }
 function billForm(b) {
   b = b || { n: '', a: '', d: B.dayOf(TODAY), every: 'month', month: +CUR.slice(5), c: 'home', sub: false };
-  sheet(`<h3>${b.id ? esc(b.n) : 'Add a bill'}</h3><p class="muted" style="margin:-8px 0 0">For bills Budget it can’t spot by itself, like yearly insurance or a bill paid in cash.</p>
+  const gap = e => !!B.GAP[e], next = b.start ? (B.dueDays(b, TODAY, B.addDays(TODAY, 400))[0] || b.start) : TODAY;
+  sheet(`<h3>${b.id ? esc(b.n) : 'Add a bill'}</h3><p class="muted" style="margin:-8px 0 0">For bills Budget it can’t spot by itself, like yearly insurance, a loan paid every 2 weeks or a bill paid in cash.</p>
   <label class="f">Name<input class="inp" id="bn" value="${esc(b.n)}" placeholder="Car insurance"></label>
   <div class="amtin"><span>$</span><input id="ba" inputmode="decimal" value="${b.a}" placeholder="0.00" aria-label="Amount"></div>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="f">How often<select class="inp" id="be"><option value="month" ${b.every !== 'year' ? 'selected' : ''}>Every month</option><option value="year" ${b.every === 'year' ? 'selected' : ''}>Every year</option></select></label>
-  <label class="f">Day<input class="inp" id="bd" inputmode="numeric" value="${b.d}"></label></div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="f">How often<select class="inp" id="be">${[['month', 'Every month'], ['2weeks', 'Every 2 weeks'], ['week', 'Every week'], ['year', 'Every year']].map(([v, l]) => `<option value="${v}" ${(b.every || 'month') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+  <label class="f" id="bdw" ${gap(b.every) ? 'hidden' : ''}>Day<input class="inp" id="bd" inputmode="numeric" value="${b.d}"></label>
+  <label class="f" id="bsw" ${gap(b.every) ? '' : 'hidden'}>Next one due<input class="inp" id="bst" type="date" value="${esc(next)}"></label></div>
   <label class="f" id="bmw" ${b.every === 'year' ? '' : 'hidden'}>Month<select class="inp" id="bm">${MONL.map((m, i) => `<option value="${i + 1}" ${+b.month === i + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
   ${catButtons(b.c, 'cat', ['income', 'transfer'])}
   <label class="chk"><input type="checkbox" id="bs" ${b.sub ? 'checked' : ''}><span>It’s a subscription</span></label>
   <div class="btns"><button class="btn primary" type="button" id="ok">Save</button>${b.id ? '<button class="btn" type="button" id="rm">Remove</button>' : '<button class="btn" type="button" data-close>Cancel</button>'}</div>`, root => {
     const gc = pickable(root, 'cat');
-    root.querySelector('#be').onchange = e => root.querySelector('#bmw').hidden = e.target.value !== 'year';
+    root.querySelector('#be').onchange = e => { const v = e.target.value; root.querySelector('#bmw').hidden = v !== 'year'; root.querySelector('#bdw').hidden = gap(v); root.querySelector('#bsw').hidden = !gap(v); };
     const rm = root.querySelector('#rm'); if (rm) rm.onclick = () => { close(); api('bill.delete', { id: b.id }); };
     root.querySelector('#ok').onclick = () => { const amount = num(root.querySelector('#ba').value), n = root.querySelector('#bn').value.trim(); if (!n || !(amount > 0)) return toast('Add a name and an amount', false);
-      close(); api('bill.add', { id: b.id, n, amount, d: root.querySelector('#bd').value, every: root.querySelector('#be').value, month: root.querySelector('#bm').value, c: gc(), sub: root.querySelector('#bs').checked }); };
+      close(); api('bill.add', { id: b.id, n, amount, d: root.querySelector('#bd').value, every: root.querySelector('#be').value, month: root.querySelector('#bm').value, start: root.querySelector('#bst').value, c: gc(), sub: root.querySelector('#bs').checked }); };
   });
 }
 function safeSheet() {
@@ -1450,6 +1484,9 @@ function editAcct(id) {
     : LAPTOP ? '<p class="small muted" style="margin:0">To share this account with someone, invite them first from Settings.</p>' : ''}
   ${a.manual || a.csv ? `<label class="f">Currency<select class="inp" id="acur">${B.CURRENCIES.map(c => `<option ${(a.cur || B.homeCur(S)) === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>` : a.cur ? `<p class="note">This account is in ${esc(a.cur)}. ${B.rate(S, a.cur) ? `It counts as about ${money(B.inHome(S, a), { abs: true })} in your totals.` : `Add a rate in Settings, Currencies, so it counts right in your totals.`}</p>` : ''}
   ${a.limit ? `<p class="note">${curMoney(-a.bal, a.cur)} owing of a ${curMoney(a.limit, a.cur, { round: true })} limit.</p>` : ''}
+  ${a.type === 'Credit card' ? (() => { const c = B.cardCycle(S, a, TODAY); return `<div class="card pad"><b>Statement dates</b><p class="small muted" style="margin:4px 0 8px">From your statement. Safe to spend then takes off only what’s due before payday, and you get a reminder before the due date.</p>
+    <div class="two"><label class="f">Statement closes on day<input class="inp" id="cd" inputmode="numeric" placeholder="28" value="${a.closeDay || ''}"></label><label class="f">Payment due on day<input class="inp" id="dd" inputmode="numeric" placeholder="21" value="${a.dueDay || ''}"></label></div>
+    ${c ? `<p class="small" style="margin:8px 0 0">${c.left >= 0.5 ? `<b${c.late ? ' class="late"' : ''}>${money(c.left)} left on the last statement, due ${esc(longDate(c.lastDue))}${c.late ? ' (late)' : ''}.</b> ` : 'Last statement paid. '}Closes in ${c.closesIn} day${c.closesIn === 1 ? '' : 's'} at about ${money(c.owe)}, due ${esc(longDate(c.nextDue))}.</p>` : ''}</div>`; })() : ''}
   ${holdingsCard(a)}
   ${a.bal < 0 ? `<div class="card pad payoff"><b>Pay it off</b><div class="two"><label class="f">Interest rate (APR %)<input class="inp" id="apr" inputmode="decimal" placeholder="20.99" value="${a.apr ?? ''}"></label>
     <label class="f">You pay each month<input class="inp" id="pay" inputmode="decimal" placeholder="${B.payFor(-a.bal, a.apr || 20, 12).toFixed(2)}" value="${a.pay ? a.pay.toFixed(2) : ''}"></label></div><p class="small" id="po" aria-live="polite" style="margin:10px 0 0"></p></div>` : ''}
@@ -1476,6 +1513,9 @@ function editAcct(id) {
       if (abx && num(abx.value) !== Math.abs(a.bal || 0)) await api('account.balance', { id, bal: num(abx.value) }, true);
       if (boxes.length && [...sh].sort().join() !== shareIds(a).filter(x => boxes.some(b => b.dataset.share === x)).sort().join()) await api('account.share', { id, with: sh });
       const acur = root.querySelector('#acur'); if (acur && acur.value !== (a.cur || B.homeCur(S))) await api('account.currency', { id, cur: acur.value }, true);
+      const cdI = root.querySelector('#cd'), ddI = root.querySelector('#dd');
+      if (ddI) { const cd = cdI.value.trim() ? Math.round(num(cdI.value)) : null, dd = ddI.value.trim() ? Math.round(num(ddI.value)) : null;
+        if (cd !== (a.closeDay || null) || dd !== (a.dueDay || null)) await api('card.dates', { id, closeDay: cd, dueDay: dd }, true); }
       if (po) { const apr = root.querySelector('#apr').value.trim(), pay = root.querySelector('#pay').value.trim();
         const nApr = apr === '' ? undefined : num(apr), nPay = pay === '' ? 0 : num(pay);
         if (nApr !== a.apr || nPay !== (a.pay || 0)) await api('account.debt', { id, apr: nApr, pay: nPay }, true); }
@@ -1511,6 +1551,160 @@ function exportCsv() {
   try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([B.toCsv(S)], { type: 'text/csv' })); a.download = `budget-it-${TODAY}.csv`; document.body.appendChild(a); a.click(); a.remove(); toast('Downloaded your transactions', false); }
   catch { toast('This preview can’t download files. The laptop app can.', false); }
 }
+const safeCall = (u, b) => call(u, b).catch(e => { toast(e.message, false); return null; });
+/* ---------- the money calendar ---------- */
+// Chequing day by day for six weeks, its lowest point, purchases you plan, and "can I afford it?"
+function calChart(f) {
+  const W = 320, H = 130, P = { l: 6, r: 6, t: 12, b: 18 }, n = f.days.length - 1;
+  const vals = f.days.map(d => d.bal), lo = Math.min(0, ...vals), hi = Math.max(...vals, lo + 1);
+  const x = i => P.l + i / n * (W - P.l - P.r), y = v => P.t + (hi - v) / (hi - lo) * (H - P.t - P.b);
+  const line = f.days.map((d, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(d.bal).toFixed(1)}`).join('');
+  const li = f.days.findIndex(d => d.date === f.low.date), zero = lo < 0 ? `<line x1="${P.l}" x2="${W - P.r}" y1="${y(0)}" y2="${y(0)}" stroke="var(--alert-ink)" stroke-dasharray="3 3"/>` : '';
+  const pays = f.days.map((d, i) => d.items.some(t => t.kind === 'pay') ? `<circle cx="${x(i)}" cy="${y(d.bal)}" r="3" fill="var(--cool-ink)"/>` : '').join('');
+  return `<svg viewBox="0 0 ${W} ${H}" class="calchart" role="img" aria-label="Chequing over the next ${n} days. Lowest ${esc(money(f.low.bal, { round: true }))} on ${esc(longDate(f.low.date))}" style="width:100%;height:auto">
+    ${zero}<path d="${line}" fill="none" stroke="var(--ink)" stroke-width="2.2" stroke-linejoin="round"/>${pays}
+    <circle cx="${x(li)}" cy="${y(f.low.bal)}" r="5" fill="${f.low.bal < 0 ? 'var(--alert-ink)' : 'var(--glow)'}" stroke="var(--ink)" stroke-width="1.5"/>
+    <text x="${P.l}" y="${H - 4}" font-size="10" fill="var(--ink-muted)">Today</text><text x="${W - P.r}" y="${H - 4}" font-size="10" fill="var(--ink-muted)" text-anchor="end">${esc(monName(B.ymOf(f.days[n].date)))} ${+f.days[n].date.slice(8)}</text></svg>`;
+}
+const lowLine = f => f.low.bal < 0 ? `Short by ${money(-f.low.bal, { round: true })} on ${longDate(f.low.date)}` : `Lowest point: ${money(f.low.bal, { round: true })} on ${longDate(f.low.date)}`;
+function calendarSheet() {
+  const f = B.forecast(S, TODAY, { days: 42 });
+  if (f.noChequing) return sheet(`<h3>Money calendar</h3><p class="note">The calendar follows your chequing account. Connect your bank or add a chequing account first.</p><div class="btns"><button class="btn" type="button" data-close>OK</button></div>`);
+  const ev = f.days.filter(d => d.items.length);
+  const nocards = ownAccts().filter(a => a.type === 'Credit card' && !a.dueDay && a.bal < 0);
+  sheet(`<h3>Money calendar</h3><p class="muted" style="margin:-6px 0 0">Your chequing for the next six weeks: pay coming in, bills and card payments going out${f.daily >= 1 ? `, and about ${money(f.daily, { round: true })} a day of everyday spending from chequing` : ''}.</p>
+  <div class="card pad"><b class="${f.low.bal < 0 ? 'late' : ''}">${lowLine(f)}</b>${calChart(f)}${f.tight && f.low.bal >= 0 ? '<p class="small muted" style="margin:4px 0 0">Under $100 that day. Moving a planned purchase after payday would help.</p>' : ''}</div>
+  ${nocards.length ? `<p class="note">${nocards.map(a => esc(a.name)).join(', ')} ha${nocards.length === 1 ? 's' : 've'} no due date, so ${nocards.length === 1 ? 'its' : 'their'} payment is guessed at two weeks from now. <button class="link" type="button" data-acct="${esc(nocards[0].id)}" style="padding:0">Add the statement dates</button></p>` : ''}
+  <b>Can I afford it?</b><div class="two"><label class="f">How much<input class="inp" id="caA" inputmode="decimal" placeholder="300"></label><label class="f">When<input class="inp" id="caD" type="date" min="${TODAY}" value="${TODAY}"></label></div>
+  <p id="caR" class="small" aria-live="polite" style="margin:0"></p>
+  <label class="f">What is it? <span class="muted small">(to plan it)</span><input class="inp" id="caN" placeholder="Winter tires"></label>
+  <div class="btns"><button class="btn" type="button" id="caGo">Check</button><button class="btn primary" type="button" id="caPlan">Put it on the calendar</button></div>
+  ${(S.planned || []).filter(p => p.date >= TODAY).length ? `<b>Planned</b><div class="card">${S.planned.filter(p => p.date >= TODAY).sort((a, b) => a.date.localeCompare(b.date)).map(p => `<div class="row">${dateTile(p.date)}<span class="rt"><b>${esc(p.n)}</b><small>${esc(longDate(p.date))}</small></span><span class="amt">${money(p.a)}</span><button class="btn sm" type="button" data-unplan="${esc(p.id)}" aria-label="Remove ${esc(p.n)}">${svg('x', 'ico')}</button></div>`).join('')}</div>` : ''}
+  <b>Day by day</b><div class="card">${ev.map(d => `<div class="row">${dateTile(d.date, d.bal < 0 ? 'late' : '')}<span class="rt"><b>${d.items.map(x => esc(x.n)).join(', ')}</b><small>${d.items.map(x => `${x.a > 0 ? '+' : ''}${money(x.a, { abs: x.a > 0 })}${x.guess ? ' (date guessed)' : x.estimate ? ' (about)' : ''}${x.late ? ' (late)' : ''}`).join(' · ')}</small></span><span class="amt${d.bal < 0 ? ' late' : ''}">${money(d.bal, { round: true })}</span></div>`).join('') || '<p class="pad muted" style="margin:0">Nothing due or planned in the next six weeks.</p>'}</div>
+  <div class="btns"><button class="btn" type="button" data-close>Done</button></div>`, root => {
+    const a = () => num(root.querySelector('#caA').value), d = () => root.querySelector('#caD').value || TODAY, out = root.querySelector('#caR');
+    const check = () => { const v = a(); if (!(v > 0)) { out.textContent = 'Type an amount first.'; return null; }
+      const r = B.afford(S, TODAY, v, d()); out.innerHTML = `<b>${r.comfy ? 'Yes, comfortably.' : r.ok ? 'Yes, but it gets tight.' : 'Not without going below zero.'}</b> After it, the lowest point is ${money(r.low.bal, { round: true })} on ${esc(longDate(r.low.date))}.`; return r; };
+    root.querySelector('#caGo').onclick = check; root.querySelector('#caA').onchange = check; root.querySelector('#caD').onchange = check;
+    root.querySelector('#caPlan').onclick = async () => { const v = a(); if (!(v > 0)) return check(); close(); await api('plan.add', { n: root.querySelector('#caN').value, amount: v, date: d() }); calendarSheet(); };
+    root.querySelectorAll('[data-unplan]').forEach(b => b.onclick = async () => { close(); await api('plan.delete', { id: b.dataset.unplan }, true); calendarSheet(); });
+  });
+}
+
+/* ---------- reports ---------- */
+let RP = null;   // { from, to }
+function reportSheet(preset) {
+  const first = B.ymOf(TODAY) + '-01', lastM = B.prevYm(B.ymOf(TODAY));
+  const ranges = { month: [first, TODAY], last: [lastM + '-01', `${lastM}-${String(B.daysIn(lastM)).padStart(2, '0')}`], '90': [B.addDays(TODAY, -89), TODAY], year: [TODAY.slice(0, 4) + '-01-01', TODAY] };
+  if (preset && ranges[preset]) RP = { from: ranges[preset][0], to: ranges[preset][1], k: preset };
+  RP = RP || { from: ranges.last[0], to: ranges.last[1], k: 'last' };
+  const r = B.report(S, RP.from, RP.to), tot = Math.max(1, r.byCat.reduce((s, c) => s + c.spent, 0));
+  // where the money went: what came in on the left, each category on the right, bands as wide as the money
+  const W = 320, rows = r.byCat.slice(0, 8), other = r.byCat.slice(8).reduce((s, c) => s + c.spent, 0), list = other > 0 ? rows.concat({ name: 'Everything else', spent: other, cat: 'other' }) : rows;
+  const flowH = Math.max(120, list.length * 26), inH = flowH - 8, scale = inH / Math.max(r.earned, tot, 1);
+  let yIn = 4, yOut = 4; const gap = (flowH - 8 - list.reduce((s, c) => s + Math.max(3, c.spent * scale), 0)) / Math.max(1, list.length - 1);
+  const bands = list.map(c => { const h = Math.max(3, c.spent * scale), y0 = yIn, y1 = yOut; yIn += c.spent * scale; yOut += h + Math.max(2, gap);
+    return `<path d="M92,${y0} C170,${y0} 150,${y1} 212,${y1} L212,${y1 + h} C150,${y1 + h} 170,${y0 + c.spent * scale} 92,${y0 + c.spent * scale} Z" fill="var(--glow)" opacity=".55"/><text x="216" y="${y1 + h / 2 + 4}" font-size="11" fill="var(--ink)">${esc(c.name.slice(0, 16))} ${esc(money(c.spent, { round: true }))}</text>`; }).join('');
+  const kept = r.kept > 0 ? `<rect x="84" y="${yIn}" width="8" height="${r.kept * scale}" fill="var(--cool-ink)"/><text x="80" y="${yIn + r.kept * scale / 2 + 4}" font-size="11" text-anchor="end" fill="var(--ink-muted)">Kept ${esc(money(r.kept, { round: true }))}</text>` : '';
+  const flow = r.spent ? `<svg viewBox="0 0 ${W + 70} ${flowH}" role="img" aria-label="Where the money went" style="width:100%;height:auto"><rect x="84" y="4" width="8" height="${Math.min(inH, r.earned * scale) || inH}" fill="var(--ink)"/><text x="80" y="18" font-size="11" text-anchor="end" fill="var(--ink)">In ${esc(money(r.earned, { round: true }))}</text>${bands}${kept}</svg>` : '';
+  const nw = r.nww, bar = (v, c) => `<i style="width:${Math.max(0, v / Math.max(1, nw.needs + nw.wants + nw.savings) * 100)}%;background:${c};border-radius:0"></i>`;
+  sheet(`<h3>Reports</h3><div class="chips" role="group" aria-label="Dates">${[['month', 'This month'], ['last', monName(lastM, 1)], ['90', '90 days'], ['year', 'This year']].map(([k, l]) => `<button class="chip" type="button" data-rk="${k}" aria-pressed="${RP.k === k}">${esc(l)}</button>`).join('')}</div>
+  <div class="two"><label class="f">From<input class="inp" type="date" id="rf" value="${esc(RP.from)}" max="${TODAY}"></label><label class="f">To<input class="inp" type="date" id="rt" value="${esc(RP.to)}" max="${TODAY}"></label></div>
+  <div class="tiles"><div class="tile"><small>In</small>${tileNum(r.earned)}</div><div class="tile"><small>Out</small>${tileNum(r.spent)}</div><div class="tile"><small>${r.kept >= 0 ? 'Kept' : 'Short'}</small>${tileNum(Math.abs(r.kept))}</div></div>
+  ${flow ? `<b>Where it went</b><div class="card pad">${flow}</div>` : '<p class="note">No spending in these dates.</p>'}
+  <b>Needs, wants and savings</b><div class="card pad"><span class="bar" style="height:16px;display:flex">${bar(nw.needs, 'var(--ink-muted)')}${bar(nw.wants, 'var(--glow)')}${bar(nw.savings, 'var(--cool-ink)')}</span>
+  <div class="legend" style="padding:10px 0 0"><span><i style="border-color:var(--ink-muted)"></i>Needs ${money(nw.needs, { round: true })}${nw.pct.needs !== null ? ' · ' + nw.pct.needs + '%' : ''}</span><span><i style="border-color:var(--glow)"></i>Wants ${money(nw.wants, { round: true })}${nw.pct.wants !== null ? ' · ' + nw.pct.wants + '%' : ''}</span><span><i style="border-color:var(--cool-ink)"></i>Saved ${money(nw.savings, { round: true })}${nw.pct.savings !== null ? ' · ' + nw.pct.savings + '%' : ''}</span></div>
+  <p class="small muted" style="margin:8px 0 0">Needs are groceries, home and bills, transport, health, education, fees and pets. The rest is wants. A common aim is about 50, 30 and 20 percent of what comes in.</p></div>
+  ${r.byCat.length ? `<b>By category</b><div class="card">${r.byCat.map(c => `<div class="row">${tic(c.cat)}<span class="rt"><b>${esc(c.name)}</b><small>${c.kids.map(k => esc(k.name) + ' ' + money(k.spent, { round: true })).join(' · ') || (c.need ? 'Need' : 'Want')}</small></span><span class="amt">${money(c.spent)}</span></div>`).join('')}</div>` : ''}
+  ${r.places.length ? `<b>By store</b><div class="card">${r.places.slice(0, 15).map(x => `<button class="row" type="button" data-search="${esc(x.name)}">${tic(x.cat)}<span class="rt"><b>${esc(x.name)}</b><small>${x.count} time${x.count === 1 ? '' : 's'}</small></span><span class="amt">${money(x.total)}</span></button>`).join('')}</div>` : ''}
+  <div class="btns"><button class="btn" type="button" data-close>Done</button></div>`, root => {
+    root.querySelectorAll('[data-rk]').forEach(b => b.onclick = () => { close(); reportSheet(b.dataset.rk); });
+    const go = () => { const a = root.querySelector('#rf').value, b = root.querySelector('#rt').value; if (!a || !b || a > b) return; RP = { from: a, to: b, k: '' }; close(); reportSheet(); };
+    root.querySelector('#rf').onchange = go; root.querySelector('#rt').onchange = go;
+  });
+}
+// The 1st to the 3rd of a month: last month in a few words, on Home
+function recapCard() {
+  if (B.dayOf(TODAY) > 3 || S.recapOff || !hasData()) return '';
+  const r = B.recap(S, PREV); if (!r.spent && !r.earned) return '';
+  return `<button class="needs" type="button" data-act="reports">${`<span class="n calm">${svg('bars', '')}</span>`}<span><b>${esc(monName(PREV, 1))}: ${money(r.earned, { round: true })} in, ${money(r.spent, { round: true })} out</b><small>${r.kept >= 0 ? 'You kept ' + money(r.kept, { round: true }) : money(-r.kept, { round: true }) + ' more out than in'}${r.top ? ' · most on ' + esc(r.top.name) : ''}${r.vsLast !== null && Math.abs(r.vsLast) >= 25 ? ` · ${money(Math.abs(r.vsLast), { round: true })} ${r.vsLast < 0 ? 'less' : 'more'} than the month before` : ''}</small></span>${svg('back', 'ico chev')}</button>`;
+}
+
+/* ---------- taps from the phone ---------- */
+function tapMergeSheet(t) {
+  const near = mineTx().filter(x => x.plaidId && !x.tapped && Math.abs(B.daysFrom(t.date, x.date)) <= 7 && x.a < 0).sort((a, b) => Math.abs(a.a - t.a) - Math.abs(b.a - t.a)).slice(0, 12);
+  sheet(`<h3>Which charge is it?</h3><p class="muted" style="margin:-6px 0 0">You tapped ${money(t.a, { abs: true })} at ${esc(t.m)} on ${esc(longDate(t.date))}. Pick the charge your bank sent for it, and the two become one.</p>
+  <div class="card">${near.map(x => `<button class="row" type="button" data-mergeto="${esc(x.id)}">${tic(x.c)}<span class="rt"><b>${esc(x.m)}</b><small>${esc(longDate(x.date))} · ${esc(acct(x.acct).name)}</small></span><span class="amt">${money(x.a)}</span></button>`).join('') || '<p class="pad muted" style="margin:0">No bank charges within a week of it.</p>'}</div>
+  <div class="btns"><button class="btn" type="button" data-close>Cancel</button></div>`, root => root.querySelectorAll('[data-mergeto]').forEach(b => b.onclick = () => { close(); api('tap.merge', { id: t.id, bank: b.dataset.mergeto }); }));
+}
+async function tapSheet() {
+  if (!LAPTOP) return sheet(`<h3>Catch Apple Pay purchases</h3><p class="note">On the laptop app, an iPhone shortcut sends each Apple Pay purchase to Budget it the moment you pay. It waits for the bank and never counts twice.</p><div class="btns"><button class="btn" type="button" data-close>OK</button></div>`);
+  const k = await getJ('/api/tap/key'); if (!k) return;
+  const steps = key => `<ol class="steps small" style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px">
+    <li>On your iPhone, open <b>Shortcuts</b>, then <b>Automation</b>, then <b>+</b>, and pick <b>Transaction</b>.</li>
+    <li>Pick your cards (all of them is fine), leave “Category” and “Merchant” as they are, and choose <b>Run Immediately</b>.</li>
+    <li>Add the action <b>Get Contents of URL</b>. URL: <code>${esc(k.url)}</code>. Method <b>POST</b>. Headers: <b>Authorization</b> = <code>Bearer ${key ? esc(key) : 'YOUR KEY'}</code>. Request Body <b>JSON</b> with three fields: <b>amount</b> = Shortcut Input’s Amount, <b>merchant</b> = Merchant, <b>card</b> = Card or Pass.</li>
+    <li>Optional: add <b>Get Dictionary Value</b> for <b>msg</b> from the result, then <b>Show Notification</b> with it, so you see “Added $12.50 at Starbucks”.</li>
+    <li>Pay with Apple Pay once. It shows up in Budget it as “Waiting for the bank” and joins the bank’s copy when it arrives.</li></ol>`;
+  sheet(`<h3>Catch Apple Pay purchases</h3><p class="muted" style="margin:-6px 0 0">Each time you pay with Apple Pay, your iPhone can tell Budget it right away: the store and the amount. It counts in your budgets at once, marked <b>Waiting for the bank</b>. When the bank sends the same charge (same amount, same card, within a few days), the two become one, so nothing is counted twice. A tap the bank never sends (a declined payment) shows under Needs you after a week.</p>
+  <div class="card pad">${k.has ? `<b>The shortcut has a key</b><p class="small muted" style="margin:4px 0 0">Made ${ago(k.at)}${k.used ? ', last used ' + ago(k.used) : ', not used yet'}. A new key stops the old one.</p>` : '<b>No key yet</b><p class="small muted" style="margin:4px 0 0">The key lets the shortcut add purchases and nothing else.</p>'}<div id="tk"></div>
+  <div class="btns"><button class="btn primary" type="button" id="mk">${k.has ? 'Make a new key' : 'Make a key'}</button>${k.has ? '<button class="btn" type="button" id="rm">Remove the key</button>' : ''}</div></div>
+  <b>Set it up on your iPhone</b><div id="st">${steps(null)}</div>
+  <p class="small muted" style="margin:0">People report Apple’s transaction trigger can be late or skip some cards. If a purchase doesn’t show, nothing is lost: it still comes in from your bank as usual.</p>
+  <div class="btns"><button class="btn" type="button" data-close>Done</button></div>`, root => {
+    root.querySelector('#mk').onclick = async () => { const r = await safeCall('/api/tap/key', {}); if (!r || !r.key) return;
+      root.querySelector('#tk').innerHTML = `<p class="note" style="margin-top:10px">Your key (shown once, keep it private):<br><code style="overflow-wrap:anywhere">${esc(r.key)}</code></p><div class="btns"><button class="btn sm" type="button" id="cp">Copy the key</button></div>`;
+      root.querySelector('#st').innerHTML = steps(r.key);
+      root.querySelector('#cp').onclick = () => navigator.clipboard?.writeText(r.key).then(() => toast('Copied', false)).catch(() => {}); };
+    const rm = root.querySelector('#rm'); if (rm) rm.onclick = async () => { if (!confirmTap(rm, 'Tap again to remove it')) return; const r = await safeCall('/api/tap/key/remove', {}); if (r) { close(); toast(r.msg, false); } };
+  });
+}
+
+/* ---------- home and away ---------- */
+async function awaySheet() {
+  if (!LAPTOP) return sheet(`<h3>Home and away</h3><p class="note">On the laptop app, Budget it opens without a PIN at home and asks for one when your phone is away. With Home it connected, it also hides amounts when someone else is home.</p><div class="btns"><button class="btn" type="button" data-close>OK</button></div>`);
+  const L = await getJ('/api/lock'); if (!L) return;
+  const where = L.source === 'homeit' ? (L.level === 'open' ? 'Home it sees your phone at home.' : L.level === 'house' ? `Home it sees your phone away${L.partner ? ' and ' + esc(L.partner) + ' at home' : ', someone else at home'}.` : 'Home it sees nobody’s phone at home.')
+    : L.network ? 'This phone is on your home network.' : 'This phone isn’t on your home network.';
+  sheet(`<h3>Home and away</h3><p class="muted" style="margin:-6px 0 0">At home, Budget it opens as it always has. Away from home, it asks for your PIN first, and stays open for ${L.hours} hours. ${L.homeIt ? 'Home it tells it where your phone is, and when someone else is home, amounts are blurred until you tap the eye and notifications leave them out.' : 'It knows you’re home when this phone is on your home Wi-Fi.'}</p>
+  <p class="note">${where}</p>
+  <label class="chk"><input type="checkbox" id="on" ${L.on ? 'checked' : ''}><span><b>Ask for my PIN away from home</b></span></label>
+  ${L.homeIt ? '<p class="small muted" style="margin:0">Your PIN is Home it’s PIN, the same in all your apps. A PIN set here works too.</p>' : ''}
+  <label class="f">${L.hasPin ? 'New PIN (leave empty to keep it)' : 'Pick a PIN'}<input class="inp" id="pin" inputmode="numeric" autocomplete="new-password" type="password" maxlength="8" placeholder="4 to 8 digits"></label>
+  ${L.hasPin ? '<label class="f">Your PIN now (or your password)<input class="inp" id="old" type="password" autocomplete="current-password"></label>' : ''}
+  <div class="btns"><button class="btn primary" type="button" id="ok">Save</button></div>
+  <b>Home it</b><div class="card pad">${!L.canHomeIt ? '<p class="small muted" style="margin:0">To let Home it say who is home, add HOME_IT_URL to budget-it.env and restart.</p>'
+    : L.homeIt ? `<p class="small" style="margin:0">Connected. Home it says who’s home.</p><div class="btns"><button class="btn sm" type="button" id="hd">Disconnect Home it</button></div>`
+    : `<p class="small muted" style="margin:0">On the laptop, in Home it’s folder, run <code>node server.js mcp-key ${esc(VIEW.me.name.split(' ')[0])}</code> and paste the key it prints here.</p><label class="f">Home it key<input class="inp" id="hk" autocomplete="off"></label><div class="btns"><button class="btn sm" type="button" id="hc">Connect</button></div>`}</div>
+  <div class="btns"><button class="btn" type="button" data-close>Done</button></div>`, root => {
+    root.querySelector('#ok').onclick = async () => { const pin = root.querySelector('#pin').value.trim(), on = root.querySelector('#on').checked, old = root.querySelector('#old')?.value || '';
+      const body = { on, old }; if (pin) body.pin = pin;
+      const r = await safeCall('/api/lock/set', body); if (r) { close(); toast(r.msg, false); } };
+    const hc = root.querySelector('#hc'); if (hc) hc.onclick = async () => { const r = await safeCall('/api/homeit/connect', { key: root.querySelector('#hk').value.trim() }); if (r) { close(); toast(r.msg, false); awaySheet(); } };
+    const hd = root.querySelector('#hd'); if (hd) hd.onclick = async () => { const r = await safeCall('/api/homeit/connect', {}); if (r) { close(); toast(r.msg, false); } };
+  });
+}
+// Away from home with the lock on: only the PIN pad, nothing of the budget
+function pinScreen(info) {
+  const v = document.getElementById('view');
+  document.getElementById('tabs').innerHTML = '';
+  v.innerHTML = `<div class="empty" style="margin-top:18vh;flex-direction:column;text-align:center;max-width:340px;margin-left:auto;margin-right:auto"><span class="edisc">${svg('lock', '')}</span><strong>Type your PIN</strong><span class="muted">${info && info.level === 'house' ? 'Your phone isn’t home, so Budget it asks first.' : 'You’re away from home, so Budget it asks first.'}</span>
+    <form id="pinF" style="display:flex;flex-direction:column;gap:12px;width:100%"><input class="inp" id="pinI" type="password" inputmode="numeric" autocomplete="one-time-code" maxlength="8" aria-label="PIN" style="text-align:center;font-size:1.6rem;letter-spacing:.3em" autofocus>
+    <button class="btn primary" type="submit">Open</button></form><p id="pinE" class="small" role="alert" style="color:var(--alert-ink);margin:0"></p><a class="link" href="/api/logout">Sign out instead</a></div>`;
+  document.getElementById('pinF').onsubmit = async e => { e.preventDefault();
+    const r = await fetch('/api/lock/unlock', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: document.getElementById('pinI').value }) }).catch(() => null);
+    if (r && r.ok) return location.reload();
+    const j = r ? await r.json().catch(() => ({})) : {}; document.getElementById('pinE').textContent = j.error || 'Couldn’t reach the laptop.'; document.getElementById('pinI').value = ''; };
+}
+
+/* ---------- assistant routines ---------- */
+function routinesSheet() {
+  const list = (window.ROUTINES || []).filter(r => r.apps.includes('budget'));
+  sheet(`<h3>Assistant routines</h3><p class="muted" style="margin:-6px 0 0">Wording to give Muse, Claude or ChatGPT once Budget it is connected to it. The assistant reads and decides, Budget it only answers. Connected assistants can also find these by name.</p>
+  ${list.map((r, i) => `<div class="card pad"><b>${esc(r.title)}</b><p class="small muted" style="margin:4px 0 8px">${esc(r.description)}${r.apps.length > 1 ? ' Works best with ' + r.apps.filter(a => a !== 'budget').map(a => a === 'split' ? 'Split it' : 'Home it').join(' and ') + ' connected too.' : ''}</p><p class="small" style="margin:0 0 8px">${esc(r.text)}</p><button class="btn sm" type="button" data-copyr="${i}">Copy</button></div>`).join('')}
+  <div class="btns"><button class="btn" type="button" data-close>Done</button></div>`, root => root.querySelectorAll('[data-copyr]').forEach(b => b.onclick = () => navigator.clipboard?.writeText(list[+b.dataset.copyr].text).then(() => toast('Copied. Paste it to your assistant.', false)).catch(() => toast('Couldn’t copy here. Press and hold the text to copy it.', false))));
+}
+
 function settings() {
   const look = LOOK();
   const row = (act, k, color, title, small) => `<button class="row" type="button" data-act="${act}">${ticK(k, color)}<span class="rt"><b>${title}</b><small>${small}</small></span><span></span></button>`;
@@ -1520,6 +1714,10 @@ function settings() {
   ${row('cats', 'pie', '--c2', 'Categories', `${B.CATS.filter(c => c.custom).length ? B.CATS.filter(c => c.custom).length + ' of your own' : 'Rename them or add your own'}`)}
   ${row('rules', 'rule', '--c6', 'Rules', `${S.rules.length} rule${S.rules.length === 1 ? '' : 's'}`)}
   ${row('money', 'bank', '--c5', 'Currencies', `Totals in ${B.homeCur(S)}${Object.keys(S.rates || {}).length ? ' · ' + Object.entries(S.rates).map(([c, r]) => `1 ${esc(c)} = ${r}`).join(', ') : ''}`)}
+  ${row('away', 'lock', '--c6', 'Home and away', 'Open at home, a PIN when you’re away')}
+  ${row('tap', 'credit', '--c4', 'Catch Apple Pay purchases', 'An iPhone shortcut adds them as you pay')}
+  ${row('routines', 'bot', '--c6', 'Assistant routines', 'Ready-made wording for Muse or Claude')}
+  ${row('recap', 'bars', '--c5', S.recapOff ? 'Monthly recap is off' : 'Monthly recap is on', S.recapOff ? 'Tap to get a short recap on the 1st' : 'A short recap of last month on the 1st. Tap to turn off')}
   ${row('private', 'eye', '--c8', PRIVATE ? 'Show amounts' : 'Hide amounts', PRIVATE ? 'Amounts are blurred on this phone' : 'Blur every number, for checking in public')}
   ${row('splitit', 'people', '--c3', 'Split it', LAPTOP ? (VIEW.splitit ? 'Connected. Send charges to split' : 'Connect to send charges to split') : CLOUD ? 'Works in the laptop app' : 'Send charges to split with your household')}
   ${LAPTOP ? row('push', 'bell', '--c4', 'Phone notifications', 'Budgets, bills, a weekly check-in and alerts') + row('friends', 'people', '--c3', 'People and friends', FREQS ? `${FREQS} friend request${FREQS === 1 ? '' : 's'} waiting` : 'Your @tag, find people, invite someone')
@@ -1536,12 +1734,15 @@ function moneySheet() {
   sheet(`<h3>Currencies</h3><p class="muted" style="margin:-6px 0 0">Net worth, safe to spend and budgets add up in your home currency. An account in another currency keeps its own money and is turned into ${esc(home)} with the rate below.</p>
   <label class="f">Home currency<select class="inp" id="home">${B.CURRENCIES.map(c => `<option ${c === home ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
   ${used.length ? `<b>Rates</b>${used.map(c => `<label class="f">1 ${esc(c)} is this many ${esc(home)}<input class="inp" data-rate="${esc(c)}" inputmode="decimal" placeholder="Like ${c === 'USD' && home === 'CAD' ? '1.39' : '1.00'}" value="${S.rates && S.rates[c] ? S.rates[c] : ''}"></label>`).join('')}
-    <p class="small muted" style="margin:0">${S.ratesAt ? 'Last changed ' + ago(S.ratesAt) + '. ' : ''}New charges use the rate of the day they come in. Older ones keep theirs.</p>` : `<p class="note">All your accounts are in ${esc(home)}. Pick another currency on an account and its rate shows up here.</p>`}
+    <p class="small muted" style="margin:0">${S.ratesAt ? 'Last changed ' + ago(S.ratesAt) + '. ' : ''}New charges use the rate of the day they come in. Older ones keep theirs.</p>
+    ${LAPTOP ? `<label class="chk"><input type="checkbox" id="auto" ${S.autoRates === false ? '' : 'checked'}><span><b>Update them every morning</b><br><span class="muted small">From the ${home === 'CAD' ? 'Bank of Canada' : 'European Central Bank'}${S.ratesOn ? ', last on ' + esc(S.ratesOn.day) : ''}. Off keeps the rates you type.</span></span></label>` : ''}` : `<p class="note">All your accounts are in ${esc(home)}. Pick another currency on an account and its rate shows up here.</p>`}
   <div class="btns"><button class="btn primary" type="button" id="ok">Save</button>${LAPTOP && used.length ? '<button class="btn" type="button" id="boc">Get today’s rates</button>' : ''}<button class="btn" type="button" data-close>Cancel</button></div>`, root => {
     const boc = root.querySelector('#boc'); if (boc) boc.onclick = () => { close(); post('/api/rates/today', {}); };
     root.querySelector('#ok').onclick = async () => {
       const h = root.querySelector('#home').value, rs = [...root.querySelectorAll('[data-rate]')].map(i => [i.dataset.rate, i.value.trim()]).filter(([, v]) => v !== '');
+      const au = root.querySelector('#auto');
       close();
+      if (au && au.checked !== (S.autoRates !== false)) await api('rates.auto', { on: au.checked }, true);
       if (h !== home) return api('money.home', { home: h });
       for (const [c, v] of rs) if (num(v) !== (S.rates || {})[c]) await api('money.rate', { cur: c, rate: num(v) }, true);
       render(); toast('Saved', false);
@@ -1857,10 +2058,15 @@ function personSheet(p) {
   });
 }
 function whatsnew() {
-  sheet(`<span><span class="ver">v1.4.0</span> <span class="muted small" style="font-weight:700">December 2026</span></span><h3>Check charges with your assistant, split them later</h3>
+  sheet(`<span><span class="ver">v1.5.0</span> <span class="muted small" style="font-weight:700">December 4, 2026</span></span><h3>See what’s coming, and never count a purchase twice</h3>
+  <p style="margin:-4px 0 0">A money calendar for the weeks ahead, your card’s statement dates, money you’re owed back, and Apple Pay purchases the moment you tap.</p>
+  <div class="rel"><h4>New</h4><ul><li>Money calendar: your chequing day by day for six weeks, with pay, bills and card payments, the lowest point, and “Can I afford it?” for a purchase on a given day. Put planned purchases on it.</li><li>Card statement dates: type when a card’s statement closes and when it’s due. Safe to spend then only takes off what’s due before payday, and you’re reminded before the due date.</li><li>Money coming back: mark a return or a refund you’re owed, and it’s ticked off when the credit arrives. Two weeks with nothing and it shows under Needs you.</li><li>Return-by and warranty dates on a purchase, with a reminder two days before the last day to return it.</li><li>Catch Apple Pay purchases: an iPhone Shortcut adds a purchase the moment you tap. It waits for the bank and becomes the bank’s charge when it arrives, so it never counts twice.</li><li>Home and away: set a PIN, and Budget it asks for it when you open it away from home. Connected to Home it, it also keeps amounts out of sight when someone else is home.</li><li>Reports: any dates, money in and out as a picture, by category and by store, and needs, wants and savings. A short recap of last month on the 1st.</li><li>Assistant routines: ready-made wording for Muse or Claude, like a Sunday money check-in or checking new charges. Connected assistants find them by name.</li><li>Bills every 2 weeks or every week: add one with the day the next is due, and Budget it spots ones that come out every 2 weeks on its own. They show on the calendar, in safe to spend and in reminders.</li></ul>
+  <h4>Improved</h4><ul><li>Exchange rates update every morning from the Bank of Canada.</li><li>Updates for the same bank take turns, so the daily update and the bank’s own message can’t bring the same charge in twice.</li><li>Assistants on the newest connector version (2026-07-28) work, and older ones work as before.</li></ul>
+  <h4>Fixed</h4><ul><li>Budget it never sits on “Opening your budget” for good: after 20 seconds it opens your last saved copy, and if something goes wrong it says what, with Try again.</li></ul></div>
+  <details class="rel"><summary><b>v1.4.0 · Check charges with your assistant, split them later</b></summary><div>
   <p style="margin:-4px 0 0">Let your AI assistant go through new charges, and move a charge to Split it to divide later.</p>
-  <div class="rel"><h4>New</h4><ul><li>More categories, and smaller ones inside them, like Coffee in Dining out and Gas in Transport. A budget can be on either.</li><li>Move to Split it, divide later: a charge waits in Split it under To split until you divide it between friends. Then only your share counts here.</li><li>Your assistant can go through all your new charges in one go: keep or fix each category, make a rule, add a note or tags, or hide one. It shows you its plan first.</li><li>It sees why each category was picked, what that place usually costs, and flags possible double charges, unusually big charges and new subscriptions to ask you about.</li><li>It can split a charge across two categories, like a Costco run that was part groceries and part home.</li></ul>
-  <h4>Fixed</h4><ul><li>A new bank’s older history no longer piles up in New from your bank. Only charges from around the day you connected it wait there.</li><li>After a restart, banks that missed their turn update within a minute.</li><li>A purchase on your card is no longer counted as a transfer because the same amount arrived in another account.</li><li>Bank messages keep arriving after Plaid has a bad minute.</li><li>Long numbers fit their tiles, and sheets are no longer cut off at the top in a phone browser.</li></ul></div>
+  <h4>New</h4><ul><li>More categories, and smaller ones inside them, like Coffee in Dining out and Gas in Transport. A budget can be on either.</li><li>Move to Split it, divide later: a charge waits in Split it under To split until you divide it between friends. Then only your share counts here.</li><li>Your assistant can go through all your new charges in one go: keep or fix each category, make a rule, add a note or tags, or hide one. It shows you its plan first.</li><li>It sees why each category was picked, what that place usually costs, and flags possible double charges, unusually big charges and new subscriptions to ask you about.</li><li>It can split a charge across two categories, like a Costco run that was part groceries and part home.</li></ul>
+  <h4>Fixed</h4><ul><li>A new bank’s older history no longer piles up in New from your bank. Only charges from around the day you connected it wait there.</li><li>After a restart, banks that missed their turn update within a minute.</li><li>A purchase on your card is no longer counted as a transfer because the same amount arrived in another account.</li><li>Bank messages keep arriving after Plaid has a bad minute.</li><li>Long numbers fit their tiles, and sheets are no longer cut off at the top in a phone browser.</li></ul></div></details>
   <details class="rel"><summary><b>v1.3.1 · A security update</b></summary><div><h4>Security</h4><ul><li>Opened from Home it or Split it without typing your password, Budget it works as usual for a day. Changing your password, email or sign-in code, the owner’s page and assistant keys ask you to sign in here first.</li><li>Phone notifications only go to real push services, never to an address on your home network.</li><li>Over https, your browser is told to stay on https.</li></ul></div></details>
   <details class="rel"><summary><b>v1.3.0 · A calmer Budget it</b></summary><div><h4>New</h4><ul><li>A new logo: the Home iT family’s house, part full, with the amber showing what is left.</li><li>A new look: Day and Night colours that follow your phone, new type and icons, calm cards. Pick Day or Night yourself in Settings, Look.</li><li>Home opens with safe to spend until payday, then what needs you, your budgets and what’s coming up.</li><li>Adding a purchase says what it leaves in that budget before you save it.</li><li>New charges arrive within minutes of your bank posting them.</li><li>Pick how early you hear about a bill, and Home it shows your bills.</li><li>Your AI assistant can do what the app does: check new charges, note, tag or hide a charge, add bills, set your pay, make rules and more.</li><li>Your AI assistant can plan your budgets with you from your usual spending and save the plan once you agree. It can also change goals, review your subscriptions and check in on your month.</li></ul>
   <h4>Improved</h4><ul><li>Bills show their date like a calendar page.</li><li>One focus ring on fields, and the fonts load from your laptop instead of Google.</li></ul>
@@ -1905,8 +2111,10 @@ document.addEventListener('click', e => {
   if (d.unlink) { const it = VIEW.items.find(i => i.id === d.unlink); return sheet(`<h3>Disconnect ${esc(it.inst)}?</h3><p style="margin:-6px 0 0">The connection is deleted here and at Plaid, so nothing new comes in. Its accounts and transactions stay, marked disconnected, with your categories, notes and splits. You can delete that history from each account afterwards.</p>${VIEW.plaid.limit ? `<p class="note"><b>Reconnecting this bank later will use another one</b> of your ${VIEW.plaid.limit} free bank connections (${Math.max(0, VIEW.plaid.limit - VIEW.plaid.used)} left). If it only stopped updating, close this and use Reconnect instead.</p>` : ''}<div class="btns"><button class="btn primary" type="button" id="ok">Disconnect</button><button class="btn" type="button" data-close>Cancel</button></div>`, root => root.querySelector('#ok').onclick = () => { close(); post('/api/plaid/remove', { item: it.id }); }); }
   const bulk = args => { const ids = [...picked]; picked = new Set(); selecting = false; api('txn.bulk', { ids, ...args }); };
   ({ add: () => addSheet(), review, plaid, csv, rules, cats, whatsnew, settings, income, newgoal: newGoal, invite, push: pushOn,
-    safe: safeSheet, addbill: () => billForm(null), export: exportCsv, money: moneySheet, signin: signInSheet, friends: friendsSheet, assistants: assistantsSheet, owner: ownerSheet, mydata: myDataSheet, ownernote: ownerNoteSheet,
-    private: () => { PRIVATE = !PRIVATE; store.set('bi-private', PRIVATE); close(); render(); toast(PRIVATE ? 'Amounts are hidden. Tap the eye to show them.' : 'Amounts are showing', false); },
+    safe: safeSheet, calendar: calendarSheet, reports: () => reportSheet(), tap: tapSheet, away: awaySheet, routines: routinesSheet,
+    autorates: () => { close(); api('rates.auto', { on: S.autoRates === false }); }, recap: () => { close(); api('recap.set', { on: !!S.recapOff }); },
+    addbill: () => billForm(null), export: exportCsv, money: moneySheet, signin: signInSheet, friends: friendsSheet, assistants: assistantsSheet, owner: ownerSheet, mydata: myDataSheet, ownernote: ownerNoteSheet,
+    private: () => { PRIVATE = !PRIVATE; store.set('bi-private', PRIVATE); try { if (!PRIVATE) sessionStorage.setItem('bi-shown', '1'); } catch {} close(); render(); toast(PRIVATE ? 'Amounts are hidden. Tap the eye to show them.' : 'Amounts are showing', false); },
     splitit: () => { close(); if (LAPTOP) return splitConnect(); if (CLOUD) return toast('Sending to Split it works in the laptop app, where both apps run.', false); toast('On the laptop, connect Split it here, then use "Split it with someone" on any charge.', false); },
     select: () => { selecting = true; picked = new Set(); render(); }, selectoff: () => { selecting = false; picked = new Set(); render(); },
     bulkcat: () => sheet(`<h3>Move ${picked.size} charge${picked.size === 1 ? '' : 's'} to</h3>${catButtons('')}<div class="btns"><button class="btn" type="button" data-close>Cancel</button></div>`, root => root.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { close(); bulk({ c: b.dataset.cat }); })),
@@ -1931,7 +2139,21 @@ document.addEventListener('keydown', e => {
     else if (!e.shiftKey && (document.activeElement === last || !L.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
   }
 });
-boot();
+// If opening fails (a broken saved copy, a code error), say so with the reason instead of "Opening your budget" for ever
+function bootFailed(e) {
+  console.error('Budget it could not open:', e);
+  const v = document.getElementById('view'); if (!v || S && document.querySelector('#view > :not(p)')) return;
+  v.innerHTML = `<div class="empty" style="margin-top:24vh;flex-direction:column;text-align:center"><span><strong>Budget it couldn’t open</strong>${esc(String(e && e.message || e || 'Unknown error').slice(0, 200))}</span><div class="btns" style="justify-content:center"><button class="btn primary" type="button" id="bootAgain">Try again</button><button class="btn" type="button" id="bootFresh">Clear this phone’s copy and try again</button></div><span class="muted small">Your budget on the laptop is not touched.</span></div>`;
+  document.getElementById('bootAgain').onclick = () => location.reload();
+  document.getElementById('bootFresh').onclick = async () => {
+    try { localStorage.removeItem('bi-view'); } catch {}
+    try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
+    try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch {}
+    location.reload();
+  };
+}
+window.addEventListener('error', e => { if (document.querySelector('#view > p.pad')) bootFailed(e.error || e.message); });
+boot().catch(bootFailed);
 </script>
 </body>
 </html>

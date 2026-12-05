@@ -237,6 +237,28 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     return Object.keys(store.clients).length < MAX_CLIENTS;
   }
 
+  // ---------- Client ID Metadata Documents (the newer way for an assistant to say who it is) ----------
+  // Its client_id is an https address of a small JSON file naming it and where it may be sent back to. Fetched from
+  // the internet only (never this laptop or the home network), kept for an hour, at most 16 KB.
+  const cimdCache = new Map();   // url -> { at, c }
+  async function cimd(id) {
+    let u; try { u = new URL(String(id || '')); } catch { return null; }
+    if (u.protocol !== 'https:' || u.pathname === '/' || u.hash || u.username || u.password || String(id).length > 500) return null;
+    const hit = cimdCache.get(id); if (hit && Date.now() - hit.at < 3600e3) return hit.c;
+    let c = null;
+    try {
+      const host = u.hostname.replace(/^\[|\]$/g, '');
+      const addrs = require('net').isIP(host) ? [{ address: host }] : await require('dns').promises.lookup(host, { all: true });
+      if (!addrs.length || addrs.some(a => !h.internalIp || h.internalIp(a.address))) throw new Error('not public');
+      const r = await fetch(id, { redirect: 'error', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(5000) });
+      const t = r.ok ? await r.text() : ''; if (!t || t.length > 16e3) throw new Error('bad');
+      const d = JSON.parse(t), uris = Array.isArray(d.redirect_uris) ? d.redirect_uris.map(String) : [];
+      if (d.client_id !== id || !d.client_name || !uris.length || uris.length > 10 || !uris.every(okRedirect)) throw new Error('bad document');
+      c = { name: String(d.client_name).slice(0, 60), redirect_uris: uris, secret: null, at: Date.now(), cimd: true };
+    } catch { c = null; }
+    cimdCache.set(id, { at: Date.now(), c }); if (cimdCache.size > 200) cimdCache.delete(cimdCache.keys().next().value);
+    return c;
+  }
   async function oauth(req, res, url) {
     const p = url.pathname, b = base(req);
     if (req.method === 'OPTIONS') return json(res, 204);
@@ -246,7 +268,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       return json(res, 200, {
         issuer: b, authorization_endpoint: b + '/oauth/authorize', token_endpoint: b + '/oauth/token', registration_endpoint: b + '/oauth/register',
         response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'],
-        token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'], scopes_supported: ['budget-it']
+        token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'], scopes_supported: ['budget-it'],
+        client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true
       });
     if (p === '/oauth/register' && req.method === 'POST') {
       const m = await readForm(req);
@@ -264,10 +287,10 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     }
     if (p === '/oauth/authorize') {
       const q = req.method === 'POST' ? await readForm(req) : Object.fromEntries(url.searchParams);
-      const c = Object.hasOwn(store.clients, q.client_id || '') ? store.clients[q.client_id] : null;
+      const c = Object.hasOwn(store.clients, q.client_id || '') ? store.clients[q.client_id] : await cimd(q.client_id);
       if (!c) return page(res, 400, `<div class="box"><h1>Unknown app</h1><p>Try connecting Budget it from your assistant again.</p></div>`);
       if (!c.redirect_uris.includes(q.redirect_uri)) return page(res, 400, `<div class="box"><h1>That link doesn’t match</h1><p>Try connecting again from your assistant.</p></div>`);
-      const back = params => { const u = new URL(q.redirect_uri); for (const [k, v] of Object.entries(params)) if (v) u.searchParams.set(k, v); res.writeHead(302, { Location: u.toString(), 'Cache-Control': 'no-store' }); res.end(); };
+      const back = params => { const u = new URL(q.redirect_uri); params = { ...params, iss: b }; for (const [k, v] of Object.entries(params)) if (v) u.searchParams.set(k, v); res.writeHead(302, { Location: u.toString(), 'Cache-Control': 'no-store' }); res.end(); };
       // A request that isn't right is answered here, never by sending the browser on: anyone can register an app with
       // any https return address, so that would let a link to this site land people on any page.
       const wrong = why => page(res, 400, `<div class="box"><h1>That assistant asked in a way Budget it doesn’t allow</h1><p>${why} Try connecting again from your assistant, or check it’s up to date.</p></div>`);
@@ -309,7 +332,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       const basic = /^Basic\s+(\S+)/i.exec(req.headers.authorization || '');
       const dec = v => { try { return decodeURIComponent(v ?? ''); } catch { return ''; } };   // a broken one is just a wrong secret
       if (basic) { const [i, s] = Buffer.from(basic[1], 'base64').toString().split(':').map(dec); m.client_id = m.client_id || i; m.client_secret = m.client_secret || s; }
-      const c = Object.hasOwn(store.clients, String(m.client_id || '')) ? store.clients[m.client_id] : null;
+      const c = Object.hasOwn(store.clients, String(m.client_id || '')) ? store.clients[m.client_id] : await cimd(m.client_id);
       if (!c || (c.secret && sha(m.client_secret || '') !== c.secret)) return json(res, 401, { error: 'invalid_client' });
       let uid, ro = false, since = Date.now();
       if (m.grant_type === 'authorization_code') {
@@ -321,6 +344,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         }
         uid = rec.uid; ro = !!rec.ro;
         c.used = Date.now();   // this app finished signing in, so it's kept
+        if (c.cimd && !Object.hasOwn(store.clients, m.client_id)) store.clients[m.client_id] = c;   // its name for the list of assistants
       } else if (m.grant_type === 'refresh_token') {
         const k = sha(m.refresh_token || ''), rec = store.tokens[k];
         if (!rec || rec.kind !== 'refresh' || rec.client !== m.client_id || dead(rec)) return json(res, 400, { error: 'invalid_grant' });
@@ -361,6 +385,19 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     if (/^\d{4}-\d\d-\d\d$/.test(x) && B.toDate(x) === x) { if (x > t) throw new Error(`${name} can’t be after today (${t}).`); return x; }
     throw new Error(`${name} has to be a day like ${t}, or “today” or “yesterday”.`);
   };
+  // A day from today on: 2026-12-19, "today", "tomorrow", "friday" (the next one), "in 10 days"
+  const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const laterArg = (v, name = 'date') => {
+    const x = norm(v).replace(/^(this|next|on) /, ''), t = h.today();
+    if (!x || x === 'today') return t;
+    if (x === 'tomorrow') return shiftDay(t, 1);
+    const n = /^in (\d{1,3}) days?$/.exec(x); if (n) return shiftDay(t, +n[1]);
+    const w = WEEKDAYS.findIndex(d => d.startsWith(x.slice(0, 3)) && x.length >= 3);
+    if (w >= 0 && /^[a-z]+$/.test(x)) { const now = new Date(t + 'T12:00:00').getDay(); return shiftDay(t, ((w - now + 7) % 7) || 7); }
+    if (/^\d{4}-\d\d-\d\d$/.test(x) && B.toDate(x) === x) { if (x < t) throw new Error(`${name} has to be today (${t}) or later.`); return x; }
+    throw new Error(`${name} has to be a day like ${shiftDay(t, 7)}, or “tomorrow”, “friday” or “in 10 days”.`);
+  };
+  const anyDayArg = (v, name = 'date') => { const x = norm(v); if (/^\d{4}-\d\d-\d\d$/.test(x) && B.toDate(x) === x) return x; return x === '' || x === 'none' ? '' : laterArg(v, name); };
   const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
   // A month: 2026-11, "this month", "last month", "next month" or a name ("October", "Oct 2025"). A name without a
   // year is the latest one so far, or with ahead the next one (for a goal's end).
@@ -489,7 +526,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return `${v > 0 ? 'Added' : 'Took out'} ${money(Math.abs(v), st)} ${v > 0 ? 'to' : 'from'} ${said(now.n)} (${money(now.saved, st)} of ${money(now.target, st)} saved).`;
       } },
     { name: 'safe_to_spend', title: 'Safe to spend until payday', annotations: { readOnlyHint: true },
-      description: 'How much is free until the next paycheque: money in chequing, minus what is owed on credit cards, minus bills due before payday. Also when the next pay is expected.',
+      description: 'How much is free until the next paycheque: money in chequing, minus what is owed on credit cards (only what is due before payday, for a card with its statement dates set), minus bills due before payday. Also when the next pay is expected.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), x = B.safeToSpend(s, t);
@@ -499,16 +536,16 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due })) } };
       } },
     { name: 'list_bills', title: 'Bills and subscriptions', annotations: { readOnlyHint: true },
-      description: 'Bills and subscriptions Budget it found from repeat charges (plus ones the person added), with when each is due next and whether this month is paid. Good for warning the person before a charge comes out.',
+      description: 'Bills and subscriptions Budget it found from repeat charges (plus ones the person added), monthly, yearly, weekly or every 2 weeks, with when each is due next and whether the last one is paid. Good for warning the person before a charge comes out.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), up = B.upcoming(s, h.today());
         if (!up.length) return 'No bills found yet. They show up after a charge repeats in a second month.';
-        const subs = up.filter(b => b.sub), year = subs.reduce((x, b) => x + b.a * (b.every === 'year' ? 1 : 12), 0);
-        const text = up.map(b => `${said(b.n)}: ${b.varies ? 'about ' : ''}${$(b.a)} ${b.every === 'year' ? 'a year' : 'a month'}, ${b.paid ? 'paid this month, next ' + b.due : 'due ' + b.due}${b.sub ? ' (subscription)' : ''}`).join('\n') + (subs.length ? `\n\nSubscriptions cost ${$(year)} a year.` : '');
+        const subs = up.filter(b => b.sub), year = subs.reduce((x, b) => x + b.a * B.perYear(b), 0);
+        const text = up.map(b => `${said(b.n)}: ${b.varies ? 'about ' : ''}${$(b.a)} ${B.everyText(b)}, ${b.paid ? (B.GAP[b.every] ? 'just paid, next ' : 'paid this month, next ') + b.due : (b.late ? 'late, was due ' : 'due ') + b.due}${b.sub ? ' (subscription)' : ''}`).join('\n') + (subs.length ? `\n\nSubscriptions cost ${$(year)} a year.` : '');
         // the same list as data, in home currency, for apps that show it (Home it's Inbox page)
         return { text, data: { currency: B.homeCur(s), subsYearly: B.round2(year), remindDays: B.remindDays(s),
-          bills: up.map(b => ({ name: b.n, amount: b.a, due: b.due, days: b.days, paid: !!b.paid, late: !!b.late, sub: !!b.sub, every: b.every === 'year' ? 'year' : 'month', varies: !!b.varies })) } };
+          bills: up.map(b => ({ name: b.n, amount: b.a, due: b.due, days: b.days, paid: !!b.paid, late: !!b.late, sub: !!b.sub, every: b.every, perYear: B.perYear(b), varies: !!b.varies })) } };
       } },
     { name: 'year_review', title: 'Year in review', annotations: { readOnlyHint: true },
       description: 'A review of a calendar year (default this year so far): money in and out, how much was kept, spending by category, the top places, the biggest month and what subscriptions cost a year.',
@@ -615,10 +652,11 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         for (const b of over) lines.push(b.state === 'over' ? `${b.name} is over budget by ${$(-b.left)}.` : `${b.name} is ${Math.round(b.spent / b.limit * 100)}% used, ${$(b.left)} left.`);
         for (const a of al) lines.push(`${said(a.title)}: ${said(a.body)}`);
         for (const b of soon) lines.push(`${said(b.n)} ${$(b.a)} ${b.late ? 'looks late (was due ' + b.due + ')' : b.days === 0 ? 'is due today' : 'is due ' + b.due}.`);
+        const more = B.needsYou(s, t); for (const x of more) lines.push(`${said(x.title)}: ${said(x.body)}`);
         const safe = B.safeToSpend(s, t);
         const text = (lines.length ? lines.join('\n') : 'Nothing needs the person right now.') + (safe ? `\n\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}.` : '');
         return { text, data: { newCharges: fresh.length, budgets: over.map(b => ({ name: b.name, state: b.state, left: b.left })), alerts: al.map(a => ({ kind: a.kind, title: a.title })),
-          billsSoon: soon.map(b => ({ name: b.n, amount: b.a, due: b.due, late: !!b.late })), safe: safe ? safe.amount : null, currency: B.homeCur(s) } };
+          billsSoon: soon.map(b => ({ name: b.n, amount: b.a, due: b.due, late: !!b.late })), more: more.map(x => ({ kind: x.kind, title: x.title })), safe: safe ? safe.amount : null, currency: B.homeCur(s) } };
       } },
     { name: 'new_charges', title: 'New charges to check', annotations: { readOnlyHint: true },
       description: 'Lists the charges that came in from the bank and haven’t been checked yet, so you can go through them for the person. Each line starts with an id, then the date, place, amount and the category Budget it picked and why (the person’s rule, the same as last time at that place, or only a guess), what that place usually costs, and flags: possible double charge, much bigger than usual, a new subscription, pending. Decide each one with review_charges; ask the person about the flagged ones and the guesses you aren’t sure of.',
@@ -722,14 +760,18 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       } },
     { name: 'add_bill', title: 'Add a bill', annotations: { destructiveHint: false },
       description: 'Adds a bill or subscription Budget it can’t spot by itself (like rent paid by e-transfer), so it shows on Plans, in safe to spend and in reminders. Confirm with the user first.',
-      inputSchema: { type: 'object', properties: { name: { type: 'string' }, amount: { type: 'number', exclusiveMinimum: 0, description: AMOUNT }, day: { type: 'integer', minimum: 1, maximum: 31, description: 'Day of the month it’s due' },
-        every: { type: 'string', enum: ['month', 'year'], default: 'month' }, month: { type: 'integer', minimum: 1, maximum: 12, description: 'For a yearly bill, the month it’s due (1 to 12)' }, category: { type: 'string', description: SPEND_HELP + ' Default home.' }, subscription: { type: 'boolean', default: false } }, required: ['name', 'amount', 'day'] },
+      inputSchema: { type: 'object', properties: { name: { type: 'string' }, amount: { type: 'number', exclusiveMinimum: 0, description: AMOUNT }, day: { type: 'integer', minimum: 1, maximum: 31, description: 'Day of the month it’s due (monthly and yearly bills)' },
+        every: { type: 'string', enum: ['month', 'year', '2weeks', 'week'], default: 'month', description: '2weeks is every two weeks (biweekly)' },
+        start: { type: 'string', description: 'For a weekly or every-2-weeks bill: the day the next one is due, YYYY-MM-DD' }, month: { type: 'integer', minimum: 1, maximum: 12, description: 'For a yearly bill, the month it’s due (1 to 12)' }, category: { type: 'string', description: SPEND_HELP + ' Default home.' }, subscription: { type: 'boolean', default: false } }, required: ['name', 'amount'] },
       run(uid, a) {
         const c = a.category ? findCat(a.category) : 'home'; if (!c) throw new Error('Unknown category. ' + catList(true));
         const amount = amountArg(a.amount); if (!(amount > 0)) throw new Error('amount has to be more than 0.');
-        h.applyOp(uid, 'bill.add', { n: a.name, amount, d: a.day, every: a.every, month: a.month, c, sub: !!a.subscription });
+        const every = B.okEvery(a.every);
+        if (B.GAP[every] && !a.start) throw new Error('A weekly or every-2-weeks bill needs start: the day the next one is due, YYYY-MM-DD.');
+        if (!B.GAP[every] && a.day == null) throw new Error('A monthly or yearly bill needs day: the day of the month it’s due.');
+        h.applyOp(uid, 'bill.add', { n: a.name, amount, d: a.day, every, month: a.month, start: a.start, c, sub: !!a.subscription });
         const s = h.stateOf(uid), b = B.upcoming(s, h.today()).find(x => x.mine && x.n === String(a.name).trim().slice(0, 40));
-        return `Added ${said(a.name)}: ${money(amount, s)} ${a.every === 'year' ? 'a year' : 'a month'}${b ? ', due ' + b.due : ''}.`;
+        return `Added ${said(a.name)}: ${money(amount, s)} ${B.everyText({ every })}${b ? ', due ' + b.due : ''}.`;
       } },
     { name: 'remove_bill', title: 'Remove a bill', annotations: { destructiveHint: true },
       description: 'Removes a bill by name: one the person added is deleted, one Budget it found from repeat charges is hidden from the bill list (the charges stay). Confirm with the user first.',
@@ -830,9 +872,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), up = B.upcoming(s, h.today()).filter(b => b.sub);
         if (!up.length) return { text: 'No subscriptions found. They show up after the same charge repeats, or when the person adds one as a subscription.', data: { subscriptions: [] } };
-        const rows = up.map(b => ({ name: b.n, amount: b.a, every: b.every === 'year' ? 'year' : 'month', yearly: B.round2(b.a * (b.every === 'year' ? 1 : 12)), due: b.due })).sort((x, y) => y.yearly - x.yearly);
+        const rows = up.map(b => ({ name: b.n, amount: b.a, every: b.every, yearly: B.round2(b.a * B.perYear(b)), due: b.due })).sort((x, y) => y.yearly - x.yearly);
         const year = B.round2(rows.reduce((x, r) => x + r.yearly, 0)), pay = +(s.expectIncome || 0);
-        const text = rows.map(r => `${said(r.name)}: ${$(r.amount)} a ${r.every}, ${$(r.yearly)} a year, next ${r.due}`).join('\n') +
+        const text = rows.map(r => `${said(r.name)}: ${$(r.amount)} ${B.everyText(r)}, ${$(r.yearly)} a year, next ${r.due}`).join('\n') +
           `\n\n${rows.length} subscription${rows.length === 1 ? '' : 's'}, ${$(year)} a year (${$(year / 12)} a month)` + (pay ? `, ${Math.round(year / 12 / pay * 100)}% of take-home pay.` : '.') +
           '\nTo stop one, the person cancels it with the company; remove_bill only takes it off this list.';
         return { text, data: { currency: B.homeCur(s), yearly: year, subscriptions: rows } };
@@ -851,6 +893,90 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
           (pace.length ? '\nOn pace to go over: ' + pace.map(b => `${b.name} (${$(b.spent)} of ${$(b.limit)}, heading for ${$(b.end)})`).join('; ') + '.' : '\nNo budget is on pace to go over.') +
           (safe && safe.payday ? `\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}, about ${$(safe.perDay)} a day.` : '');
         return { text, data: { currency: B.homeCur(s), day: d, daysInMonth: dim, spentSoFar: now, usualSoFar: usual, overPace: pace.map(b => ({ category: b.cat, name: b.name, spent: b.spent, limit: b.limit, monthEnd: b.end })), safeToSpend: safe ? safe.amount : null } };
+      } },
+    // ---------- the money calendar ----------
+    { name: 'money_calendar', title: 'Money calendar', annotations: { readOnlyHint: true },
+      description: 'The person’s chequing balance day by day for the coming weeks: pay coming in, bills and card payments going out, their usual everyday spending from chequing, and purchases they planned. Names the lowest point and its day. Use it for “will I be short before payday?” and to warn early.',
+      inputSchema: { type: 'object', properties: { days: { type: 'number', description: 'How far ahead, 7 to 90 days (42 if left out)' } } },
+      run(uid, a) {
+        const s = h.stateOf(uid), t = h.today(), days = Math.max(7, Math.min(90, Math.round(+a.days || 42))), f = B.forecast(s, t, { days });
+        if (f.noChequing) return 'There is no chequing account in Budget it yet, so there is nothing to forecast. Connect a bank or add an account.';
+        const ev = f.days.filter(d => d.items.length).map(d => `${d.date}: ${d.items.map(x => `${said(x.n)} ${x.a > 0 ? '+' : ''}${$(x.a)}${x.guess ? ' (date guessed, no due date set)' : x.estimate ? ' (estimate)' : ''}${x.late ? ' (late)' : ''}`).join(', ')} → ${$(d.bal)}`);
+        const text = `Chequing now ${$(f.start)}. Usual everyday spending from chequing: about ${$(f.daily)} a day.\nLowest point: ${$(f.low.bal)} on ${f.low.date}${f.low.bal < 0 ? ' (short)' : f.tight ? ' (tight)' : ''}. In ${days} days: ${$(f.end)}.\n\n` + (ev.join('\n') || 'Nothing planned or due in that time.');
+        return { text, data: { currency: B.homeCur(s), start: f.start, daily: f.daily, low: f.low, end: f.end, tight: f.tight, days: f.days.map(d => ({ date: d.date, bal: d.bal, items: d.items })) } };
+      } },
+    { name: 'can_i_afford', title: 'Can I afford it', annotations: { readOnlyHint: true },
+      description: 'Checks a purchase against the money calendar: does chequing stay above zero (and above a $100 cushion) from that day on, with pay, bills and card payments counted? Says the lowest point with and without it.',
+      inputSchema: { type: 'object', properties: { amount: { type: 'number', description: AMOUNT }, date: { type: 'string', description: 'The day, like 2026-12-19, “friday” or “in 10 days” (today if left out)' } }, required: ['amount'] },
+      run(uid, a) {
+        const s = h.stateOf(uid), t = h.today(), amt = Math.abs(amountArg(a.amount)), date = laterArg(a.date), r = B.afford(s, t, amt, date);
+        if (r.noChequing) return 'There is no chequing account in Budget it yet, so it can’t tell.';
+        return { text: `${$(amt)} on ${date}: ${r.comfy ? 'yes, comfortably' : r.ok ? 'yes, but it gets tight' : 'no, chequing would go below zero'}. Lowest point after it: ${$(r.low.bal)} on ${r.low.date} (without it: ${$(r.lowBefore.bal)} on ${r.lowBefore.date}).`,
+          data: { ok: r.ok, comfy: r.comfy, low: r.low, lowBefore: r.lowBefore, currency: B.homeCur(s) } };
+      } },
+    { name: 'plan_purchase', title: 'Plan a purchase', annotations: { destructiveHint: false },
+      description: 'Puts a purchase the person plans (“winter tires, $900, on the 19th”) on their money calendar, so the forecast counts it. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' }, amount: { type: 'number', description: AMOUNT }, date: { type: 'string', description: 'Like 2026-12-19, “friday” or “in 10 days”' } }, required: ['name', 'amount', 'date'] },
+      run(uid, a) { return h.applyOp(uid, 'plan.add', { n: a.name, amount: Math.abs(amountArg(a.amount)), date: laterArg(a.date) }).msg; } },
+    { name: 'remove_planned', title: 'Remove a planned purchase', annotations: { destructiveHint: true },
+      description: 'Takes a planned purchase off the money calendar, by its name. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+      run(uid, a) { const s = h.stateOf(uid), q = norm(a.name), x = (s.planned || []).find(p => norm(p.n) === q) || (s.planned || []).find(p => norm(p.n).includes(q));
+        if (!x) throw new Error('No planned purchase called that. Planned: ' + ((s.planned || []).map(p => said(p.n)).join(', ') || 'none'));
+        h.applyOp(uid, 'plan.delete', { id: x.id }); return `Removed ${said(x.n)} from the calendar.`; } },
+    // ---------- cards ----------
+    { name: 'card_statements', title: 'Card statements', annotations: { readOnlyHint: true },
+      description: 'For each credit card with its statement dates set: when the statement closes and at how much so far, what is left to pay on the last statement and its due date, and whether it is late. Cards without dates are listed too, so you can offer to set them.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) {
+        const s = h.stateOf(uid), t = h.today(), cards = (s.accounts || []).filter(x => !x.other && !x.disconnected && x.type === 'Credit card');
+        if (!cards.length) return 'No credit cards in Budget it.';
+        const out = cards.map(c => { const y = B.cardCycle(s, c, t);
+          if (!y) return `${said(c.name)}: owes ${$(Math.max(0, -B.inHome(s, c)))}. No statement dates set (set_card_dates).`;
+          return `${said(c.name)}: closes ${y.nextClose} (in ${y.closesIn} days) at about ${$(y.owe)}, due ${y.nextDue}. ${y.left >= 0.5 ? `${$(y.left)} left on the last statement, due ${y.lastDue}${y.late ? ' — LATE' : ''}.` : 'Last statement paid.'}`; });
+        return { text: out.join('\n'), data: { currency: B.homeCur(s), cards: B.cardCycles(s, t) } };
+      } },
+    { name: 'set_card_dates', title: 'Set a card’s statement dates', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Saves the day of the month a credit card’s statement closes and the day its payment is due (from the statement). Safe to spend then takes off only what is due before payday, and the person gets a reminder before the due date. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { card: { type: 'string', description: 'The card’s name' }, close_day: { type: 'number', description: '1 to 31' }, due_day: { type: 'number', description: '1 to 31' } }, required: ['card', 'due_day'] },
+      run(uid, a) { const s = h.stateOf(uid), q = norm(a.card), cards = s.accounts.filter(x => !x.other && x.type === 'Credit card');
+        const c = cards.find(x => norm(x.name) === q) || cards.find(x => norm(x.name).includes(q) || norm(x.inst).includes(q));
+        if (!c) throw new Error('No credit card called that. Cards: ' + (cards.map(x => said(x.name)).join(', ') || 'none'));
+        return h.applyOp(uid, 'card.dates', { id: c.id, closeDay: a.close_day ?? null, dueDay: a.due_day }).msg; } },
+    // ---------- money coming back, returns and warranties ----------
+    { name: 'expect_money_back', title: 'Expect money back on a charge', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Marks a charge (id from list_transactions) as money coming back: a return, a work expense, a deposit. Budget it ticks it off when the credit arrives and says so under Needs you if nothing comes in two weeks. amount is how much is coming back (all of it if left out). off=true stops waiting. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string' }, amount: { type: 'number', description: AMOUNT }, off: { type: 'boolean' } }, required: ['id'] },
+      run(uid, a) { if (!h.stateOf(uid).txns.some(x => x.id === a.id && !x.other)) throw new Error(`No transaction has the id ${said(a.id)}.`);
+        return h.applyOp(uid, 'txn.refund', a.off ? { id: a.id, off: true } : { id: a.id, ...(a.amount !== undefined ? { amount: Math.abs(amountArg(a.amount)) } : {}) }).msg; } },
+    { name: 'set_return_dates', title: 'Return-by and warranty dates', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'On a purchase (id from list_transactions): the last day to return it (a reminder comes two days before) and the day its warranty ends. Use an empty string to clear one, returned=true once it went back. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { id: { type: 'string' }, return_by: { type: 'string', description: 'Like 2026-12-20' }, warranty_until: { type: 'string', description: 'Like 2028-12-04' }, returned: { type: 'boolean' } }, required: ['id'] },
+      run(uid, a) { if (!h.stateOf(uid).txns.some(x => x.id === a.id && !x.other)) throw new Error(`No transaction has the id ${said(a.id)}.`);
+        const args = { id: a.id }; if (a.return_by !== undefined) args.returnBy = anyDayArg(a.return_by, 'return_by'); if (a.warranty_until !== undefined) args.warranty = anyDayArg(a.warranty_until, 'warranty_until'); if (a.returned !== undefined) args.returned = !!a.returned;
+        return h.applyOp(uid, 'txn.dates', args).msg; } },
+    { name: 'returns_and_refunds', title: 'Returns, refunds and warranties', annotations: { readOnlyHint: true },
+      description: 'What is waiting: money expected back (and how long), purchases with a return-by date coming up, warranties still running, and Apple Pay taps the bank hasn’t sent yet.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) {
+        const s = h.stateOf(uid), t = h.today(), rf = B.refundsWaiting(s, t), rt = B.returnsDue(s, t), w = B.warranties(s, t), tp = B.tapsWaiting(s, t), lines = [];
+        for (const r of rf) lines.push(`Money back: ${said(r.m)} ${$(r.a)}, waiting ${r.days} days${r.late ? ' (late)' : ''}. id ${r.id}`);
+        for (const r of rt) lines.push(`Return by ${r.by}: ${said(r.m)} ${$(r.a)} (${r.days} days). id ${r.id}`);
+        for (const x of w) lines.push(`Warranty until ${x.until}: ${said(x.m)}, bought ${x.date}${x.receipt ? ', receipt kept' : ''}. id ${x.id}`);
+        for (const x of tp) lines.push(`Tapped, waiting for the bank: ${said(x.m)} ${$(x.a)} on ${x.date}${x.late ? ' (a week and nothing: declined?)' : ''}. id ${x.id}`);
+        return { text: lines.join('\n') || 'Nothing waiting: no money expected back, no returns or warranties, no taps waiting.', data: { currency: B.homeCur(s), refunds: rf, returns: rt, warranties: w, taps: tp } };
+      } },
+    // ---------- reports ----------
+    { name: 'spending_report', title: 'Spending report for any dates', annotations: { readOnlyHint: true },
+      description: 'Any date range: money in, money out and kept; spending by main category with the smaller ones inside; the top places; and needs (groceries, home and bills, transport, health, education, fees, pets) against wants against what was kept.',
+      inputSchema: { type: 'object', properties: { from: { type: 'string', description: 'First day, like 2026-11-01' }, to: { type: 'string', description: 'Last day, like 2026-11-30 (today if left out)' } }, required: ['from'] },
+      run(uid, a) {
+        const s = h.stateOf(uid), t = h.today(), from = dayArg(a.from, 'from'), to = a.to ? dayArg(a.to, 'to') : t;
+        if (from > to) throw new Error('from has to be before to.');
+        const r = B.report(s, from, to);
+        const text = `${from} to ${to}: ${$(r.earned)} in, ${$(r.spent)} out, ${r.kept >= 0 ? 'kept ' + $(r.kept) : $(-r.kept) + ' more out than in'}.\nNeeds ${$(r.nww.needs)}, wants ${$(r.nww.wants)}, kept ${$(r.nww.savings)}${r.nww.pct.needs !== null ? ` (${r.nww.pct.needs}% / ${r.nww.pct.wants}% / ${r.nww.pct.savings}% of what came in)` : ''}.\n\nBy category:\n` +
+          r.byCat.map(c => `- ${said(c.name)} ${$(c.spent)}${c.kids.length ? ' (' + c.kids.map(k => `${said(k.name)} ${$(k.spent)}`).join(', ') + ')' : ''}`).join('\n') + '\n\nTop places:\n' + r.places.slice(0, 10).map(x => `- ${said(x.name)} ${$(x.total)} (${x.count}×)`).join('\n');
+        return { text, data: { currency: B.homeCur(s), ...r, places: r.places.slice(0, 30) } };
       } },
     { name: 'undo_last_change', title: 'Undo the last change', annotations: { destructiveHint: true },
       description: 'Undoes the most recent change made in Budget it in the last few minutes (by the assistant or the app), like a category change or a cash purchase. Confirm with the user first.',
@@ -875,8 +1001,27 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   const forget = uid => { for (const [k, v] of added) if (v.uid === uid) added.delete(k); };   // after an undo, adding it again is meant
 
 
+  // ---------- ready-made routines (prompts) ----------
+  // Tested wording an assistant can list and run (prompts/list, prompts/get), the same as the Assistant routines page
+  // in the app. The assistant does the reading and deciding; Budget it only answers its tools. The same names are used
+  // in Split it and Home it, and each app lists the ones that touch it.
+  const PROMPTS = require('./routines').filter(r => r.apps.includes('budget')).map(({ apps, ...r }) => r);
+
   // ---------- MCP over streamable HTTP (stateless, plain JSON replies) ----------
+  // Two eras on one /mcp. Until 2025-11-25 an assistant starts with initialize (and may batch calls). From 2026-07-28
+  // there is no start: every request names its version in params._meta and in the MCP-Protocol-Version header, and the
+  // Mcp-Method (and Mcp-Name) headers must match the body. Both are answered here.
   const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+  const MODERN = ['2026-07-28'];
+  const META = 'io.modelcontextprotocol/';
+  const SERVER_INFO = { name: 'budget-it', title: 'Budget it', version: h.version };
+  const instructionsFor = (uid, ro) => `Budget it is a personal budget kept on the person’s own laptop: bank accounts (read only, through Plaid), transactions, monthly budgets per category, bills and savings goals. Amounts are in the person’s home currency, ${B.homeCur(h.stateOf(uid))}, unless an account says another one. Spending is shown as negative amounts. Tools act as the person who signed in. ${ro ? 'This connection is read only: it can look but not change anything.' : 'Before changing anything, check the details with the user.'} Ready-made routines are listed as prompts. ${QUOTED}`;
+  const promptInfo = p => ({ name: p.name, title: p.title, description: p.description, arguments: [] });
+  const promptGet = params => {
+    const p = PROMPTS.find(x => x.name === params.name);
+    if (!p) return { error: 'Unknown prompt: ' + String(params.name).slice(0, 60) + '. Prompts: ' + PROMPTS.map(x => x.name).join(', ') };
+    return { description: p.description, messages: [{ role: 'user', content: { type: 'text', text: p.text } }] };
+  };
   async function rpc(uid, msg, ro = false) {
     const { id, method } = msg || {}, params = msg && msg.params && typeof msg.params === 'object' ? msg.params : {};
     const ok = result => ({ jsonrpc: '2.0', id, result });
@@ -885,11 +1030,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     if (id === undefined) return null;   // a notification: nothing to send back
     if (method === 'initialize') return ok({
       protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[1],
-      capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: 'budget-it', title: 'Budget it', version: h.version },
-      instructions: `Budget it is a personal budget kept on the person’s own laptop: bank accounts (read only, through Plaid), transactions, monthly budgets per category, bills and savings goals. Amounts are in the person’s home currency, ${B.homeCur(h.stateOf(uid))}, unless an account says another one. Spending is shown as negative amounts. Tools act as the person who signed in. ${ro ? 'This connection is read only: it can look but not change anything.' : 'Before changing anything, check the details with the user.'} ${QUOTED}`
+      capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
+      serverInfo: SERVER_INFO,
+      instructions: instructionsFor(uid, ro)
     });
     if (method === 'ping') return ok({});
+    if (method === 'prompts/list') return ok({ prompts: PROMPTS.map(promptInfo) });
+    if (method === 'prompts/get') { const r = promptGet(params); return r.error ? fail(-32602, r.error) : ok(r); }
     // A read-only key or sign-in sees and calls only the tools that look.
     // The category lists in the descriptions are this person's own (renamed and added ones too).
     if (method === 'tools/list') { h.stateOf(uid); const mineOf = v => JSON.stringify(v).slice(1, -1), cats = [[CAT_HELP, mineOf(catList())], [SPEND_HELP, mineOf(catList(true))]];
@@ -914,6 +1061,31 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     }
     return fail(-32601, 'Method not found: ' + method);
   }
+  // A header value may come base64-encoded as =?base64?...?= (for names that aren't plain ASCII)
+  const unwrap = v => { const m = /^=\?base64\?(.*)\?=$/.exec(String(v ?? '')); if (!m) return v === undefined ? undefined : String(v); try { return Buffer.from(m[1], 'base64').toString('utf8'); } catch { return ''; } };
+  const LIST_CACHE = { ttlMs: 300000, cacheScope: 'private' };   // the tool descriptions carry this person's own categories
+  async function modern(req, uid, msg, ro, pv) {
+    const { id, method } = msg, params = msg.params || {};
+    const err = (http, code, message, data) => [http, { jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data ? { data } : {}) } }];
+    if (msg.jsonrpc !== '2.0' || typeof method !== 'string') return err(400, -32600, 'Invalid request');
+    if (!MODERN.includes(pv)) return err(400, -32022, 'Unsupported protocol version', { supported: [...MODERN, ...VERSIONS], requested: String(pv).slice(0, 40) });
+    if (unwrap(req.headers['mcp-protocol-version']) !== pv) return err(400, -32020, 'The MCP-Protocol-Version header has to match _meta protocolVersion.');
+    if (unwrap(req.headers['mcp-method']) !== method) return err(400, -32020, 'The Mcp-Method header has to match the method.');
+    if (['tools/call', 'prompts/get'].includes(method) && unwrap(req.headers['mcp-name']) !== String(params.name ?? '')) return err(400, -32020, 'The Mcp-Name header has to match params.name.');
+    const caps = params._meta[META + 'clientCapabilities'];
+    if (!caps || typeof caps !== 'object') return err(400, -32602, `_meta needs ${META}clientCapabilities.`);
+    if (id === undefined) return [202];   // a notification
+    const done = result => [200, { jsonrpc: '2.0', id, result: { resultType: 'complete', ...result, _meta: { ...(result._meta || {}), [META + 'serverInfo']: SERVER_INFO } } }];
+    if (method === 'server/discover') return done({ supportedVersions: [...MODERN, ...VERSIONS], capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } }, instructions: instructionsFor(uid, ro), ...LIST_CACHE });
+    if (method === 'prompts/list') return done({ prompts: PROMPTS.map(promptInfo), ...LIST_CACHE });
+    if (method === 'prompts/get') { const r = promptGet(params); return r.error ? err(400, -32602, r.error) : done(r); }
+    if (method === 'tools/list' || method === 'tools/call') {
+      const r = await rpc(uid, { jsonrpc: '2.0', id, method, params }, ro);
+      if (r.error) return err(400, r.error.code === -32002 ? -32602 : r.error.code, r.error.message);
+      return done(method === 'tools/list' ? { ...r.result, ...LIST_CACHE } : r.result);
+    }
+    return err(404, -32601, 'Method not found: ' + method.slice(0, 60));
+  }
   async function mcp(req, res, url) {
     if (req.method === 'OPTIONS') return json(res, 204);
     const who = whoIs(req, url), uid = who && who.uid;
@@ -924,6 +1096,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     if (req.method !== 'POST') return json(res, 405, { error: 'POST only' }, { Allow: 'POST' });
     let body;
     try { body = JSON.parse(await readText(req)); } catch { return json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+    // 2026-07-28 and later: one request per POST, named in params._meta (see modern below)
+    const pv = body && !Array.isArray(body) && typeof body === 'object' && body.params && typeof body.params === 'object' && body.params._meta && typeof body.params._meta === 'object' ? body.params._meta[META + 'protocolVersion'] : undefined;
+    if (pv !== undefined) { const [code, out] = await modern(req, uid, body, !!who.ro, pv); return out === undefined ? json(res, code) : json(res, code, out); }
     if (Array.isArray(body) && body.length > MAX_BATCH) return json(res, 200, { jsonrpc: '2.0', id: null, error: { code: -32600, message: `Too many calls in one batch (${MAX_BATCH} at most). Send them in smaller groups.` } });
     const out = Array.isArray(body) ? (await Promise.all(body.map(m => rpc(uid, m, !!who.ro)))).filter(Boolean) : await rpc(uid, body, !!who.ro);
     if (!out || (Array.isArray(out) && !out.length)) return json(res, 202);
