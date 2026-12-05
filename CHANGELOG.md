@@ -11,6 +11,8 @@
 ### Improved
 - `what_needs_me` says how many bank lines are already in Split it, and `safe_to_spend` marks house bill shares.
 - `safe_to_spend` also sends your next and last payday and the usual pay, so Home it can answer “When do I get paid?”
+- **Drive it in Your apps.** When Drive it is set up next to Budget it (DRIVE_IT_URL), Your apps can open it too, like Home it already does.
+- **Shared files stay the same.** The files Budget it shares with Split it and Home it are listed in shared-files.json, and a test fails when one changes here without the others. `node tools/shared-files.js check` compares them with the apps next to it.
 - Assistants are told how Budget it, Split it and Home it fit together.
 - Payments you send to settle up in Split it aren’t counted again as everyday spending in the money calendar.
 

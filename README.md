@@ -266,7 +266,7 @@ The key is encrypted on the laptop. Each person connects their own Split it acco
 
 ## Your other apps: Split it and Home it
 
-Budget it, [Split it](https://github.com/sherrypanaich/split-it) and [Home it](https://github.com/sherrypanaich/Home-it) are made to run side by side on one computer. With `SPLIT_IT_URL` and `HOME_IT_URL` in `budget-it.env` (for example `HOME_IT_URL=http://localhost:8100`), a "Your apps" button shows up next to Settings on the home screen. Home it's bedroom screen may then show Budget it inside itself, with a Back button.
+Budget it, [Split it](https://github.com/sherrypanaich/split-it) and [Home it](https://github.com/sherrypanaich/Home-it) are made to run side by side on one computer. With `SPLIT_IT_URL` and `HOME_IT_URL` in `budget-it.env` (for example `HOME_IT_URL=http://localhost:8100`), a "Your apps" button shows up next to Settings on the home screen. `DRIVE_IT_URL` adds Drive it to it, when you use it. Home it's bedroom screen may then show Budget it inside itself, with a Back button.
 
 Home it's folder `all-apps/` has one command that starts, stops, updates and links all three: `apps start`, then `apps link YOURNAME`. Linking does the steps above for you, and makes keys for your other apps (`node server.js mcp-key YOURNAME --apps`), so Home it can show your safe-to-spend and open Budget it already signed in, and Your apps opens Split it signed in too. By hand, `node server.js link-split YOURNAME` connects Split it with such a key (it asks for it), and `unlink-split YOURNAME` undoes it. Remove a key like any other, in Settings under AI assistants.
 
