@@ -62,6 +62,8 @@ const SPLIT_KEY = 'hsk_test_key_abcdefghijklmnop';
 const fakeSplit = http.createServer((req, res) => {
   let body = ''; req.on('data', c => body += c); req.on('end', () => {
     const j = JSON.parse(body), a = j.params.arguments || {};
+    // Budget it 1.6 also reads recent expenses and bills in the background; this Split it is older and sends no numbers
+    if (['recent_expenses', 'list_bills'].includes(j.params.name)) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, result: { content: [{ type: 'text', text: 'Nothing yet.' }] } })); }
     const result = j.params.name === 'list_groups' ? { content: [{ type: 'text', text: 'House: you, Mika. You’re all square in this group.' }] }
       : { content: [{ type: 'text', text: `Added "${a.title}" $${a.amount.toFixed(2)} in House, paid by you.` }], structuredContent: { yourShareCents: 1000 } };
     res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, result }));

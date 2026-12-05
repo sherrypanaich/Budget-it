@@ -483,7 +483,8 @@ async function boot() {
     // a laptop that answers but never finishes must not leave the phone on "Opening your budget" for good
     const r = await fetch('/api/state', { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined });
     if (r.status === 401) { try { localStorage.removeItem('bi-view'); } catch {} try { navigator.serviceWorker?.controller?.postMessage('clear-data'); } catch {} location.href = /(?:^#|&)add=/.test(location.hash) ? '/login?next=' + encodeURIComponent('/' + location.hash) : '/login'; return; }   // a friend link waits through signing in
-    if (r.status === 423) { LAPTOP = true; return pinScreen(await r.json().catch(() => ({}))); }   // away from home: the PIN first
+    // away from home: the PIN first, and the copy of the budget this phone kept goes, so nothing waits behind the PIN pad
+    if (r.status === 423) { try { localStorage.removeItem('bi-view'); } catch {} try { navigator.serviceWorker?.controller?.postMessage('clear-data'); } catch {} LAPTOP = true; return pinScreen(await r.json().catch(() => ({}))); }
     if (!r.ok || !/json/.test(r.headers.get('content-type') || '')) throw new Error('no laptop');
     // the service worker's copy, from when the laptop last answered: the one saved here can be newer (changes made offline)
     if (r.headers.get('X-From-Cache')) { swCopy = await r.json().catch(() => null); throw new Error('offline'); }
@@ -1376,6 +1377,8 @@ function billForm(b) {
   <label class="f" id="bmw" ${b.every === 'year' ? '' : 'hidden'}>Month<select class="inp" id="bm">${MONL.map((m, i) => `<option value="${i + 1}" ${+b.month === i + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
   ${catButtons(b.c, 'cat', ['income', 'transfer'])}
   <label class="chk"><input type="checkbox" id="bs" ${b.sub ? 'checked' : ''}><span>It’s a subscription</span></label>
+  ${b.id ? `<label class="f">Name on the bank charge, if different<input class="inp" id="bmt" value="${esc(b.match || '')}" placeholder="E-TRANSFER SENT LANDLORD"></label>
+  ${gap(b.every) ? '' : `<button class="btn" type="button" id="bpd">${(b.paidMonths || []).includes(CUR) ? `Paid in ${monName(CUR, 1)}: undo` : `Mark paid for ${monName(CUR, 1)}`}</button>`}` : ''}
   <div class="btns"><button class="btn primary" type="button" id="ok">Save</button>${b.id ? '<button class="btn" type="button" id="rm">Remove</button>' : '<button class="btn" type="button" data-close>Cancel</button>'}</div>`, root => {
     const gc = pickable(root, 'cat');
     // the next date it's due, so "1 day before month end" reads as a real day
@@ -1384,8 +1387,11 @@ function billForm(b) {
     root.querySelector('#bd').onchange = nextOn; nextOn();
     root.querySelector('#be').onchange = e => { const v = e.target.value; root.querySelector('#bmw').hidden = v !== 'year'; root.querySelector('#bdw').hidden = gap(v); root.querySelector('#bsw').hidden = !gap(v); };
     const rm = root.querySelector('#rm'); if (rm) rm.onclick = () => { close(); api('bill.delete', { id: b.id }); };
+    const pd = root.querySelector('#bpd'); if (pd) pd.onclick = () => { close(); api('bill.paid', { id: b.id, ym: CUR, on: !(b.paidMonths || []).includes(CUR) }); };
     root.querySelector('#ok').onclick = () => { const amount = num(root.querySelector('#ba').value), n = root.querySelector('#bn').value.trim(); if (!n || !(amount > 0)) return toast('Add a name and an amount', false);
-      close(); const dv = root.querySelector('#bd').value; api('bill.add', { id: b.id, n, amount, d: /^e/.test(dv) ? null : dv, end: /^e/.test(dv) ? +dv.slice(1) : null, every: root.querySelector('#be').value, month: root.querySelector('#bm').value, start: root.querySelector('#bst').value, c: gc(), sub: root.querySelector('#bs').checked }); };
+      const mt = root.querySelector('#bmt'), match = mt ? mt.value.trim() : null;
+      close(); const dv = root.querySelector('#bd').value; api('bill.add', { id: b.id, n, amount, d: /^e/.test(dv) ? null : dv, end: /^e/.test(dv) ? +dv.slice(1) : null, every: root.querySelector('#be').value, month: root.querySelector('#bm').value, start: root.querySelector('#bst').value, c: gc(), sub: root.querySelector('#bs').checked })
+        .then(() => { if (mt && match !== (b.match || '')) api('bill.paid', { id: b.id, match }); }); };
   });
 }
 function safeSheet() {
@@ -1980,7 +1986,7 @@ async function signInSheet() {
     if (go) go.onclick = async () => { try { await call('/api/account/google', null, 'DELETE'); toast('Google disconnected', false); signInSheet(); } catch (e) { toast(e.message, false); } };
     root.querySelector('#acPw').onclick = () => miniForm(form, `${a.hasPassword ? '<label class="f">Current password<input class="inp" id="acC" type="password" autocomplete="current-password"></label>' : ''}
       <label class="f">New password<input class="inp" id="acN" type="password" autocomplete="new-password" minlength="8"></label>
-      <p class="small muted" style="margin:0">At least 8 characters. You stay signed in here. Your other phones are signed out.</p>`, 'Save password',
+      <p class="small muted" style="margin:0">At least 8 characters. You stay signed in here. Your other phones and your assistants are signed out.</p>`, 'Save password',
       async () => { await call('/api/account/password', { current: val('#acC'), next: val('#acN') }); toast('Password saved', false); signInSheet(); });
     const showBackup = codes => {
       form.innerHTML = `<div class="card mini"><b>Your sign-in code is on</b><p class="small muted" style="margin:0">Keep these backup codes somewhere safe. Each one works once, for the day you don’t have your phone.</p>
@@ -1997,8 +2003,9 @@ async function signInSheet() {
       miniForm(form, `<p class="small" style="margin:0"><b>1.</b> Add Budget it to an authenticator app, like Google Authenticator, 1Password or Apple Passwords. On this phone, tap the button. On another device, type the key in.</p>
         <a class="btn" href="${esc(st.uri)}" style="text-decoration:none;text-align:center">Open my authenticator app</a>
         <div class="keyrow"><code>${esc(st.secret.replace(/(.{4})/g, '$1 ').trim())}</code><button class="btn sm" type="button" id="acKeyCopy">Copy</button></div>
-        <label class="f"><span><b>2.</b> The 6-digit code it shows</span><input class="inp" id="acK" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>`, 'Turn on',
-        async () => { const r = await call('/api/account/code/confirm', { code: val('#acK') }); toast('Sign-in code is on', false);
+        <label class="f"><span><b>2.</b> The 6-digit code it shows</span><input class="inp" id="acK" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
+        ${a.hasPassword ? `<label class="f"><span><b>3.</b> Your password</span><input class="inp" id="acKP" type="password" autocomplete="current-password"></label>` : ''}`, 'Turn on',
+        async () => { const r = await call('/api/account/code/confirm', { code: val('#acK'), current: val('#acKP') }); toast('Sign-in code is on', false);
           const btn = root.querySelector('#acCode'); if (btn) { btn.hidden = true; const m = btn.parentElement.querySelector('small'); if (m) m.textContent = `On · ${r.backup.length} backup codes left`; }
           showBackup(r.backup); });
       form.querySelector('#acKeyCopy').onclick = () => copyText(st.secret, 'Key copied');
@@ -2081,6 +2088,7 @@ async function ownerSheet() {
   if (!h.copyDir) warn.push('Backups only live on this laptop. Set BACKUP_COPY_DIR in budget-it.env to a USB drive or a synced folder, so a copy survives the disk.');
   else if (h.copyError) warn.push('The backup copy off the laptop failed: ' + h.copyError);
   else if (h.copyAt && Date.now() - h.copyAt > 3 * 864e5) warn.push('The backup copy off the laptop is more than 3 days old.');
+  if (/^(UTC|Etc\/(UTC|GMT)|GMT)$/.test(h.timeZone || '')) warn.push('Budget it runs on UTC time, so bill reminders come at the wrong hour and “today” changes in the evening. Set TZ=America/Toronto (or your own) where it runs and restart it.');
   if (h.copyDir && !h.copyLocked) warn.push('The copies off the laptop aren’t locked. Set BACKUP_PASSPHRASE in budget-it.env so nobody who finds the drive can read them.' + (h.copyNote ? ' ' + h.copyNote : ''));
   if (!h.email) warn.push('Email isn’t set up, so a forgotten password goes through you: tap the person, then Make a reset link.');
   if (P.errors) warn.push(`${P.errors} bank connection${P.errors === 1 ? ' needs' : 's need'} signing in again.`);
@@ -2140,7 +2148,8 @@ function restoreSheet(f, askPass) {
         const d = await r.json().catch(() => ({}));
         if (r.status === 401 && d.locked && !locked) return restoreSheet(f, true);
         if (!r.ok) throw new Error(d.error || 'Couldn’t restore that.');
-        close(); toast(`Restored ${d.people} budget${d.people === 1 ? '' : 's'}${d.receipts ? ` and ${d.receipts} receipt photo${d.receipts === 1 ? '' : 's'}` : ''}. Reloading…`, false); setTimeout(() => location.reload(), 1200);
+        const extra = `${d.assistants && d.assistants.kept ? ` Today’s ${d.assistants.kept} assistant connection${d.assistants.kept === 1 ? ' was' : 's were'} kept.` : ''}${d.lostBanks && d.lostBanks.length ? ` Not in the backup, so connect again: ${d.lostBanks.join(', ')}.` : ''}`;
+        close(); toast(`Restored ${d.people} budget${d.people === 1 ? '' : 's'}${d.receipts ? ` and ${d.receipts} receipt photo${d.receipts === 1 ? '' : 's'}` : ''}.${extra} Reloading…`, false); setTimeout(() => location.reload(), extra ? 5000 : 1200);
       } catch (e) { toast(e.message, false); busy(ok, false); delete ok.dataset.armed; ok.textContent = 'Replace everything'; }
     };
   });

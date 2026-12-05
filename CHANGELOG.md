@@ -17,7 +17,11 @@
 
 ## v1.6.0 · December 5, 2026
 
-**A new look.** One glowing card for the number you open Budget it for, every bill of the month you pick, Settings in one place, and a Save more card on Home, on your phone and on the laptop.
+**A new look, and only your share counts.** One glowing card for the number you open Budget it for, every bill of the month you pick, Settings in one place, and a Save more card on Home. With Split it linked, Budget it knows which bank lines are shared with housemates, and your share of the house bills a housemate pays is in your plan.
+
+### New
+- **Only your share counts.** Budget it checks Split it for the last 45 days. A charge you paid that is also a Split it expense (groceries for the house, the internet bill) is offered as your share only: the rest becomes money owed back by housemates. Money in that is a housemate paying you back in Split it is offered as paid back, not income, and confirmed in Split it if it was still waiting there. Money you send a housemate to settle up counts as what it paid for (your share of their rent, internet or groceries) instead of a transfer that counts as nothing. Matching is by amount and date only, and nothing changes until you say yes; say no and it isn’t offered again. Assistants: `split_it_matches`, `accept_split_match`, `dismiss_split_match`.
+- **Your share of house bills in your plan.** Bills in Split it that a housemate pays (rent, hydro, internet) come into **Safe to spend** and the **money calendar** as “(your share)”, so the money you’ll owe is set aside before payday. A bill that changes every month uses your share of the last one. A bill you already track in Budget it isn’t counted twice, and a bill you pay yourself comes in from your bank as usual.
 
 ### Improved
 - **Safe to spend glows.** On Home, Safe to spend (or Left to spend, before you set a payday) is a glowing amber card, with its two numbers in soft tiles underneath. When you’re over, the card turns soft red instead, so you can tell at a glance.
@@ -31,9 +35,45 @@
 - **Settings in one place.** Settings is in named groups, in the same order as in Split it, Home it and Drive it: Look, Reminders, You, Budget it, Your other apps and assistants, Your data, About. Look is Auto, Day or Night. “Remind me before a bill” moved from Plans into Reminders, and Plans keeps one line with Change in Settings.
 - **Save more on Home.** A card near the top shows what you’ve kept so far this month (and last month), what your subscriptions cost a year, and what your goals need a month. Each row opens the page to act on it.
 - **The same tab bar in every app**, and notices are plain cards with no glowing edge on one side.
+- `what_needs_me` says how many bank lines are already in Split it, and `safe_to_spend` marks house bill shares.
+- `safe_to_spend` also sends your next and last payday and the usual pay, so Home it can answer “When do I get paid?”
+- **Drive it in Your apps.** When Drive it is set up next to Budget it (DRIVE_IT_URL), Your apps can open it too, like Home it already does.
+- **Shared files stay the same.** The files Budget it shares with Split it and Home it are listed in shared-files.json, and a test fails when one changes here without the others. `node tools/shared-files.js check` compares them with the apps next to it.
+- Assistants are told how Budget it, Split it and Home it fit together.
+- Payments you send to settle up in Split it aren’t counted again as everyday spending in the money calendar.
 
 ### Fixed
 - At night, the Home & bills bars on Trends and the up and down arrows under “stood out” could hardly be seen.
+
+Needs Split it 2.7 or later. Everything works as before without it.
+
+## v1.5.2 · December 5, 2026
+
+**Safer and steadier.** Fixes from the December 5 review: the away lock, sign-in guessing, bank updates, bills across a month end and backups.
+
+### Security
+- **The away lock can't be turned off without the PIN when the PIN is Home it's.** A phone locked away from home now needs Home it's PIN (or your password) to turn the lock off, set a new PIN or disconnect Home it.
+- **Wrong PINs wait longer each time:** 15 minutes, then an hour, then 6 hours, then a day, and you get a notification each time. When Budget it answers "locked", the phone forgets the copy of your budget it kept.
+- **Sign-in guessing is slower and can't be reset.** Signing in to your own account no longer clears misses aimed at someone else's, many tries at one account at once wait their turn, five wrong codes end that sign-in, and ten in an hour pause codes for the account. Your account is never locked by someone typing your name.
+- **Changing your password signs your assistants out**, and turning on a sign-in code asks for your password.
+- **A restore keeps today's assistant keys** instead of bringing back ones removed since the backup. It says how many were kept and which banks it no longer shows (they are still connected at Plaid: disconnect them there or connect them again).
+- **A shared account shows only what the app shows:** name, bank, type, last digits, balance and its charges' date, name, amount and category. Notes, Split it marks and Plaid ids stay yours.
+- Budget it won't start if the key that opens your bank connections is missing or wrong, instead of making a new one and breaking every bank.
+- A sign-in handed over by Home it can't remove the Apple Pay shortcut's key, and downloads (receipts, CSV, your data, backups, live updates) carry nosniff.
+
+### Fixed
+- **Undo during a bank update no longer loses the new charges.** Undo puts your budget back in place and keeps bank charges and accounts that came in since.
+- **Bills across a month end.** A bill due on the 1st gets its reminder on the evening of the 31st, and a late bill still counts in Safe to spend until it is paid.
+- **A bill paid under another name.** Mark a bill paid for the month, or give it the name the bank uses for it ("Name on the bank charge").
+- **An assistant's change shows up right away** on open pages and is saved before it answers.
+- **Removing a person disconnects their banks at Plaid first.** If Plaid can't be reached, nothing is deleted and you're told which bank.
+- **A charge sent to Split it is added once,** even when the answer was lost and it's sent again later (needs Split it 2.6.2).
+
+### Improved
+- Limits on what one person keeps: 200 rules, 100 bills, 50 goals, 50 accounts added by hand, 2,000 receipt photos and 10 open live updates.
+- A new bank is refused once your Plaid plan's bank limit is used up (reconnecting still works).
+- The time zone is shown when Budget it starts, and the health page warns when it is UTC (reminders would come at the wrong hour).
+- Only the last 5 "before restore" copies are kept.
 
 ## v1.5.1 · December 5, 2026
 

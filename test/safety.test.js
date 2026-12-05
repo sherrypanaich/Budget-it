@@ -40,7 +40,10 @@ const fakePlaid = http.createServer((req, res) => {
 const SPLIT_KEY = 'hsk_test_key_abcdefghijklmnop';
 const fakeSplit = http.createServer((req, res) => {
   let body = ''; req.on('data', c => body += c); req.on('end', () => {
-    const j = JSON.parse(body); splitCalls.push(j.params); const a = j.params.arguments || {};
+    const j = JSON.parse(body);
+    // Budget it 1.6 also reads recent expenses and bills in the background; this Split it is older and sends no numbers
+    if (['recent_expenses', 'list_bills'].includes(j.params.name)) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, result: { content: [{ type: 'text', text: 'Nothing yet.' }] } })); }
+    splitCalls.push(j.params); const a = j.params.arguments || {};
     const third = a.amount ? (a.amount / 3).toFixed(2) : '0';
     const text = j.params.name === 'list_groups' ? 'House: you, Mika, Jo. You’re all square in this group.\nTrip: you, Jo. You’re all square in this group.'
       : a.group === 'Trip' ? `Added "${a.title}" $${a.amount.toFixed(2)} in Trip, paid by you, split equally between you, Jo ($${(a.amount / 2).toFixed(2)} / $${(a.amount / 2).toFixed(2)}). Your share: $${(a.amount / 2).toFixed(2)}.`
@@ -148,11 +151,11 @@ test('changing a password signs out the other phones, their live updates and any
   assert.ok(mine.open, 'and keeps its live updates');
   assert.equal((await there.get('/api/state')).status, 401, 'the other phone is signed out');
   assert.equal(theirs.open, false, 'and its live updates stop at once');
-  assert.equal((await assistant()).status, 200, 'changing the password alone leaves the assistant');
-  // "sign out on all devices" and a reset both take the assistant too
+  assert.equal((await assistant()).status, 401, 'changing the password signs the assistant out too (review SI-11)');
+  // "sign out on all devices" ends this phone as well
   assert.equal((await here.post('/api/account/signout-all')).status, 200);
   await wait(250);
-  assert.equal(mine.open, false); assert.equal((await assistant()).status, 401);
+  assert.equal(mine.open, false);
   mine.close(); theirs.close();
 });
 
@@ -163,7 +166,8 @@ test('a sign-in code is asked for after the password, and a reset link does not 
   assert.match(start.data.uri, /^otpauth:\/\/totp\/Budget%20it%3ADan\?secret=[A-Z2-7]{32}&issuer=Budget%20it/);
   const at = Date.now(), used = appCode(start.data.secret, at), next = appCode(start.data.secret, at + 30000);
   assert.equal((await dan.post('/api/account/code/confirm', { code: '000000' })).status, 401);
-  const on = await dan.post('/api/account/code/confirm', { code: used });
+  assert.equal((await dan.post('/api/account/code/confirm', { code: used })).data.need, 'password', 'turning it on needs the password');
+  const on = await dan.post('/api/account/code/confirm', { code: used, current: 'dan-password' });
   assert.equal(on.status, 200, JSON.stringify(on.data)); assert.equal(on.data.backup.length, 8);
 
   const phone = browser(), step1 = await phone.signIn('Dan', 'dan-password');
@@ -353,7 +357,7 @@ test('today’s rates work for a home currency other than CAD', async () => {
 });
 
 // ---------- one sign-in for both apps ----------
-test('accounts.js and push.js are the same files Split it uses', { skip: !fs.existsSync(path.join(__dirname, '..', '..', 'split-it', 'accounts.js')) && 'no split-it folder next to this one' }, () => {
-  for (const f of ['accounts.js', 'push.js'])
+test('accounts.js, push.js and tries.js are the same files Split it uses', { skip: !fs.existsSync(path.join(__dirname, '..', '..', 'split-it', 'accounts.js')) && 'no split-it folder next to this one' }, () => {
+  for (const f of ['accounts.js', 'push.js', 'tries.js'])
     assert.ok(fs.readFileSync(path.join(__dirname, '..', f)).equals(fs.readFileSync(path.join(__dirname, '..', '..', 'split-it', f))), f + ' has drifted from Split it’s copy: fix it in both');
 });

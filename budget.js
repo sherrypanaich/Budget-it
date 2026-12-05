@@ -279,11 +279,33 @@
       every = g === 14 ? 'every 2 weeks' : g === 7 ? 'every week' : `every ${g} days`;
       next = dates[dates.length - 1]; while (next <= today) next = add(next, g);
     }
-    return { name: baseName(list[list.length - 1].m), amount, every, next, days: Math.round((new Date(next + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5),
+    return { name: baseName(list[list.length - 1].m), amount, every, next, last: list[list.length - 1].date, days: Math.round((new Date(next + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5),
       // how the paydays after the next one fall (the money calendar): days of the month, or a number of days apart
       ...(/month/.test(every) ? { doms: clusters.slice().sort((a, b) => a - b) } : { gap: every === 'every 2 weeks' ? 14 : every === 'every week' ? 7 : +every.replace(/\D/g, '') || 14 }) };
   }
   // What's free until the next payday: money in chequing, minus what you owe on cards, minus bills due before then.
+  // ---------- house bills a housemate pays (from Split it) ----------
+  // When Split it is linked it sends the house bills someone else pays (rent, internet, hydro) and your share of each
+  // (st.splitBills, kept fresh by the server). You owe that share when the bill comes, so it is spoken for like a bill of
+  // your own. One you track here under the same name isn't counted twice, a bill whose amount changes uses last time's
+  // share, and a list not heard from in 3 days is left out (Split it was unlinked, or isn't answering).
+  // -> bill-like rows { n, a, due, days, house: true, ... } due from today up to (not including) `until`.
+  function houseDue(st, today, until, own = []) {
+    const h = st.splitBills; if (!h || !Array.isArray(h.list) || !/^\d{4}-\d\d-\d\d$/.test(h.day || '') || daysFrom(h.day, today) > 3) return [];
+    const mineToo = own.concat(st.myBills || []), out = [];
+    // Paid that housemate back already (a settle-up you said yes to) in the week before it's due: that one is covered
+    const settled = (st.txns || []).filter(t => t.splitMatch && t.splitMatch.kind === 'settle' && t.a < 0 && t.date <= today);
+    const paidAhead = (b, d) => settled.some(t => (!b.by || t.splitMatch.who === b.by) && daysFrom(t.date, d) >= 0 && daysFrom(t.date, d) <= 7 && -t.a >= b.share - 0.01);
+    for (const b of h.list) {
+      if (!b || !(b.share > 0) || !/^\d{4}-\d\d-\d\d$/.test(b.due || '') || mineToo.some(o => nameLike(o.n, b.title))) continue;
+      const dom = +b.due.slice(8);
+      for (let d = b.due, i = 0; i < 60 && d < until; i++) {
+        if (d >= today && !paidAhead(b, d)) out.push({ n: b.title + ' (your share)', a: b.share, due: d, days: daysFrom(today, d), every: b.every, house: true, group: b.group || null, by: b.by || null, estimate: !!b.estimate, key: 'house:' + norm(b.title) });
+        d = b.every === 'week' ? addDays(d, 7) : b.every === 'year' ? onDom(String(+d.slice(0, 4) + 1) + d.slice(4, 7), dom) : onDom(nextYm(ymOf(d)), dom);
+      }
+    }
+    return out;
+  }
   function safeToSpend(st, today) {
     const p = payday(st, today); if (!p) return null;
     // A disconnected bank's balance is only what it was the day it was disconnected, so it isn't counted here
@@ -291,8 +313,10 @@
     const cash = round2(own.filter(a => a.type === 'Chequing').reduce((s, a) => s + inHome(st, a), 0));
     // A card with its statement dates counts only what is due before payday; one without them counts all you owe on it
     const cards = round2(own.filter(a => a.type === 'Credit card').reduce((s, a) => { const c = cardCycle(st, a, today); return s - (c ? cardDueBy(c, p.next) : Math.max(0, -inHome(st, a))); }, 0));
-    const due = upcoming(st, today).flatMap(b => GAP[b.every] && !b.late ? dueDays(b, b.due, addDays(p.next, -1)).map(d => ({ ...b, due: d, days: daysFrom(today, d) })) : [b])
+    const due = upcoming(st, today).flatMap(b => GAP[b.every] && !b.late ? dueDays(b, b.due, addDays(p.next, -1)).map(d => ({ ...b, due: d, days: daysFrom(today, d) }))
+        : b.late && b.next && !GAP[b.every] ? [{ ...b, late: false, paid: false, due: b.next, days: daysFrom(today, b.next) }] : [b])
       .filter(b => !b.late && b.due >= today && b.due < p.next && !(b.paid && !GAP[b.every] && ymOf(b.due) === ymOf(today)));
+    due.push(...houseDue(st, today, p.next, due));   // your share of house bills a housemate pays (Split it)
     const billsTotal = round2(due.reduce((s, b) => s + b.a, 0));
     return { amount: round2(cash + cards - billsTotal), cash, cards, bills: due, billsTotal, payday: p, perDay: round2(Math.max(0, cash + cards - billsTotal) / Math.max(1, p.days)) };
   }
@@ -432,20 +456,24 @@
       const k = norm(p.n); if (!k || have.has(k) || hide.has(k) || (st.myBills || []).some(b => norm(b.n) === k)) continue;
       out.push({ m: p.n, key: k, n: p.n, a: round2(p.a), d: p.d, acct: p.acct || null, c: p.c || 'home', varies: !!p.varies, sub: SUBS.test(p.n), bank: true, every: okEvery(p.every), month: p.month || null, start: p.start || null }); have.add(k);
     }
-    for (const b of st.myBills || []) out.push({ m: b.n, key: 'my:' + b.id, id: b.id, n: b.n, a: b.a, d: b.d, acct: b.acct || null, c: b.c || 'home', varies: false, sub: !!b.sub, mine: true, every: okEvery(b.every), month: b.month || null, start: b.start || null, end: b.end != null && okEvery(b.every) === 'month' ? b.end : null });
+    for (const b of st.myBills || []) out.push({ m: b.n, key: 'my:' + b.id, id: b.id, n: b.n, a: b.a, d: b.d, acct: b.acct || null, c: b.c || 'home', varies: false, sub: !!b.sub, mine: true, every: okEvery(b.every), month: b.month || null, start: b.start || null, end: b.end != null && okEvery(b.every) === 'month' ? b.end : null,
+      ...(b.match ? { match: b.match } : {}), ...(Array.isArray(b.paidMonths) && b.paidMonths.length ? { paidMonths: b.paidMonths } : {}) });
     return out.sort((a, b) => a.d - b.d);
   }
   // Has this bill been charged in month ym?
   // idx (paidIndex): every name and month with a charge, made once when checking many bills
   const paidIndex = st => { const idx = new Set(); for (const t of mine(st)) if (t.a < 0) idx.add(norm(t.m) + '|' + ymOf(t.date)); return idx; };
-  const paidIn = (st, b, ym, idx) => idx ? idx.has((b.mine ? norm(b.n) : b.key) + '|' + ym)
-    : mine(st).some(t => norm(t.m) === (b.mine ? norm(b.n) : b.key) && ymOf(t.date) === ym && t.a < 0);
+  // A bill you added counts as paid by a charge with its name, by a charge with the name you linked it to (rent paid as
+  // "E-TRANSFER SENT LANDLORD"), or for a month you marked paid yourself.
+  const billNames = b => [b.mine ? norm(b.n) : b.key, b.match ? norm(b.match) : null].filter(Boolean);
+  const paidIn = (st, b, ym, idx) => (b.paidMonths || []).includes(ym) || billNames(b).some(k => idx ? idx.has(k + '|' + ym)
+    : mine(st).some(t => norm(t.m) === k && ymOf(t.date) === ym && t.a < 0));
   const billPaid = (st, b, ym) => paidIn(st, b, ym);
   function upcoming(st, today) {
     const ym = ymOf(today), d = dayOf(today), dim = daysIn(ym);
     const T = new Date(today + 'T12:00:00');
     let idx = null; const isPaid = (b, ym) => paidIn(st, b, ym, idx = idx || paidIndex(st));
-    const nameCharged = (b, from, to) => { const k = b.mine ? norm(b.n) : b.key; return mine(st).some(t => t.a < 0 && t.date >= from && t.date <= to && norm(t.m) === k); };
+    const nameCharged = (b, from, to) => { const ks = billNames(b); return mine(st).some(t => t.a < 0 && t.date >= from && t.date <= to && ks.includes(norm(t.m))); };
     return bills(st, today).map(b => {
       if (GAP[b.every]) {   // every week or 2 weeks: the last one is paid when it came out (up to 3 days early), late for 3 days after
         const g = GAP[b.every], prev = dueDays(b, addDays(today, 1 - g), today)[0];
@@ -462,14 +490,15 @@
         if (due < today || paid) { y++; due = `${y}-${pad(mo)}-${pad(Math.min(b.d, daysIn(`${y}-${pad(mo)}`)))}`; }
         return { ...b, paid, days: Math.round((new Date(due + 'T12:00:00') - T) / 864e5), late: false, due };
       }
-      const paid = isPaid(b, ym), day = billDom(b, ym);
-      const days = paid ? dim - d + billDom(b, nextYm(ym)) : day - d;
-      return { ...b, paid, days, late: !paid && days < 0, due: paid ? `${nextYm(ym)}-${pad(billDom(b, nextYm(ym)))}` : `${ym}-${pad(day)}` };
+      const paid = isPaid(b, ym), day = billDom(b, ym), nextDue = `${nextYm(ym)}-${pad(billDom(b, nextYm(ym)))}`;
+      const days = paid ? dim - d + billDom(b, nextYm(ym)) : day - d, late = !paid && days < 0;
+      // next: the next time it is due, always today or later. A late one is still late (due, days), and is due again next month.
+      return { ...b, paid, days, late, due: paid ? nextDue : `${ym}-${pad(day)}`, next: paid || late ? nextDue : `${ym}-${pad(day)}` };
     }).sort((a, b) => a.days - b.days);
   }
   // The bills due on one day (tomorrow, for the evening reminder). One already charged this month is due again next
   // month: rent paid on the 1st is due on the 1st after, the day after the 31st.
-  const dueOn = (st, today, day) => upcoming(st, today).filter(b => b.due === day);
+  const dueOn = (st, today, day) => upcoming(st, today).filter(b => (b.next || b.due) === day);
   // How many days ahead the bill reminder comes: 1 (the evening before, the default), 2, 3 or 7.
   const REMIND_DAYS = [1, 2, 3, 7];
   const remindDays = st => REMIND_DAYS.includes(st.billDays) ? st.billDays : 1;
@@ -478,7 +507,9 @@
   function billNudges(st, today) {
     const ahead = remindDays(st), out = [], seen = new Set();
     const day = n => ymd(new Date(new Date(today + 'T12:00:00').getTime() + n * 864e5));
-    for (const n of ahead > 1 ? [ahead, 1] : [1]) for (const b of dueOn(st, today, day(n))) if (!b.paid && !seen.has(b.key)) { seen.add(b.key); out.push({ b, days: n }); }
+    // b.next (or b.due) is a time it hasn't been paid for yet: a bill paid this month is due again next month
+    const paidFor = b => b.paid && (b.next || b.due) <= today;
+    for (const n of ahead > 1 ? [ahead, 1] : [1]) for (const b of dueOn(st, today, day(n))) if (!paidFor(b) && !seen.has(b.key)) { seen.add(b.key); out.push({ b, days: n }); }
     return out;
   }
 
@@ -796,6 +827,8 @@
       let ym = ymOf(b.due);
       for (let i = 0; i < 3; i++, ym = nextYm(ym)) add(`${ym}-${pad(billDom(b, ym))}`, b.n, -b.a, 'bill');
     }
+    // Your share of house bills a housemate pays, on the day each one comes (you send it to them about then)
+    for (const b of houseDue(st, today, addDays(end, 1), upcoming(st, today))) add(b.due, b.n, -b.a, 'bill', { house: true });
     // Card payments: on their due dates when you typed them, otherwise in about two weeks (marked as a guess)
     const T0 = new Date(today + 'T12:00:00').getTime(), since90 = ymd(new Date(T0 - 90 * 864e5));
     for (const a of own.filter(x => x.type === 'Credit card')) {
@@ -815,7 +848,7 @@
     // Everyday spending straight from chequing (debit, e-Transfers out), on a usual day: the last 8 weeks, bills left out
     const since56 = ymd(new Date(T0 - 56 * 864e5)), first = mine(st).filter(t => chqIds.has(t.acct)).reduce((m, t) => t.date < m ? t.date : m, today);
     const span = Math.max(14, Math.min(56, daysFrom(first, today)));
-    const daily = round2(mine(st).filter(t => chqIds.has(t.acct) && t.a < 0 && t.date > since56 && t.date <= today && !NOT_SPENDING.includes(t.c) && !billKeys.has(norm(t.m)) && !t.tap)
+    const daily = round2(mine(st).filter(t => chqIds.has(t.acct) && t.a < 0 && t.date > since56 && t.date <= today && !NOT_SPENDING.includes(t.c) && !billKeys.has(norm(t.m)) && !t.tap && !(t.splitMatch && t.splitMatch.kind === 'settle'))
       .reduce((s, t) => s - t.a, 0) / span);
     for (const x of (st.planned || []).concat(extra)) if (x && x.a > 0 && /^\d{4}-\d\d-\d\d$/.test(x.date || '')) add(x.date, x.n || 'Planned', -x.a, 'planned', x.id ? { id: x.id } : {});
     const out = []; let bal = start, low = null;
@@ -952,7 +985,7 @@
     return out;
   }
 
-  const api = { billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
