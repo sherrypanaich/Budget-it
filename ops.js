@@ -13,6 +13,7 @@
       match = text(match, 40); if (!match) return;
       how = how === 'contains' ? 'contains' : 'starts';
       s.rules = s.rules.filter(r => r.match.toLowerCase() !== match.toLowerCase());
+      if (s.rules.length >= 200) bad('That’s 200 rules, the most there can be. Remove some first.');
       s.rules.push(how === 'contains' ? { match, cat, how } : { match, cat });
       const m = match.toLowerCase();
       for (const t of s.txns) if (!t.split && !t.other && t.c !== 'transfer' && (how === 'contains' ? t.m.toLowerCase().includes(m) : t.m.toLowerCase().startsWith(m))) t.c = cat;
@@ -127,7 +128,8 @@
         const amt = num(a.amount); if (!(amt > 0)) bad('Enter how much you paid.');
         const c = okCat(a.c) ? a.c : B.pickCat(s, a.m, null);
         const date = /^\d{4}-\d\d-\d\d$/.test(a.date || '') && B.toDate(a.date) === a.date ? a.date : today();   // never 2026-02-31
-        const t = { id: rid('m'), date, acct: 'cash', m: text(a.m) || 'Cash purchase', a: -amt, c, note: text(a.note, 140), manual: true, at: Date.now(), via: a.via || 'app' };
+        const t = { id: rid('m'), date, acct: 'cash', m: text(a.m) || 'Cash purchase', a: -amt, c, note: text(a.note, 140), manual: true, at: Date.now(), via: a.via === 'assistant' ? 'assistant' : 'app' };
+        if (s.txns.filter(x => x.manual).length >= 20000) bad('That’s 20,000 purchases added by hand, the most there can be.');
         s.txns.push(t);
         return `Added $${amt.toFixed(2)} to ${B.catName(c)}`;
       },
@@ -196,7 +198,19 @@
         const b = { id: rid('b'), n, a: amt, d: start ? +start.slice(8) : day(a.d), every, month, c: okCat(a.c) ? a.c : 'home', sub: !!a.sub };
         if (start) b.start = start;
         if (a.id) { const old = s.myBills.find(x => x.id === a.id) || bad('That bill isn’t there any more.'); Object.assign(old, { ...b, id: old.id }); if (!start) delete old.start; return 'Bill saved'; }
+        if (s.myBills.length >= 100) bad('That’s 100 bills, the most there can be. Remove some first.');
         s.myBills.push(b); return `Added ${n}`;
+      },
+      // A bill you added: mark a month paid (or not) by hand, or link it to the name its charge carries at the bank
+      'bill.paid'(s, a) {
+        const b = (s.myBills || []).find(x => x.id === a.id) || bad('That bill isn’t there any more.');
+        if (a.match !== undefined) { const m = text(a.match, 80); if (m) b.match = m; else delete b.match; }
+        if (a.ym !== undefined) {
+          const ym = String(a.ym || ''); if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) bad('Pick a month like 2026-12.');
+          const set = new Set(b.paidMonths || []); if (a.on === false) set.delete(ym); else set.add(ym);
+          b.paidMonths = [...set].sort().slice(-24); if (!b.paidMonths.length) delete b.paidMonths;
+        }
+        return a.match !== undefined ? (b.match ? `${b.n} is paid when a charge called “${b.match}” comes in` : `${b.n} matches its own name again`) : a.on === false ? `${b.n} isn’t marked paid` : `${b.n} marked paid`;
       },
       'bill.delete'(s, a) { s.myBills = (s.myBills || []).filter(b => b.id !== a.id); return 'Bill removed'; },
       'goal.link'(s, a) {
@@ -209,6 +223,7 @@
         const n = text(a.n, 40), t = num(a.target); if (!n || !(t > 0)) bad('Add a name and an amount.');
         const by = /^\d{4}-\d\d$/.test(a.by || '') ? a.by : B.nextYm(B.nextYm(B.ymOf(today())));
         const ac = a.acct && s.accounts.find(x => x.id === a.acct && !x.other);
+        if (s.goals.length >= 50) bad('That’s 50 goals, the most there can be. Remove some first.');
         s.goals.push({ id: rid('g'), n, target: t, saved: 0, by, ...(ac ? { acct: ac.id } : {}) });
         return `Goal created: ${n}`;
       },
@@ -256,6 +271,7 @@
         if ((type === 'Credit card' || type === 'Loan') && bal > 0) bal = -bal;   // what you owe is negative
         const cur = B.CURRENCIES.includes(a.cur) && a.cur !== B.homeCur(s) ? a.cur : undefined;
         const acct = { id: rid('m'), name, inst: 'Added by you', type, mask: '', bal: Math.round(bal * 100) / 100, shared: false, manual: true, synced: Date.now(), ...(cur ? { cur } : {}) };
+        if (s.accounts.filter(x => x.manual).length >= 50) bad('That’s 50 accounts added by hand, the most there can be.');
         s.accounts.push(acct); return `Added ${name}`;
       },
       'account.balance'(s, a) {

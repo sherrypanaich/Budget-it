@@ -32,6 +32,34 @@
 
 Needs Split it 2.7 or later. Everything works as before without it.
 
+## v1.5.2 · December 5, 2026
+
+**Safer and steadier.** Fixes from the December 5 review: the away lock, sign-in guessing, bank updates, bills across a month end and backups.
+
+### Security
+- **The away lock can't be turned off without the PIN when the PIN is Home it's.** A phone locked away from home now needs Home it's PIN (or your password) to turn the lock off, set a new PIN or disconnect Home it.
+- **Wrong PINs wait longer each time:** 15 minutes, then an hour, then 6 hours, then a day, and you get a notification each time. When Budget it answers "locked", the phone forgets the copy of your budget it kept.
+- **Sign-in guessing is slower and can't be reset.** Signing in to your own account no longer clears misses aimed at someone else's, many tries at one account at once wait their turn, five wrong codes end that sign-in, and ten in an hour pause codes for the account. Your account is never locked by someone typing your name.
+- **Changing your password signs your assistants out**, and turning on a sign-in code asks for your password.
+- **A restore keeps today's assistant keys** instead of bringing back ones removed since the backup. It says how many were kept and which banks it no longer shows (they are still connected at Plaid: disconnect them there or connect them again).
+- **A shared account shows only what the app shows:** name, bank, type, last digits, balance and its charges' date, name, amount and category. Notes, Split it marks and Plaid ids stay yours.
+- Budget it won't start if the key that opens your bank connections is missing or wrong, instead of making a new one and breaking every bank.
+- A sign-in handed over by Home it can't remove the Apple Pay shortcut's key, and downloads (receipts, CSV, your data, backups, live updates) carry nosniff.
+
+### Fixed
+- **Undo during a bank update no longer loses the new charges.** Undo puts your budget back in place and keeps bank charges and accounts that came in since.
+- **Bills across a month end.** A bill due on the 1st gets its reminder on the evening of the 31st, and a late bill still counts in Safe to spend until it is paid.
+- **A bill paid under another name.** Mark a bill paid for the month, or give it the name the bank uses for it ("Name on the bank charge").
+- **An assistant's change shows up right away** on open pages and is saved before it answers.
+- **Removing a person disconnects their banks at Plaid first.** If Plaid can't be reached, nothing is deleted and you're told which bank.
+- **A charge sent to Split it is added once,** even when the answer was lost and it's sent again later (needs Split it 2.6.2).
+
+### Improved
+- Limits on what one person keeps: 200 rules, 100 bills, 50 goals, 50 accounts added by hand, 2,000 receipt photos and 10 open live updates.
+- A new bank is refused once your Plaid plan's bank limit is used up (reconnecting still works).
+- The time zone is shown when Budget it starts, and the health page warns when it is UTC (reminders would come at the wrong hour).
+- Only the last 5 "before restore" copies are kept.
+
 ## v1.5.1 · December 5, 2026
 
 **Feels like an app on your phone.** Screens stay put when you drag them.

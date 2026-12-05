@@ -45,7 +45,7 @@ test('budget-it.env.example works as it is, for a laptop and for Docker', () => 
 test('an empty line in budget-it.env counts as not set (TZ= must not mean UTC)', () => {
   const app = path.join(DIR, 'app');
   fs.mkdirSync(app);
-  for (const f of ['server.js', 'accounts.js', 'plaid.js', 'mcp.js', 'push.js', 'budget.js', 'ops.js', 'sample.js', 'links.js', 'presence.js', 'routines.js', 'housemates.js']) fs.copyFileSync(path.join(ROOT, f), path.join(app, f));
+  for (const f of ['server.js', 'accounts.js', 'plaid.js', 'mcp.js', 'push.js', 'budget.js', 'ops.js', 'sample.js', 'links.js', 'presence.js', 'routines.js', 'housemates.js', 'tries.js']) fs.copyFileSync(path.join(ROOT, f), path.join(app, f));
   fs.writeFileSync(path.join(app, 'budget-it.env'), 'TZ=\nPUBLIC_URL=\nSYNC_HOURS=3\n');
   const env = { ...process.env, DATA_DIR: path.join(DIR, 'tz-data'), UPDATE_CHECK: 'off' };
   delete env.TZ; delete env.PUBLIC_URL; delete env.SYNC_HOURS;
