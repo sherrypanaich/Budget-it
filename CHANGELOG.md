@@ -20,6 +20,12 @@
 - **Trends and Reports sit side by side** on Activity as two tiles, instead of two full-width buttons. “Reports: any dates, by store, needs and wants” used to run off a 390px phone.
 - **A shorter category filter on Activity.** It shows main categories only. Pick one and its smaller ones (yours too) open right beside it, like Coffee, Takeout and Bars beside Dining out. What each one finds hasn’t changed.
 - **Long button names wrap** onto a second line instead of running off the screen.
+- **Every detail shows.** A row’s second line (the bank and account, “Usually $367 a month · Nov +30%”) wraps instead of ending in “…”.
+- **Charts are easier to read.** Their words were about 8px on a phone and are now 10px, and “Usual” stays readable on top of the bars.
+- **Money calendar:** when today is already the lowest point, Home says “Never below $2,384 in the next six weeks” instead of naming today’s date.
+
+### Fixed
+- At night, the Home & bills bars on Trends and the up and down arrows under “stood out” could hardly be seen.
 
 ## v1.5.1 · December 5, 2026
 
