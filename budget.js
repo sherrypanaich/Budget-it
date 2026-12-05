@@ -287,7 +287,8 @@
     const cash = round2(own.filter(a => a.type === 'Chequing').reduce((s, a) => s + inHome(st, a), 0));
     // A card with its statement dates counts only what is due before payday; one without them counts all you owe on it
     const cards = round2(own.filter(a => a.type === 'Credit card').reduce((s, a) => { const c = cardCycle(st, a, today); return s - (c ? cardDueBy(c, p.next) : Math.max(0, -inHome(st, a))); }, 0));
-    const due = upcoming(st, today).flatMap(b => GAP[b.every] && !b.late ? dueDays(b, b.due, addDays(p.next, -1)).map(d => ({ ...b, due: d, days: daysFrom(today, d) })) : [b])
+    const due = upcoming(st, today).flatMap(b => GAP[b.every] && !b.late ? dueDays(b, b.due, addDays(p.next, -1)).map(d => ({ ...b, due: d, days: daysFrom(today, d) }))
+        : b.late && b.next && !GAP[b.every] ? [{ ...b, late: false, paid: false, due: b.next, days: daysFrom(today, b.next) }] : [b])
       .filter(b => !b.late && b.due >= today && b.due < p.next && !(b.paid && !GAP[b.every] && ymOf(b.due) === ymOf(today)));
     const billsTotal = round2(due.reduce((s, b) => s + b.a, 0));
     return { amount: round2(cash + cards - billsTotal), cash, cards, bills: due, billsTotal, payday: p, perDay: round2(Math.max(0, cash + cards - billsTotal) / Math.max(1, p.days)) };
@@ -428,20 +429,24 @@
       const k = norm(p.n); if (!k || have.has(k) || hide.has(k) || (st.myBills || []).some(b => norm(b.n) === k)) continue;
       out.push({ m: p.n, key: k, n: p.n, a: round2(p.a), d: p.d, acct: p.acct || null, c: p.c || 'home', varies: !!p.varies, sub: SUBS.test(p.n), bank: true, every: okEvery(p.every), month: p.month || null, start: p.start || null }); have.add(k);
     }
-    for (const b of st.myBills || []) out.push({ m: b.n, key: 'my:' + b.id, id: b.id, n: b.n, a: b.a, d: b.d, acct: b.acct || null, c: b.c || 'home', varies: false, sub: !!b.sub, mine: true, every: okEvery(b.every), month: b.month || null, start: b.start || null });
+    for (const b of st.myBills || []) out.push({ m: b.n, key: 'my:' + b.id, id: b.id, n: b.n, a: b.a, d: b.d, acct: b.acct || null, c: b.c || 'home', varies: false, sub: !!b.sub, mine: true, every: okEvery(b.every), month: b.month || null, start: b.start || null,
+      ...(b.match ? { match: b.match } : {}), ...(Array.isArray(b.paidMonths) && b.paidMonths.length ? { paidMonths: b.paidMonths } : {}) });
     return out.sort((a, b) => a.d - b.d);
   }
   // Has this bill been charged in month ym?
   // idx (paidIndex): every name and month with a charge, made once when checking many bills
   const paidIndex = st => { const idx = new Set(); for (const t of mine(st)) if (t.a < 0) idx.add(norm(t.m) + '|' + ymOf(t.date)); return idx; };
-  const paidIn = (st, b, ym, idx) => idx ? idx.has((b.mine ? norm(b.n) : b.key) + '|' + ym)
-    : mine(st).some(t => norm(t.m) === (b.mine ? norm(b.n) : b.key) && ymOf(t.date) === ym && t.a < 0);
+  // A bill you added counts as paid by a charge with its name, by a charge with the name you linked it to (rent paid as
+  // "E-TRANSFER SENT LANDLORD"), or for a month you marked paid yourself.
+  const billNames = b => [b.mine ? norm(b.n) : b.key, b.match ? norm(b.match) : null].filter(Boolean);
+  const paidIn = (st, b, ym, idx) => (b.paidMonths || []).includes(ym) || billNames(b).some(k => idx ? idx.has(k + '|' + ym)
+    : mine(st).some(t => norm(t.m) === k && ymOf(t.date) === ym && t.a < 0));
   const billPaid = (st, b, ym) => paidIn(st, b, ym);
   function upcoming(st, today) {
     const ym = ymOf(today), d = dayOf(today), dim = daysIn(ym);
     const T = new Date(today + 'T12:00:00');
     let idx = null; const isPaid = (b, ym) => paidIn(st, b, ym, idx = idx || paidIndex(st));
-    const nameCharged = (b, from, to) => { const k = b.mine ? norm(b.n) : b.key; return mine(st).some(t => t.a < 0 && t.date >= from && t.date <= to && norm(t.m) === k); };
+    const nameCharged = (b, from, to) => { const ks = billNames(b); return mine(st).some(t => t.a < 0 && t.date >= from && t.date <= to && ks.includes(norm(t.m))); };
     return bills(st, today).map(b => {
       if (GAP[b.every]) {   // every week or 2 weeks: the last one is paid when it came out (up to 3 days early), late for 3 days after
         const g = GAP[b.every], prev = dueDays(b, addDays(today, 1 - g), today)[0];
@@ -458,14 +463,15 @@
         if (due < today || paid) { y++; due = `${y}-${pad(mo)}-${pad(Math.min(b.d, daysIn(`${y}-${pad(mo)}`)))}`; }
         return { ...b, paid, days: Math.round((new Date(due + 'T12:00:00') - T) / 864e5), late: false, due };
       }
-      const paid = isPaid(b, ym), day = Math.min(b.d, dim);
-      const days = paid ? dim - d + Math.min(b.d, daysIn(nextYm(ym))) : day - d;
-      return { ...b, paid, days, late: !paid && days < 0, due: paid ? `${nextYm(ym)}-${pad(Math.min(b.d, daysIn(nextYm(ym))))}` : `${ym}-${pad(day)}` };
+      const paid = isPaid(b, ym), day = Math.min(b.d, dim), nextDue = `${nextYm(ym)}-${pad(Math.min(b.d, daysIn(nextYm(ym))))}`;
+      const days = paid ? dim - d + Math.min(b.d, daysIn(nextYm(ym))) : day - d, late = !paid && days < 0;
+      // next: the next time it is due, always today or later. A late one is still late (due, days), and is due again next month.
+      return { ...b, paid, days, late, due: paid ? nextDue : `${ym}-${pad(day)}`, next: paid || late ? nextDue : `${ym}-${pad(day)}` };
     }).sort((a, b) => a.days - b.days);
   }
   // The bills due on one day (tomorrow, for the evening reminder). One already charged this month is due again next
   // month: rent paid on the 1st is due on the 1st after, the day after the 31st.
-  const dueOn = (st, today, day) => upcoming(st, today).filter(b => b.due === day);
+  const dueOn = (st, today, day) => upcoming(st, today).filter(b => (b.next || b.due) === day);
   // How many days ahead the bill reminder comes: 1 (the evening before, the default), 2, 3 or 7.
   const REMIND_DAYS = [1, 2, 3, 7];
   const remindDays = st => REMIND_DAYS.includes(st.billDays) ? st.billDays : 1;
@@ -474,7 +480,9 @@
   function billNudges(st, today) {
     const ahead = remindDays(st), out = [], seen = new Set();
     const day = n => ymd(new Date(new Date(today + 'T12:00:00').getTime() + n * 864e5));
-    for (const n of ahead > 1 ? [ahead, 1] : [1]) for (const b of dueOn(st, today, day(n))) if (!b.paid && !seen.has(b.key)) { seen.add(b.key); out.push({ b, days: n }); }
+    // b.next (or b.due) is a time it hasn't been paid for yet: a bill paid this month is due again next month
+    const paidFor = b => b.paid && (b.next || b.due) <= today;
+    for (const n of ahead > 1 ? [ahead, 1] : [1]) for (const b of dueOn(st, today, day(n))) if (!paidFor(b) && !seen.has(b.key)) { seen.add(b.key); out.push({ b, days: n }); }
     return out;
   }
 
