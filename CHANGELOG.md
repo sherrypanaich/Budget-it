@@ -10,6 +10,7 @@
 
 ### Improved
 - `what_needs_me` says how many bank lines are already in Split it, and `safe_to_spend` marks house bill shares.
+- `safe_to_spend` also sends your next and last payday and the usual pay, so Home it can answer “When do I get paid?”
 - Assistants are told how Budget it, Split it and Home it fit together.
 - Payments you send to settle up in Split it aren’t counted again as everyday spending in the money calendar.
 
