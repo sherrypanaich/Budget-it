@@ -154,7 +154,7 @@ test('Plans shows every bill of the month you pick, Settings is in named groups,
 
 // v1.10.0: each bank says how often it updates by itself, and you pick it in one tap. Made-up banks, no real ones.
 test('Add a purchase: Save stays in view at the bottom of the sheet on a 320px and a 390px phone', { skip: why, timeout: 120000 }, async () => {
-  assert.match(css, /\.sheet \.btn\.stick\{[^}]*position:sticky/);
+  assert.match(css, /\.sheet \.stickfoot\{position:sticky/);
   const browser = await pw.chromium.launch();
   try {
     for (const width of [320, 390]) {
