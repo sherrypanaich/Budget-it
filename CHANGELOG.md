@@ -19,6 +19,7 @@
 - **A subscription that went up shows its new price.** When Netflix went from $16.49 to $18.99, the bill read "about $18.49" for months, because old and new prices were averaged. A price that moved once and stayed is now the new price, in the bills list, safe to spend and the money calendar. A bill that really changes every month (hydro) still shows its average.
 - **$1,250.00, not $1250.00.** Amounts of a thousand dollars or more lost their comma in notices and answers: a big charge under Needs you, the card payment and budget reminders, and lines like "Added $1,500.00 to Trip". They are now written the way the screens write them.
 - **A day is said as a day.** The card payment reminder read "due 2026-12-15" and a planned purchase "on 2026-12-20". They now say "due Tuesday, December 15".
+- **An assistant's retry doesn't add a bill twice.** When an assistant sent the same bill or planned purchase again within two minutes (it does that when an answer is slow), both were saved, held back twice in safe to spend and drawn twice on the money calendar. The second one is now answered with "Already added a moment ago", as cash purchases and goals already were.
 
 ## v1.10.0 · December 6, 2026
 

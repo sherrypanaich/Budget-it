@@ -1091,7 +1091,10 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       return { key: [norm(a.what), tryArg(amountArg, a.amount), date, 'cash'], what: `${said(String(a.what ?? '').trim())}, ${money(tryArg(amountArg, a.amount), s)} on ${date}` }; },
     create_goal: (a, s) => a.pay_off ? ({ key: ['payoff', norm(a.pay_off), a.by || ''], what: `a goal to pay off ${said(String(a.pay_off).trim())}` })
       : ({ key: [norm(a.name), tryArg(amountArg, a.target), a.by || ''], what: `the goal ${said(String(a.name ?? '').trim())}, ${money(tryArg(amountArg, a.target), s)}` }),
-    add_to_goal: (a, s) => ({ key: [norm(a.goal), tryArg(amountArg, a.amount)], what: `${money(tryArg(amountArg, a.amount), s)} to ${said(String(a.goal ?? '').trim())}` })
+    add_to_goal: (a, s) => ({ key: [norm(a.goal), tryArg(amountArg, a.amount)], what: `${money(tryArg(amountArg, a.amount), s)} to ${said(String(a.goal ?? '').trim())}` }),
+    // a bill or a planned purchase added twice was held back twice in safe to spend and drawn twice on the money calendar
+    add_bill: (a, s) => ({ key: [norm(a.name), tryArg(amountArg, a.amount), a.every || '', a.day ?? '', a.start || '', a.month ?? '', a.days_before_month_end ?? ''], what: `the bill ${said(String(a.name ?? '').trim())}, ${money(tryArg(amountArg, a.amount), s)}` }),
+    plan_purchase: (a, s) => ({ key: [norm(a.name), tryArg(amountArg, a.amount), norm(a.date)], what: `the planned purchase ${said(String(a.name ?? '').trim())}, ${money(tryArg(amountArg, a.amount), s)}` })
   };
   for (const t of tools) if (SAME[t.name]) t.inputSchema.properties.again = { type: 'boolean', description: 'Only when the person says this really is a second one, the same as one just added.' };
   const added = new Map();   // hash of person, tool and arguments -> { uid, at }
