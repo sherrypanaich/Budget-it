@@ -28,7 +28,9 @@ test('adding it: Plans, safe to spend and reminders all use the right day each m
   const rent = B.upcoming(s, T).find(b => b.n === 'Apartment rent');
   assert.equal(rent.due, '2026-12-30'); assert.equal(rent.days, 26);
   assert.equal(B.upcoming(s, '2026-11-02').find(b => b.n === 'Apartment rent').due, '2026-11-29');
-  assert.equal(B.upcoming(s, '2027-02-02').find(b => b.n === 'Apartment rent').due, '2027-02-27');
+  assert.equal(B.upcoming(s, '2027-02-08').find(b => b.n === 'Apartment rent').due, '2027-02-27');
+  // (on February 2 January's, never paid, is still late: see logic-fixes-v1101.test.js)
+  assert.equal(B.upcoming(s, '2027-02-02').find(b => b.n === 'Apartment rent').next, '2027-02-27');
   // the money calendar puts it on the right days
   const f = B.forecast(s, T, { days: 70 });
   const days = f.days.filter(d => d.items.some(x => x.n === 'Apartment rent')).map(d => d.date);

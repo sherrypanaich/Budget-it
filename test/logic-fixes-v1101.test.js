@@ -78,3 +78,39 @@ test('a bill you added that the charges show too is one bill: counted once, and 
   assert.ok(B.alerts(s, T).some(a => a.kind === 'priceup' && /Netflix went up \$3\.00/.test(a.title)));
   assert.ok(!B.alerts(s, T).some(a => a.kind === 'newsub'), 'not announced as a new subscription');
 });
+
+test('rent sent on May 31 for June hasn’t stopped on July 1: it stays on the list and in safe to spend', () => {
+  const s = blank();
+  s.accounts = [{ id: 'chq', name: 'Chequing', type: 'Chequing', bal: 4000 }];
+  s.txns = [charge('2026-04-01', 'Maple Rent', -1650), charge('2026-05-01', 'Maple Rent', -1650), charge('2026-05-31', 'Maple Rent', -1650),
+    ...['2026-05-08', '2026-05-22', '2026-06-05', '2026-06-19'].map(d => charge(d, 'ACME PAYROLL', 2000, 'income'))];
+  // July 1: June's went out on May 31, July's hasn't yet. It used to vanish here until the next charge came.
+  const b = bill(s, '2026-07-01', 'Maple Rent');
+  assert.ok(b, 'still a bill'); assert.equal(b.paid, false); assert.equal(b.due, '2026-07-01');
+  assert.ok(B.safeToSpend(s, '2026-07-01').bills.some(x => x.n === 'Maple Rent'), 'held back before payday');
+  // one that really stopped (nothing since May 1, and it is July) is gone
+  const gone = blank(); gone.txns = [charge('2026-04-01', 'Old Gym', -40), charge('2026-05-01', 'Old Gym', -40)];
+  assert.equal(bill(gone, '2026-07-01', 'Old Gym'), undefined);
+});
+
+test('a bill due on the 30th and not paid is still late on the 1st, for a few days', () => {
+  const s = blank();
+  s.myBills = [{ id: 'b1', n: 'Internet', a: 70, d: 30, c: 'phone' }];
+  s.txns = [charge('2026-10-30', 'Internet', -70, 'phone')];
+  let b = bill(s, '2026-12-01', 'Internet');   // November's never came out
+  assert.equal(b.late, true); assert.equal(b.due, '2026-11-30'); assert.equal(b.days, -1); assert.equal(b.next, '2026-12-30');
+  b = bill(s, '2026-12-06', 'Internet'); assert.equal(b.late, true); assert.equal(b.days, -6);
+  b = bill(s, '2026-12-07', 'Internet'); assert.equal(b.late, false); assert.equal(b.due, '2026-12-30');   // after a week it is this month's bill again
+  // it comes out on the 2nd: November's is paid, December's is still to come
+  s.txns.push(charge('2026-12-02', 'Internet', -70, 'phone'));
+  b = bill(s, '2026-12-03', 'Internet'); assert.equal(b.late, false); assert.equal(b.paid, false); assert.equal(b.due, '2026-12-30');
+});
+
+test('a bill added today isn’t late for a day before it was added', () => {
+  const makeOps = require('../ops');
+  const s = blank(), OPS = makeOps(B, { today: () => '2026-12-02', rid: p => p + '1', sample: () => ({}) }).OPS;
+  OPS['bill.add'](s, { n: 'Hydro', amount: 90, d: 29 });
+  assert.equal(s.myBills[0].since, '2026-12-02');
+  const b = bill(s, '2026-12-02', 'Hydro');
+  assert.equal(b.late, false); assert.equal(b.due, '2026-12-29');
+});

@@ -517,7 +517,10 @@
       // Rent on the 31st one month and the 1st the next (weekends, short months) is still about the same day
       if (Math.max(...days) - Math.min(...days) > 5) days = days.map(x => x <= 5 ? x + 31 : x);
       if (Math.max(...days) - Math.min(...days) > 5) continue;
-      if (monthsBetween(ymOf(last.date), ymOf(today)) > 1) continue;   // stopped
+      // Stopped: nothing in last month or this one. Rent sent on May 31 for June and not yet out on July 1 hasn't
+      // stopped: it used to drop off the list, and out of safe to spend, until July's payment showed up.
+      const newest = list.reduce((m, t) => t.date > m ? t.date : m, last.date);
+      if (monthsBetween(ymOf(newest), ymOf(today)) > 1 && daysFrom(newest, today) > 45) continue;
       const varies = amts.some(a => Math.abs(a - amts[0]) > 0.009);
       const d = Math.round(days.reduce((s, x) => s + x, 0) / days.length);
       out.push({ m: baseName(last.m), key: k, n: showName(last.m), a: round2(varies ? avg : -last.a), d: d > 31 ? d - 31 : d, acct: last.acct, c: last.c, varies, sub: SUBS.test(last.m) });
@@ -543,7 +546,7 @@
       || (okEvery(o.every) === okEvery(x.every) && nameLike(o.n, x.n) && Math.abs(o.a - x.a) <= Math.max(o.a, x.a) * 0.25);
     const subToo = new Set(), kept = out.filter(x => { const o = own.find(o => sameBill(o, x)); if (!o) return true; also.set(o.id, [...(also.get(o.id) || []), x.key]); if (x.sub) subToo.add(o.id); return false; });
     for (const b of own) kept.push({ m: b.n, key: 'my:' + b.id, id: b.id, n: b.n, a: b.a, d: b.d, acct: b.acct || null, c: b.c || 'home', varies: false, sub: !!b.sub || subToo.has(b.id), mine: true, every: okEvery(b.every), month: b.month || null, start: b.start || null, end: b.end != null && okEvery(b.every) === 'month' ? b.end : null,
-      ...(b.match ? { match: b.match } : {}), ...(Array.isArray(b.paidMonths) && b.paidMonths.length ? { paidMonths: b.paidMonths } : {}), ...(also.has(b.id) ? { also: also.get(b.id) } : {}) });
+      ...(b.match ? { match: b.match } : {}), ...(b.since ? { since: b.since } : {}), ...(Array.isArray(b.paidMonths) && b.paidMonths.length ? { paidMonths: b.paidMonths } : {}), ...(also.has(b.id) ? { also: also.get(b.id) } : {}) });
     return kept.sort((a, b) => a.d - b.d);
   }
   // Has this bill been charged in month ym?
@@ -593,6 +596,11 @@
       // there is no "due tomorrow".
       const paid = isPaid(b, ym), day = billDom(b, ym), nym = paid && isPaid(b, nextYm(ym)) ? nextYm(nextYm(ym)) : nextYm(ym), nextDue = `${nym}-${pad(billDom(b, nym))}`;
       const days = paid ? daysFrom(today, nextDue) : day - d, late = !paid && days < 0;
+      // Last month's, due in its last days and still not paid, is still late for the first days of this month. (It used
+      // to be forgotten at midnight on the 1st, so a bill due on the 30th was never late for more than a day.)
+      const pym = prevYm(ym), pdue = `${pym}-${pad(billDom(b, pym))}`, ago = daysFrom(pdue, today);
+      if (!paid && ago > 0 && ago <= NEAR_DUE && d <= NEAR_DUE && !(b.since && b.since > pdue) && !isPaid(b, pym))
+        return { ...b, paid: false, days: -ago, late: true, due: pdue, next: `${ym}-${pad(day)}` };
       // next: the next time it is due, always today or later. A late one is still late (due, days), and is due again next month.
       return { ...b, paid, days, late, due: paid ? nextDue : `${ym}-${pad(day)}`, next: paid || late ? nextDue : `${ym}-${pad(day)}` };
     }).sort((a, b) => a.days - b.days);

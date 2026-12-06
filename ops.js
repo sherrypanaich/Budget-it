@@ -214,6 +214,7 @@
         if (end != null) b.end = end;
         if (a.id) { const old = s.myBills.find(x => x.id === a.id) || bad('That bill isn’t there any more.'); Object.assign(old, { ...b, id: old.id }); if (!start) delete old.start; if (end == null) delete old.end; return 'Bill saved'; }
         if (s.myBills.length >= 100) bad('That’s 100 bills, the most there can be. Remove some first.');
+        b.since = today();   // the day it was added: a bill isn't late for a day before it was here
         s.myBills.push(b); return `Added ${n}`;
       },
       // A bill you added: mark a month paid (or not) by hand, or link it to the name its charge carries at the bank
