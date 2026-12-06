@@ -1,0 +1,80 @@
+// Logic fixes in 1.10.1: a bill paid a day early or a few days late across a month end counts for the right month,
+// and a bill you added that the bank charges show too is one bill, not two.
+// Run with: node --test
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const B = require('../budget');
+
+const blank = () => ({ accounts: [], txns: [], budgets: {}, rollover: {}, carry: {}, rules: [], goals: [], hiddenBills: [], myBills: [], cats: [], catNames: {} });
+const charge = (date, m, a, c = 'home') => ({ id: m + date, date, acct: 'chq', m, a, c });
+const bill = (s, today, name) => B.upcoming(s, today).find(b => b.n === name);
+
+test('rent due on the 1st and sent on the 30th is next month’s rent: not late, and no reminder the evening it was sent', () => {
+  const s = blank();
+  s.myBills = [{ id: 'b1', n: 'Rent', a: 1650, d: 1, c: 'rent' }];
+  s.txns = [charge('2026-10-31', 'Rent', -1650, 'rent'), charge('2026-11-30', 'Rent', -1650, 'rent')];
+  // the evening it was sent: December's is paid, so the next one is January's
+  let b = bill(s, '2026-11-30', 'Rent');
+  assert.equal(b.paid, true); assert.equal(b.late, false); assert.equal(b.due, '2027-01-01');
+  assert.deepEqual(B.billNudges(s, '2026-11-30'), [], 'nothing to remind about');
+  // in December it is paid, not late (it used to show late from the 2nd to the 31st)
+  for (const day of ['2026-12-01', '2026-12-03', '2026-12-20']) { b = bill(s, day, 'Rent'); assert.equal(b.paid, true, day); assert.equal(b.late, false, day); assert.equal(b.due, '2027-01-01', day); }
+  // the month lists agree: December's row is ticked, January's is not
+  assert.equal(B.monthBills(s, '2026-12-03', '2026-12').find(x => x.n === 'Rent').paid, true);
+  assert.equal(B.monthBills(s, '2026-12-03', '2027-01').find(x => x.n === 'Rent').paid, false);
+  // the evening before January's, the reminder comes as usual
+  assert.deepEqual(B.billNudges(s, '2026-12-31').map(x => x.b.n), ['Rent']);
+});
+
+test('a bill due on the 28th that the bank took on the 1st was last month’s: this month’s is still to come', () => {
+  const s = blank();
+  s.accounts = [{ id: 'chq', name: 'Chequing', type: 'Chequing', bal: 3000 }];
+  s.myBills = [{ id: 'b1', n: 'Hydro', a: 90, d: 28, c: 'utilities' }];
+  s.txns = [charge('2026-10-28', 'Hydro', -90, 'utilities'), charge('2026-12-01', 'Hydro', -90, 'utilities'),
+    ...['2026-10-23', '2026-11-06', '2026-11-20', '2026-12-04'].map(d => charge(d, 'ACME PAYROLL', 2000, 'income'))];
+  // December's bill is not ticked off by November's late payment (it used to be: no reminder, nothing held back)
+  let b = bill(s, '2026-12-02', 'Hydro');
+  assert.equal(b.paid, false); assert.equal(b.late, false); assert.equal(b.due, '2026-12-28');
+  assert.deepEqual(B.billNudges(s, '2026-12-27').map(x => x.b.n), ['Hydro']);
+  assert.ok(B.comingUp(s, '2026-12-10', 21).some(x => x.n === 'Hydro' && x.due === '2026-12-28'));
+  // and November's row shows paid, by the payment that came on December 1
+  assert.equal(B.monthBills(s, '2026-12-02', '2026-11').find(x => x.n === 'Hydro').paid, true);
+  // a payment in the middle of the month is still that month's
+  s.txns.push(charge('2026-12-15', 'Hydro', -90, 'utilities'));
+  b = bill(s, '2026-12-16', 'Hydro'); assert.equal(b.paid, true); assert.equal(b.due, '2027-01-28');
+});
+
+test('a bill spotted from charges keeps working across the month end: the 31st, the 1st, the 30th', () => {
+  const s = blank();
+  s.txns = [['2026-07-31', -1650], ['2026-09-01', -1650], ['2026-09-30', -1650], ['2026-11-02', -1650]].map(([date, a]) => charge(date, 'Maple Rent', a));
+  const b = bill(s, '2026-11-11', 'Maple Rent');
+  assert.equal(b.d, 1); assert.equal(b.paid, true); assert.equal(b.late, false); assert.equal(b.due, '2026-12-01');
+  // October's rent went out on September 30, so October's row is paid
+  assert.equal(B.monthBills(s, '2026-11-11', '2026-10').find(x => x.n === 'Maple Rent').paid, true);
+});
+
+test('a bill you added that the charges show too is one bill: counted once, and its charges mark it paid', () => {
+  const s = blank();
+  s.accounts = [{ id: 'chq', name: 'Chequing', type: 'Chequing', bal: 5000 }];
+  s.myBills = [{ id: 'b1', n: 'Rent', a: 1650, d: 1, c: 'rent', match: 'E-TRANSFER SENT LANDLORD' }, { id: 'b2', n: 'Netflix', a: 20.99, d: 12, c: 'subs' }, { id: 'b3', n: 'Bell', a: 60, d: 20, c: 'phone' }];
+  for (const d of ['2026-09-01', '2026-10-01', '2026-11-01', '2026-12-01']) s.txns.push(charge(d, 'E-TRANSFER SENT LANDLORD', -1650, 'rent'));
+  for (const d of ['2026-09-12', '2026-10-12', '2026-11-12']) s.txns.push(charge(d, 'NETFLIX.COM 866-579-7172 ON', -20.99, 'subs'));
+  for (const d of ['2026-10-20', '2026-11-20']) s.txns.push(charge(d, 'BELL MOBILITY', -60, 'phone'), charge(d, 'BELL INTERNET', -95, 'phone'));
+  for (const d of ['2026-10-09', '2026-10-23', '2026-11-06', '2026-11-20', '2026-12-04']) s.txns.push(charge(d, 'ACME PAYROLL', 2000, 'income'));
+  const T = '2026-12-06', up = B.upcoming(s, T), names = up.map(b => b.n).sort();
+  // Rent (linked by name), Netflix (the same name once tidied) and Bell Mobility (alike, and the same amount) are the
+  // ones you added; Bell Internet is a different bill and stays.
+  assert.deepEqual(names, ['Bell', 'Bell Internet', 'Netflix', 'Rent']);
+  const safe = B.safeToSpend(s, T);
+  assert.deepEqual(safe.bills.map(b => b.n), ['Netflix'], 'held back once before payday');
+  assert.equal(safe.billsTotal, 20.99);
+  // the bank's charge ticks yours off: Netflix on November 13 is paid, not late
+  const n = bill(s, '2026-11-13', 'Netflix'); assert.equal(n.paid, true); assert.equal(n.late, false);
+  // rent paid as an e-Transfer isn't everyday spending as well: the calendar's usual day stays small
+  assert.ok(B.forecast(s, T).daily < 5, 'daily ' + B.forecast(s, T).daily);
+  // a price increase on one you added is still pointed out
+  s.txns.push(charge('2026-12-05', 'NETFLIX.COM 866-579-7172 ON', -23.99, 'subs'));
+  assert.ok(B.alerts(s, T).some(a => a.kind === 'priceup' && /Netflix went up \$3\.00/.test(a.title)));
+  assert.ok(!B.alerts(s, T).some(a => a.kind === 'newsub'), 'not announced as a new subscription');
+});
