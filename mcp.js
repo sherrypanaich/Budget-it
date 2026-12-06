@@ -531,7 +531,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return `${v > 0 ? 'Added' : 'Took out'} ${money(Math.abs(v), st)} ${v > 0 ? 'to' : 'from'} ${said(now.n)} (${money(now.saved, st)} of ${money(now.target, st)} saved).`;
       } },
     { name: 'month_end_outlook', title: 'How the month ends', annotations: { readOnlyHint: true },
-      description: 'Where chequing is expected to end this month: money now, pay still coming, bills and card payments, usual everyday spending, the lowest point, and what is free to move after keeping a $200 cushion. Also every loan (rate, what is owed, the monthly payment set) and every open goal with what it needs a month. Use it to decide how much the user can move to savings or debt, then set_savings_move.',
+      description: 'Where chequing is expected to end this month: money now, pay still coming, bills and card payments, usual everyday spending, the lowest point, and what is free to move after keeping a $200 cushion (bills that come after the month ends and before the next pay are counted). Also every loan (rate, what is owed, the monthly payment set) and every open goal with what it needs a month. Use it to decide how much the user can move to savings or debt, then set_savings_move.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), x = B.monthEnd(s, t);
@@ -539,6 +539,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const lines = [`Month end (${x.date}, ${x.days} days away): chequing goes from ${$(x.now)} to about ${$(x.end)}.`,
           `Coming in: pay ${$(x.pay)}. Going out: bills ${$(-x.bills)}, card payments ${$(-x.cards)}, usual everyday spending about ${$(x.everyday)}${x.planned ? `, planned purchases ${$(-x.planned)}` : ''}.`,
           x.low ? `Lowest point: ${$(x.low.bal)} on ${x.low.date}.` : '',
+          x.after ? `After the month ends and before the next pay (${x.after.pay}), chequing dips to about ${$(x.after.bal)} on ${x.after.date}. That is counted in what is free.` : '',
           `Free to move without going under ${$(x.keep)}: about ${$(x.free)}.`,
           x.debts.length ? 'Debts (highest interest first): ' + x.debts.map(d => `${said(d.name)} ${$(d.owe)} at ${d.apr}%${d.pay ? `, paying ${$(d.pay)} a month${d.months ? ` (debt-free in ${d.months} months)` : ''}` : ', no monthly payment set'}`).join('; ') + '.' : 'No loans in Budget it.',
           x.goals.length ? 'Goals: ' + x.goals.map(g => `${said(g.name)} ${$(g.saved)} of ${$(g.target)}${g.by ? ' by ' + g.by : ''} (needs ${$(g.monthly)} a month)`).join('; ') + '.' : 'No open goals.'];

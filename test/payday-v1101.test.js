@@ -97,3 +97,18 @@ test('can I afford it works for a day past six weeks, and compares like with lik
   // the six-week calendar is as it was
   assert.equal(B.forecast(s, T).days.length, 43);
 });
+
+test('what is free to move at month end keeps the rent that is due before the next pay', () => {
+  const s = blank(); s.accounts[0].bal = 2000;
+  s.txns = ['2026-10-16', '2026-10-30', '2026-11-13', '2026-11-27', '2026-12-11', '2026-12-25'].map(pay).map(t => ({ ...t, a: 1800 }));
+  s.myBills = [{ id: 'b1', n: 'Rent', a: 1650, d: 1, c: 'rent' }];
+  for (const d of ['2026-11-01', '2026-12-01']) s.txns.push({ id: 'r' + d, date: d, acct: 'chq', m: 'Rent', a: -1650, c: 'rent' });
+  // December 28: $2,000 in chequing, nothing more this month, rent on January 1, pay on January 8
+  const x = B.monthEnd(s, '2026-12-28');
+  assert.equal(x.end, 2000); assert.equal(x.payday.next, '2027-01-08');
+  assert.equal(x.free, 150, 'it used to say 1800: move that and the rent bounces');
+  assert.deepEqual(x.after, { date: '2027-01-01', bal: 350, pay: '2027-01-08' });
+  // mid-month, with a pay still to come before the rent, nothing changes
+  const y = B.monthEnd(s, '2026-12-12');
+  assert.equal(y.end, 3800); assert.equal(y.free, 1800); assert.equal(y.after, undefined);
+});

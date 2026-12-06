@@ -236,7 +236,7 @@
       },
       'alert.dismiss'(s, a) { s.dismissed = (s.dismissed || []).concat(text(a.key, 120)).slice(-300); return ''; },
       'goal.add'(s, a) {
-        const by = /^\d{4}-\d\d$/.test(a.by || '') ? a.by : B.nextYm(B.nextYm(B.ymOf(today())));
+        const by = /^\d{4}-(0[1-9]|1[0-2])$/.test(a.by || '') ? a.by : B.nextYm(B.nextYm(B.ymOf(today())));
         if (a.debt) {   // pay off a loan or a card: the target is what you owe on it today
           const d = s.accounts.find(x => x.id === a.debt && !x.other && (x.type === 'Loan' || x.type === 'Credit card')) || bad('Pick a loan or a card.');
           const owe = B.round2(Math.max(0, -B.inHome(s, d))); if (!(owe >= 1)) bad(`Nothing is owed on ${d.name}.`);
@@ -307,7 +307,7 @@
         const g = s.goals.find(x => x.id === a.id) || bad('That goal isn’t there any more.');
         if (a.n !== undefined) { const n = text(a.n, 40); if (!n) bad('Give the goal a name.'); g.n = n; }
         if (a.target !== undefined) { const t = num(a.target); if (!(t > 0)) bad('Enter a target of more than $0.'); g.target = t; if (B.goalSaved(s, g) < t) delete g.doneAt; }
-        if (a.by !== undefined) { /^\d{4}-\d\d$/.test(a.by || '') || bad('Pick a month to finish by.'); g.by = a.by; }
+        if (a.by !== undefined) { /^\d{4}-(0[1-9]|1[0-2])$/.test(a.by || '') || bad('Pick a month to finish by.'); g.by = a.by; }
         return `Saved ${g.n}`;
       },
       'goal.delete'(s, a) { s.goals = s.goals.filter(g => g.id !== a.id); return 'Goal removed'; },

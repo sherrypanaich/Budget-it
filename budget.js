@@ -745,8 +745,12 @@
     if (f.noChequing) return null;
     const sum = kind => round2(f.days.reduce((s, d) => s + d.items.filter(x => x.kind === kind).reduce((t, x) => t + x.a, 0), 0));
     const debts = debtsOf(st), goals = (st.goals || []).filter(g => goalSaved(st, g) < g.target).map(g => ({ name: g.n, saved: goalSaved(st, g), target: g.target, by: g.by || null, monthly: goalMonthly(g, today, st) }));
+    // What is free to move has to last until the pay after the month's end comes in: rent on the 1st goes out before
+    // it. (On the 28th, with $2,000 in chequing, rent due on the 1st and pay on the 8th, it said $1,800 was free.)
+    const nextPay = f.payday && f.payday.coming.find(d => d > last), to = nextPay ? Math.min(daysFrom(today, nextPay) - 1, days + 45) : days;
+    const lowTo = to > days ? forecast(st, today, { days: to }).low : f.low, lowIn = Math.min(f.end, f.low ? f.low.bal : f.end);
     return { date: last, days, now: f.start, end: f.end, low: f.low, pay: sum('pay'), bills: sum('bill'), cards: sum('card'), planned: sum('planned'), everyday: round2(f.daily * days), keep: KEEP_SAFE,
-      free: round2(Math.max(0, Math.min(f.end, f.low ? f.low.bal : f.end) - KEEP_SAFE)), debts, goals, payday: f.payday ? { next: f.payday.next, every: f.payday.every, amount: f.payday.amount } : null };
+      free: round2(Math.max(0, Math.min(lowIn, lowTo ? lowTo.bal : lowIn) - KEEP_SAFE)), ...(lowTo && lowTo.bal < lowIn ? { after: { date: lowTo.date, bal: lowTo.bal, pay: nextPay } } : {}), debts, goals, payday: f.payday ? { next: f.payday.next, every: f.payday.every, amount: f.payday.amount } : null };
   }
   // The move the assistant set and Sherry hasn't answered yet (a move is good for two weeks).
   function saveMove(st, today) {
