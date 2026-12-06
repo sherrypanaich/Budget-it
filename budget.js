@@ -118,7 +118,11 @@
       .reduce((s, b) => s + b.a * (GAP[b.every] ? dueDays(b, b.due, end).length : 1), 0);
     return round2(Math.max(0, free - later) / left);
   }
-  const moneyOut = (st, ym) => round2(-mine(st).filter(t => ymOf(t.date) === ym && t.a < 0 && t.c !== 'transfer').reduce((s, t) => s + t.a, 0));
+  // What went out in a month, with money that came back taken off: a $900 purchase that was returned is $0 out, the
+  // same as its category shows. (It used to stay $900 here.) Transfers are left out, and pay that was taken back is
+  // less money in, not money out.
+  const isSpending = t => t.c !== 'transfer' && t.c !== 'income';
+  const moneyOut = (st, ym) => Math.max(0, round2(-mine(st).filter(t => ymOf(t.date) === ym && isSpending(t)).reduce((s, t) => s + t.a, 0)));
   const moneyIn = (st, ym) => round2(mine(st).filter(t => ymOf(t.date) === ym && t.c === 'income').reduce((s, t) => s + t.a, 0));
   // 'ok' | 'near' (80% or more) | 'over'
   function budgetState(st, cat, ym) {
@@ -386,8 +390,10 @@
     const cash = round2(own.filter(a => a.type === 'Chequing').reduce((s, a) => s + inHome(st, a), 0));
     // A card with its statement dates counts only what is due before payday; one without them counts all you owe on it
     const cards = round2(own.filter(a => a.type === 'Credit card').reduce((s, a) => { const c = cardCycle(st, a, today); return s - (c ? cardDueBy(c, p.next) : Math.max(0, -inHome(st, a))); }, 0));
-    const due = upcoming(st, today).flatMap(b => GAP[b.every] && !b.late ? dueDays(b, b.due, addDays(p.next, -1)).map(d => ({ ...b, due: d, days: daysFrom(today, d) }))
-        : b.late && b.next && !GAP[b.every] ? [{ ...b, late: false, paid: false, due: b.next, days: daysFrom(today, b.next) }] : [b])
+    // A bill that is late right now is still due again: a weekly or every-2-weeks one on its next days after the one
+    // that was missed, a monthly one next month.
+    const due = upcoming(st, today).flatMap(b => GAP[b.every] ? dueDays(b, b.late ? addDays(b.due, 1) : b.due, addDays(p.next, -1)).map(d => ({ ...b, late: false, due: d, days: daysFrom(today, d) }))
+        : b.late && b.next ? [{ ...b, late: false, paid: false, due: b.next, days: daysFrom(today, b.next) }] : [b])
       .filter(b => !b.late && b.due >= today && b.due < p.next && !(b.paid && !GAP[b.every] && ymOf(b.due) === ymOf(today)));
     due.push(...houseDue(st, today, p.next, due));   // your share of house bills a housemate pays (Split it)
     const billsTotal = round2(due.reduce((s, b) => s + b.a, 0));
@@ -709,10 +715,10 @@
     const m = new Map();
     for (const t of mine(st)) for (const tag of t.tags || []) {
       const x = m.get(tag) || { tag, spent: 0, count: 0, from: t.date, to: t.date };
-      if (t.a < 0 && t.c !== 'transfer') x.spent = round2(x.spent - t.a);
+      if (isSpending(t)) x.spent = round2(x.spent - t.a);   // money back under the same tag comes off
       x.count++; if (t.date < x.from) x.from = t.date; if (t.date > x.to) x.to = t.date; m.set(tag, x);
     }
-    return [...m.values()].sort((a, b) => b.to.localeCompare(a.to));
+    return [...m.values()].map(x => ({ ...x, spent: Math.max(0, x.spent) })).sort((a, b) => b.to.localeCompare(a.to));
   }
 
   // ---------- this week ----------
@@ -859,23 +865,26 @@
   // One year (or the year so far): money in and out, by category, the top places, the biggest month and subscriptions.
   function yearReview(st, year, today) {
     year = String(year); const list = mine(st).filter(t => t.date.slice(0, 4) === year && t.date <= today);
-    const out = list.filter(t => t.a < 0 && t.c !== 'transfer'), byCat = {}, byMonth = {}, byPlace = new Map();
+    // Money that came back (a return, a friend paying their part) comes off what was spent, in its category, its month
+    // and its place, so "kept" is what was really kept. Pay that was taken back is less earned, not spending: it used to
+    // count twice and show "Income" as something you spent on.
+    const out = list.filter(t => isSpending(t)), byCat = {}, byMonth = {}, byPlace = new Map();
     let spentAll = 0, earned = 0;
     for (const t of list) if (t.c === 'income') earned += t.a;
     for (const t of out) {
       spentAll -= t.a; byCat[t.c] = (byCat[t.c] || 0) - t.a; byMonth[ymOf(t.date)] = (byMonth[ymOf(t.date)] || 0) - t.a;
-      if (!isHome(t.c) && t.c !== 'income') { const k = showName(t.m), x = byPlace.get(k) || { name: k, total: 0, count: 0, cat: t.c }; x.total -= t.a; x.count++; byPlace.set(k, x); }
+      if (!isHome(t.c)) { const k = showName(t.m), x = byPlace.get(k) || (t.a < 0 ? { name: k, total: 0, count: 0, cat: t.c } : null); if (x) { x.total -= t.a; if (t.a < 0) x.count++; byPlace.set(k, x); } }
     }
-    const cats = Object.entries(byCat).map(([c, v]) => ({ cat: c, name: catName(c), spent: round2(v) })).sort((a, b) => b.spent - a.spent);
-    const months = Object.entries(byMonth).map(([ym, v]) => ({ ym, spent: round2(v) })).sort((a, b) => a.ym.localeCompare(b.ym));
+    const cats = Object.entries(byCat).map(([c, v]) => ({ cat: c, name: catName(c), spent: round2(v) })).filter(x => x.spent > 0).sort((a, b) => b.spent - a.spent);
+    const months = Object.entries(byMonth).map(([ym, v]) => ({ ym, spent: Math.max(0, round2(v)) })).sort((a, b) => a.ym.localeCompare(b.ym));
     const big = months.reduce((m, x) => !m || x.spent > m.spent ? x : m, null), small = months.reduce((m, x) => !m || x.spent < m.spent ? x : m, null);
-    const places = [...byPlace.values()].map(x => ({ ...x, total: round2(x.total) })).sort((a, b) => b.total - a.total).slice(0, 5);
+    const places = [...byPlace.values()].map(x => ({ ...x, total: round2(x.total) })).filter(x => x.total > 0).sort((a, b) => b.total - a.total).slice(0, 5);
     const subs = bills(st, today).filter(b => b.sub), subsYear = round2(subs.reduce((s, b) => s + b.a * perYear(b), 0));
     const busiest = [...byPlace.values()].sort((a, b) => b.count - a.count)[0] || null;
     earned = round2(earned); spentAll = round2(spentAll);
     return { year, earned, spent: spentAll, kept: round2(earned - spentAll), rate: earned > 0 ? Math.round((earned - spentAll) / earned * 100) : null,
       cats, months, big, small: months.length > 1 ? small : null, places, busiest: busiest && busiest.count >= 3 ? { name: busiest.name, count: busiest.count } : null,
-      subs: subs.length, subsYear, count: out.length };
+      subs: subs.length, subsYear, count: out.filter(t => t.a < 0).length };
   }
 
   // A transaction in another currency, turned into home money at today's rate. Keeps what it really was in orig.
@@ -900,7 +909,7 @@
   const domOnOrAfter = (from, dom) => { let ym = ymOf(from); for (;;) { const d = onDom(ym, dom); if (d >= from) return d; ym = nextYm(ym); } };
   const domBefore = (before, dom) => { let ym = ymOf(before); for (;;) { const d = onDom(ym, dom); if (d < before) return d; ym = prevYm(ym); } };
   const okDay = v => { const n = Math.round(+v); return n >= 1 && n <= 31 ? n : null; };
-  const CARD_GRACE = 21;
+  const CARD_GRACE = 21, CARD_MIN_GRACE = 14;
 
   // ---------- card statement dates ----------
   // You type two days of the month for a card: when its statement closes and when the payment is due. With only the
@@ -910,7 +919,9 @@
   // With only the statement day, the payment is due 21 days after the statement (the least a Canadian card gives).
   function cardCycle(st, a, today) {
     const due = okDay(a.dueDay), close = okDay(a.closeDay); if ((!due && !close) || a.type !== 'Credit card') return null;
-    const dueOf = c => due ? domOnOrAfter(addDays(c, 1), due) : addDays(c, CARD_GRACE);
+    // The payment is due on the first due day at least two weeks after the statement closes: a card that closes on
+    // the 20th with payments due on the 25th is due on the 25th of the month after, not five days later.
+    const dueOf = c => due ? domOnOrAfter(addDays(c, CARD_MIN_GRACE), due) : addDays(c, CARD_GRACE);
     const lastClose = close ? domBefore(today, close) : addDays(domBefore(addDays(today, 21), due), -21);
     const nextClose = close ? domOnOrAfter(today, close) : addDays(domOnOrAfter(addDays(today, 21), due), -21);
     const owe = round2(Math.max(0, -inHome(st, a)));
@@ -960,10 +971,12 @@
     for (const b of upcoming(st, today)) {
       billKeys.add(b.mine ? norm(b.n) : b.key);
       if (b.acct && (cardIds.has(b.acct) || (!chqIds.has(b.acct) && own.some(a => a.id === b.acct)))) continue;
-      if (b.late) { add(today, b.n, -b.a, 'bill', { late: true }); continue; }
+      // A late one is paid today, and it still comes again after that: the payments after the missed one stay on the
+      // calendar (they used to drop off it for as long as the bill was late).
+      if (b.late) add(today, b.n, -b.a, 'bill', { late: true });
       if (b.every === 'year') { add(b.due, b.n, -b.a, 'bill'); continue; }
-      if (GAP[b.every]) { for (const d of dueDays(b, b.due, end)) add(d, b.n, -b.a, 'bill'); continue; }
-      let ym = ymOf(b.due);
+      if (GAP[b.every]) { for (const d of dueDays(b, b.late ? addDays(b.due, 1) : b.due, end)) add(d, b.n, -b.a, 'bill'); continue; }
+      let ym = ymOf(b.late ? b.next || b.due : b.due);
       for (let i = 0; i < 3; i++, ym = nextYm(ym)) add(`${ym}-${pad(billDom(b, ym))}`, b.n, -b.a, 'bill');
     }
     // Your share of house bills a housemate pays, on the day each one comes (you send it to them about then)

@@ -120,7 +120,11 @@ Plaid changes its plans from time to time. The dashboard always shows what yours
 
 **New transactions within minutes (`PLAID_WEBHOOK_URL`).** When Budget it has an https address (`PUBLIC_URL`), it gives Plaid `PUBLIC_URL/plaid/webhook`, and Plaid calls it when a bank has new or changed transactions, or when a bank's sign-in is about to run out. Budget it checks every message against Plaid's signature (ES256, the SHA-256 of the body, at most 5 minutes old) and refuses anything else, so nobody else can trigger it. Banks you connected before are switched over when the app starts. Nothing to register in the Plaid dashboard. Set `PLAID_WEBHOOK_URL=off` to turn it off.
 
-Without the webhook, new transactions come in every 6 hours (`SYNC_HOURS`); either way, they also come in whenever you tap Update on the Accounts page. Each bank shows when it last updated. If a bank asks you to sign in again, your phone gets one notification, Home shows it under "Needs you", and Reconnect signs you back in to the same connection (it doesn't use another one).
+**How often banks update, and what Plaid charges for.** Each bank has its own pace, set in the app under Accounts, Banks: every 2 days, once a day, twice a day or 3 times a day. A new bank starts at once a day, and American Express at 3 times a day (`BANK_HOURS` changes the starting pace for all banks). Plaid looks at each bank one to four times a day by itself; an update only collects what Plaid already has, so asking more often brings nothing new. With the webhook, a bank that has nothing new isn't asked at all. The same card shows how many requests Budget it made today and this month.
+
+On a paid Plaid plan the bill does not depend on the number of requests: Plaid charges a monthly fee for each connected bank (Transactions), whether Budget it asks once or a hundred times. Budget it never uses Plaid's pay-per-request calls (live balance, refresh on demand). Two extras have their own monthly fee per bank: the bills Plaid finds (Recurring Transactions) and what investment accounts hold (Investments). With `PLAID_EXTRAS=keep`, the default, a newly connected bank gets Transactions only, and banks that already use an extra keep it; `on` asks every bank for both, `off` asks none. Budget it finds your bills from your charges by itself either way, and holdings can be typed in by hand. The cheapest setup is to connect only the banks you use every day and bring the others in by CSV now and then.
+
+New transactions also come in whenever you tap Update on the Accounts page. Each bank shows when it last updated. If a bank asks you to sign in again, your phone gets one notification, Home shows it under "Needs you", and Reconnect signs you back in to the same connection (it doesn't use another one).
 
 **Banks Plaid can't reach:** use Import a CSV or Add by hand, as above.
 
@@ -295,7 +299,7 @@ Your budget lives in `data/` on your laptop. Budget it has no server of its own 
 
 They go in `budget-it.env` next to `server.js` (with Docker, next to `compose.yaml`), one `NAME=value` per line, then restart. `budget-it.env.example` has every one with a longer note. An empty line is the same as leaving it out.
 
-- **Banks:** `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` (`sandbox` or `production`), `PLAID_COUNTRIES` (`CA,US`), `PLAID_REDIRECT_URI`, `PLAID_WEBHOOK_URL` (on by itself when `PUBLIC_URL` is https; `off` turns it off), `PLAID_ITEM_LIMIT` (10, or 0 to stop counting), `SYNC_HOURS` (6). See step 4.
+- **Banks:** `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` (`sandbox` or `production`), `PLAID_COUNTRIES` (`CA,US`), `PLAID_REDIRECT_URI`, `PLAID_WEBHOOK_URL` (on by itself when `PUBLIC_URL` is https; `off` turns it off), `PLAID_ITEM_LIMIT` (10, or 0 to stop counting), `BANK_HOURS` (how often a bank updates when it has no pace of its own: 8, 12, 24 or 48; left out, once a day and American Express 3 times a day), `PLAID_EXTRAS` (`keep`, `on` or `off`: Plaid's paid extras per bank). See step 4.
 - **The bank key:** `BUDGET_IT_KEY`, only if you'd rather not have `data/secret.key`. Keep a copy: without it the bank connections can't be read.
 - **Backups:** `BACKUP_COPY_DIR` and `BACKUP_PASSPHRASE`. See Backups.
 - **Sign-in extras:** `PUBLIC_URL` (your https address), `RESEND_API_KEY` and `MAIL_FROM` (emails), `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (Continue with Google).
@@ -303,7 +307,7 @@ They go in `budget-it.env` next to `server.js` (with Docker, next to `compose.ya
 - **Where it runs (plain install):** `PORT` (8090), `HOST` (`127.0.0.1`, this computer only), `DATA_DIR` (`data/` next to `server.js`). The Docker image sets these itself.
 - **Your other apps:** `HANDOFF_FROM=local` gives the one-time sign-in that Home it or Split it can ask for only to an app asking from this computer or your home network (leave it empty when they reach Budget it through its public address). `PUSH_ALLOW` lists push services to allow besides the public https ones, comma separated.
 - **Other:** `UPDATE_CHECK=off` stops the owner's page asking GitHub for the newest version. `PUSH_CONTACT` is a `mailto:` address sent to the phone push services, in case they need to reach whoever runs it.
-- **Only for the tests:** `PLAID_URL`, `RESEND_URL`, `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `BOC_URL`, `FX_URL` and `RELEASES_URL` point Budget it at stand-ins, `PLAID_HOOK_WAIT_MS` shortens the wait after a bank webhook, and `PLAID_START_SYNC_MS` the wait before overdue banks are updated after a start. Leave them out.
+- **Only for the tests:** `PLAID_URL`, `RESEND_URL`, `GOOGLE_AUTH_URL`, `GOOGLE_TOKEN_URL`, `BOC_URL`, `FX_URL` and `RELEASES_URL` point Budget it at stand-ins, `PLAID_HOOK_WAIT_MS` shortens the wait after a bank webhook, `PLAID_START_SYNC_MS` the wait before overdue banks are updated after a start, `PLAID_LOOK_MS` how often it looks for banks whose turn has come, and `PLAID_DUE_MS` sets one pace for every bank. Leave them out.
 
 ## The look
 

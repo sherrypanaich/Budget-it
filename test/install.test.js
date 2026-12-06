@@ -46,12 +46,12 @@ test('an empty line in budget-it.env counts as not set (TZ= must not mean UTC)',
   const app = path.join(DIR, 'app');
   fs.mkdirSync(app);
   for (const f of ['server.js', 'accounts.js', 'plaid.js', 'mcp.js', 'push.js', 'budget.js', 'ops.js', 'sample.js', 'links.js', 'presence.js', 'routines.js', 'housemates.js', 'tries.js']) fs.copyFileSync(path.join(ROOT, f), path.join(app, f));
-  fs.writeFileSync(path.join(app, 'budget-it.env'), 'TZ=\nPUBLIC_URL=\nSYNC_HOURS=3\n');
+  fs.writeFileSync(path.join(app, 'budget-it.env'), 'TZ=\nPUBLIC_URL=\nBANK_HOURS=12\n');
   const env = { ...process.env, DATA_DIR: path.join(DIR, 'tz-data'), UPDATE_CHECK: 'off' };
-  delete env.TZ; delete env.PUBLIC_URL; delete env.SYNC_HOURS;
-  const r = spawnSync(process.execPath, ['-e', "require('./server.js'); console.log(JSON.stringify([process.env.TZ ?? 'unset', process.env.PUBLIC_URL ?? 'unset', process.env.SYNC_HOURS])); process.exit(0)"],
+  delete env.TZ; delete env.PUBLIC_URL; delete env.BANK_HOURS;
+  const r = spawnSync(process.execPath, ['-e', "require('./server.js'); console.log(JSON.stringify([process.env.TZ ?? 'unset', process.env.PUBLIC_URL ?? 'unset', process.env.BANK_HOURS])); process.exit(0)"],
     { cwd: app, env, encoding: 'utf8' });
-  assert.deepEqual(JSON.parse(r.stdout.trim().split('\n').pop()), ['unset', 'unset', '3'], r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout.trim().split('\n').pop()), ['unset', 'unset', '12'], r.stderr);
 });
 
 test('every laptop command in server.js is in the README, and the app lists them all', () => {

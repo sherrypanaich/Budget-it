@@ -149,8 +149,11 @@ test('opening a charge shows the plain name and the line from the statement unde
   } finally { await browser.close(); }
 });
 
-test('version and notes say v1.9.3', () => {
-  assert.match(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8'), /const VERSION = '1\.9\.3'/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8'), /^## v1\.9\.3 · /m);
-  assert.match(PAGE, /<span class="ver">v1\.9\.3<\/span>/);
+test('the notes have v1.9.3, and the version is the newest entry in the notes', () => {
+  const notes = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
+  assert.match(notes, /^## v1\.9\.3 · /m);
+  // not pinned to one number, so the next release doesn't fail here
+  const top = /^## v(\d+\.\d+\.\d+) · /m.exec(notes)[1];
+  assert.match(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8'), new RegExp("const VERSION = '" + top.replace(/\./g, '\\.') + "'"));
+  assert.ok(PAGE.includes('<span class="ver">v' + top + '</span>'), 'What’s new opens on v' + top);
 });
