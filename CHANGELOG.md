@@ -24,6 +24,7 @@
 - **Your year in January.** In the first days of a new year, an assistant asking for the year review got "No spending yet" and stopped there. The answer now adds that last year is there to ask for.
 - **A goal whose month has gone by.** An assistant still read it as "$60.00 a month to finish by" a month that was over. It now says what is left and that the month has passed.
 - **Your share counts right after a split.** When an assistant moved a charge to Split it, divided it there and then asked for your budget, it still got the whole charge for up to ten minutes, because only an open page looked at Split it. The assistant’s answers now look first, so a $60 dinner split three ways reads as your $20 at once.
+- **"False" means no.** A yes or no sent by an assistant as the word "false" counted as yes, so "always: false" still made a rule. The words are now read as meant, anything else is refused, and a list of ids has to be text.
 
 ## v1.10.0 · December 6, 2026
 

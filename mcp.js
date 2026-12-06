@@ -1163,6 +1163,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
           const v = args[k], types = [].concat(def.type || []); if (v == null) continue;
           if (types.includes('string') && !types.includes('object') && !types.includes('array') && !types.includes('boolean') && (typeof v === 'object' || typeof v === 'boolean')) throw new Error(`${k} has to be text.`);
           if ((types.includes('number') || types.includes('integer')) && types.length === 1 && (typeof v === 'object' || typeof v === 'boolean')) throw new Error(`${k} has to be a number.`);
+          // yes or no has to be true or false: the words "true" and "false" are read as meant, anything else is refused
+          // (always: "false" counted as yes and made a rule; again: "false" added the purchase a second time)
+          if (types.length === 1 && types[0] === 'boolean' && typeof v !== 'boolean') {
+            const w = typeof v === 'string' ? v.trim().toLowerCase() : '';
+            if (w === 'true' || w === 'yes') args[k] = true; else if (w === 'false' || w === 'no') args[k] = false; else throw new Error(`${k} has to be true or false.`);
+          }
+          if (types.includes('array') && def.items && def.items.type === 'string' && Array.isArray(v) && v.some(x => typeof x !== 'string')) throw new Error(`${k} has to be a list of text, like ["abc"].`);   // an object in the list was read as "[object Object]"
         }
         const same = SAME[t.name] && SAME[t.name](args, s), k = same && sha(JSON.stringify([uid, t.name, same.key])), was = k && added.get(k);
         if (was && Date.now() - was.at < SAME_MS && args.again !== true) return ok({ content: [{ type: 'text', text: `Already added a moment ago: ${same.what}. Nothing new was added. If the person really means a second one, call it again with again: true.` }] });

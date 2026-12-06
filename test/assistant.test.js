@@ -102,6 +102,11 @@ test('dates, months and amounts the way people say them', async () => {
   assert.match(await ok('year_review', { year: 'last year' }), /No spending in \d{4}/);
   assert.doesNotMatch(await ok('year_review', { year: 'last year' }), /ask for/, 'the hint about last year is only for a question with no year');
   await fails('year_review', { year: 'twenty' }, /year has to be like/);
+  await fails('check_charges', { ids: [{ a: 1 }] }, /ids has to be a list of text/);
+  // yes or no is true or false: "false" is read as no (it counted as yes), anything else is refused
+  await fails('add_cash_purchase', { amount: 3, what: 'Gum', again: 'maybe' }, /again has to be true or false/);
+  assert.match(await ok('add_cash_purchase', { amount: 3.33, what: 'Gum twice' }), /Added/);
+  assert.match(await ok('add_cash_purchase', { amount: 3.33, what: 'Gum twice', again: 'false' }), /Already added|already/i);
   // a goal whose month went by: what is left and that the month has passed, not "a month to finish by" a month that is over
   const past = String(new Date().getFullYear() - 1) + '-01';
   assert.equal((await sherry.op('goal.add', { n: 'Old trip', target: 500, by: past })).status, 200);
