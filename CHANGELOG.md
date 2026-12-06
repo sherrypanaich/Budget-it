@@ -4,6 +4,9 @@
 
 **Settings that match your other apps.** Small things that make Budget it look and read the same as Split it, Drive it and Home it.
 
+### New
+- **Choose how often each bank updates.** Under Accounts, each bank has an Updates picker: 3 times a day, twice a day, once a day or every 2 days. It also says when the next update is due, and a line under the banks shows how many times Budget it asked Plaid today and this month. Update at the top still asks right away. (Needs the laptop side from v1.9.4; without it the picker stays hidden.)
+
 ### Improved
 - **Look is one switch.** In Settings, Auto, Day and Night are one switch with three parts, the same as in your other apps, instead of three loose buttons.
 

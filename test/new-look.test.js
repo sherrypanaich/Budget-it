@@ -149,3 +149,36 @@ test('Plans shows every bill of the month you pick, Settings is in named groups,
     }
   } finally { await browser.close(); }
 });
+
+// v1.10.0: each bank says how often it updates by itself, and you pick it in one tap. Made-up banks, no real ones.
+test('Banks: each bank has an Updates picker and the page says how often Plaid was asked; a laptop that sends neither shows neither', { skip: why, timeout: 120000 }, async () => {
+  const browser = await pw.chromium.launch();
+  try {
+    for (const width of [320, 390]) {
+      const page = await openPhone(browser, width);
+      const posts = [];
+      await page.route('**/api/plaid/every', r => { posts.push(JSON.parse(r.request().postData())); r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Pick 8, 12, 24 or 48 hours.' }) }); });
+      const show = banks => page.evaluate(banks => { /* global VIEW, sub, render */
+        VIEW.items = banks.items; VIEW.plaid = { configured: true, env: 'production', calls: banks.calls }; sub = 'accounts'; render(); }, banks);
+      const now = Date.now();
+      // an older laptop: no "every", no "calls"
+      await show({ items: [{ id: 'it1', inst: 'Maple Bank', syncedAt: now - 7200e3 }] });
+      assert.equal(await page.locator('.bankev').count(), 0); assert.ok(!/asked your banks/.test(await page.innerText('body')));
+      await show({ calls: { today: 6, month: 140 }, items: [{ id: 'it1', inst: 'Maple Bank', syncedAt: now - 7200e3, every: 24, nextAt: now + 3600e3 },
+        { id: 'it2', inst: 'Northern Card', syncedAt: now - 2400e3, every: 8, nextAt: now - 1000 }, { id: 'it3', inst: 'Lakeside Credit Union', syncedAt: now - 3 * 864e5, every: 48, nextAt: null, error: 'login' }] });
+      assert.equal(await page.locator('.bankev').count(), 3);
+      assert.deepEqual(await page.$$eval('select[data-every]', els => els.map(e => e.selectedOptions[0].textContent)), ['Once a day', '3 times a day', 'Every 2 days']);
+      const said = await page.$$eval('.bankev small', els => els.map(e => e.textContent));
+      assert.match(said[0], /^Next after \d{1,2}:\d\d [AP]M/); assert.equal(said[1], 'Next: any minute now'); assert.equal(said[2], 'After you sign in again');
+      assert.match(await page.innerText('body'), /asked your banks, through Plaid, 6 times today and 140 times this month/);
+      const fit = await page.evaluate(() => ({ wide: document.documentElement.scrollWidth - innerWidth, tap: [...document.querySelectorAll('select[data-every]')].map(e => Math.round(e.getBoundingClientRect().height)) }));
+      assert.ok(fit.wide <= 0, `nothing runs off a ${width}px phone`); assert.ok(fit.tap.every(h => h >= 44), 'thumb-sized pickers');
+      // one tap picks it; the laptop is asked with the bank and the hours, and a refusal puts the old choice back
+      await page.selectOption('select[data-every="it1"]', '48'); await page.waitForTimeout(400);
+      assert.deepEqual(posts, [{ item: 'it1', hours: 48 }]);
+      assert.equal(await page.$eval('select[data-every="it1"]', e => e.value), '24');
+      assert.deepEqual(page.errors, [], 'no page errors');
+      await page.context().close();
+    }
+  } finally { await browser.close(); }
+});
