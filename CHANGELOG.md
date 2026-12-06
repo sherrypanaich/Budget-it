@@ -11,6 +11,7 @@
 ### Improved
 - **Most of the requests are gone, roughly 8 in 10.** Before, every bank was asked 4 times a day and again each time Plaid had news, with 3 or 4 requests each time. Now a bank is asked when its turn comes, a bank with nothing new isn’t asked at all while Plaid’s messages arrive, the list of bills Plaid finds is fetched once a week instead of every time, and holdings once a day.
 - **No paid extras start by themselves.** Plaid charges a monthly fee per connected bank, however many requests are made, and two of its products cost extra per bank: the bills it finds and what investment accounts hold. A newly connected bank now gets transactions only. Banks that already use an extra keep it. `PLAID_EXTRAS=on` in `budget-it.env` brings the old behaviour back; Budget it finds bills from your charges by itself either way, and holdings can be typed in.
+- **You can see which banks carry a paid extra.** Plaid keeps charging for an extra for as long as that bank stays connected, asked or not, so the only way to drop one is to disconnect the bank and connect it again. Your assistant’s bank_updates now says which banks have one and how to drop it, and the app’s data carries it for each bank.
 - `SYNC_HOURS` is no longer used. `BANK_HOURS` sets the starting pace for banks that have none of their own.
 
 ### Fixed

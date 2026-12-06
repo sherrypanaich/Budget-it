@@ -189,7 +189,7 @@ function viewFor(uid) {
         otherTx.push({ ...pick(x, ['date', 'm', 'a', 'c', 'pending', 'orig']), id: id + ':' + x.id, acct: id + ':' + a.id, other: true, fresh: false });
     }
   }
-  const items = Object.entries(db.items).filter(([, i]) => i.uid === uid).map(([id, i]) => ({ id, inst: i.inst, error: i.error || null, syncedAt: i.syncedAt || null, every: everyOf(i), nextAt: nextAt(i) }));
+  const items = Object.entries(db.items).filter(([, i]) => i.uid === uid).map(([id, i]) => ({ id, inst: i.inst, error: i.error || null, syncedAt: i.syncedAt || null, every: everyOf(i), nextAt: nextAt(i), extras: paidExtras(i, stateOf(uid), id) }));
   // The other people here, so an account can be shared with some of them by name
   // (everyone on this install, your friends first)
   const fr = friendsOf(uid);
@@ -328,6 +328,10 @@ const nextAt = it => { if (it.error === 'login') return null; const every = dueM
 const hasExtra = (it, s, itemId, what) => (it.has && what in it.has) ? !!it.has[what]
   : what === 'bills' ? Array.isArray(it.bills) : s.accounts.some(a => a.item === itemId && (a.holdings || []).some(h => String(h.id || '').startsWith('p_')));
 const wantsExtra = (it, s, itemId, what) => plaid.extras === 'on' || (plaid.extras === 'keep' && hasExtra(it, s, itemId, what));
+// The extras this bank has at Plaid, each with a monthly fee of its own: 'bills' (Recurring Transactions) and
+// 'investments' (Holdings). Plaid keeps charging for them while the connection exists, asked or not: the only way to
+// drop one is to disconnect the bank and connect it again (new banks get Transactions only unless PLAID_EXTRAS=on).
+const paidExtras = (it, s, itemId) => [hasExtra(it, s, itemId, 'bills') && 'bills', hasExtra(it, s, itemId, 'holdings') && 'investments'].filter(Boolean);
 const HOLD_EVERY = 20 * HOUR, BILLS_EVERY = 7 * DAY;   // holdings once a day at most, Plaid's bill list once a week (unless Update is tapped or Plaid says they changed)
 
 async function syncOnce(itemId, opts = {}) {
@@ -521,7 +525,7 @@ function setBankEvery(uid, itemId, hours) {
   return `${it.inst} updates ${everyText(h)}`;
 }
 // For the assistant: each bank, how often it updates, and the requests made to Plaid
-const bankUpdates = uid => ({ banks: Object.entries(db.items).filter(([, i]) => i.uid === uid).map(([id, i]) => ({ id, name: i.inst, hours: everyOf(i), how: everyText(everyOf(i)), lastUpdate: i.syncedAt || null, next: nextAt(i), needsSignIn: i.error === 'login' })),
+const bankUpdates = uid => ({ banks: Object.entries(db.items).filter(([, i]) => i.uid === uid).map(([id, i]) => ({ id, name: i.inst, hours: everyOf(i), how: everyText(everyOf(i)), lastUpdate: i.syncedAt || null, next: nextAt(i), needsSignIn: i.error === 'login', extras: paidExtras(i, stateOf(uid), id) })),
   requests: plaid.configured ? plaidCalls() : null });
 async function syncAll(uid) {
   let added = 0, banks = 0; const errors = [];

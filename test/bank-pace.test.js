@@ -153,6 +153,11 @@ test('the assistant can see each bank’s pace and the requests made, and change
   let r = await tool('bank_updates');
   assert.match(r.text, /"Tangerine": updates every 2 days, last updated 20\d\d-/); assert.match(r.text, /"American Express": updates twice a day/);
   assert.match(r.text, new RegExp(`Requests to Plaid: ${calls.length} today, ${calls.length} this month\\.`));
+  // a bank that has one of Plaid's paid extras says so, with how to drop it; the others don't
+  assert.match(r.text, /"American Express": updates twice a day[^\n]*\. Paid extras at Plaid: bills/); assert.doesNotMatch(r.text, /"Tangerine"[^\n]*Paid extras/);
+  assert.match(r.text, /disconnect that bank in Budget it and connect it again/);
+  assert.deepEqual(r.data.banks.find(b => b.name === 'American Express').extras, ['bills']);
+  assert.deepEqual((await api('GET', '/api/state')).data.items.find(i => i.id === 'item-amex').extras, ['bills']);
   r = await tool('set_bank_updates', { bank: 'tangerine', hours: 24 });
   assert.ok(!r.error, r.text); assert.equal(r.text, 'Tangerine updates once a day.');
   assert.equal((await api('GET', '/api/state')).data.items.find(i => i.id === 'item-daily').every, 24);

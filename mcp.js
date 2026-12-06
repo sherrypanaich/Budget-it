@@ -683,13 +683,14 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return (r.added ? `${r.added} new transaction${r.added === 1 ? '' : 's'} came in.` : 'Already up to date.') + (r.errors.length ? ' Problems: ' + r.errors.join(' ') : '');
       } },
     { name: 'bank_updates', title: 'How often banks update', annotations: { readOnlyHint: true },
-      description: 'Each connected bank, how often Budget it asks Plaid for its news (every 2 days, once, twice or 3 times a day), when it last updated, and how many requests Budget it made to Plaid today and this month. Plaid charges by the month for each connected bank, not by the request.',
+      description: 'Each connected bank, how often Budget it asks Plaid for its news (every 2 days, once, twice or 3 times a day), when it last updated, and how many requests Budget it made to Plaid today and this month. Plaid charges by the month for each connected bank, not by the request, and more for a bank that has a paid extra (the bills Plaid finds, or investment holdings), which this lists.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const r = h.bankUpdates(uid), at = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'never';
         if (!r.banks.length) return { text: 'No banks are connected to Budget it.', data: r };
-        return { text: r.banks.map(b => `${said(b.name)}: updates ${b.how}, last updated ${at(b.lastUpdate)}${b.needsSignIn ? ', waiting for a sign-in in the app' : ''}`).join('\n')
-          + (r.requests ? `\nRequests to Plaid: ${r.requests.today} today, ${r.requests.month} this month.` : ''), data: r };
+        return { text: r.banks.map(b => `${said(b.name)}: updates ${b.how}, last updated ${at(b.lastUpdate)}${b.needsSignIn ? ', waiting for a sign-in in the app' : ''}${b.extras && b.extras.length ? `. Paid extras at Plaid: ${b.extras.join(' and ')}` : ''}`).join('\n')
+          + (r.requests ? `\nRequests to Plaid: ${r.requests.today} today, ${r.requests.month} this month.` : '')
+          + (r.banks.some(b => b.extras && b.extras.length) ? '\nEach paid extra has its own monthly fee at Plaid for as long as that bank stays connected. To drop it, disconnect that bank in Budget it and connect it again: a bank connected now gets transactions only. Budget it finds repeating bills by itself either way.' : ''), data: r };
       } },
     { name: 'set_bank_updates', title: 'Set how often a bank updates', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Sets how often one connected bank is asked for news: every 48 hours (every 2 days), 24 (once a day), 12 (twice a day) or 8 (3 times a day). Bank names come from bank_updates. Confirm with the user first.',
