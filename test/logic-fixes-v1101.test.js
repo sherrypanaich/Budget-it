@@ -114,3 +114,26 @@ test('a bill added today isn’t late for a day before it was added', () => {
   const b = bill(s, '2026-12-02', 'Hydro');
   assert.equal(b.late, false); assert.equal(b.due, '2026-12-29');
 });
+
+test('a bill charged to a card with statement dates is part of the card payment, not held back from chequing as well', () => {
+  const s = blank();
+  s.accounts = [{ id: 'chq', name: 'Chequing', type: 'Chequing', bal: 2000 }, { id: 'visa', name: 'Visa', type: 'Credit card', bal: -300, closeDay: 18 }];
+  for (const d of ['2026-09-12', '2026-10-12', '2026-11-12']) s.txns.push({ ...charge(d, 'Netflix', -16.99, 'subs'), acct: 'visa' });
+  for (const d of ['2026-09-18', '2026-10-18', '2026-11-18']) s.txns.push(charge(d, 'Rogers Internet', -70, 'phone'));
+  for (const d of ['2026-10-01', '2026-10-15', '2026-11-01', '2026-11-15', '2026-12-01']) s.txns.push(charge(d, 'ACME PAYROLL', 2000, 'income'));
+  const T = '2026-12-06';
+  let safe = B.safeToSpend(s, T);
+  assert.equal(safe.payday.next, '2026-12-15');
+  // Netflix comes out of the card on the 12th; that statement closes on the 18th and is due in January, after payday
+  assert.deepEqual(safe.bills.map(b => b.n), [], 'no bill leaves chequing before payday');
+  assert.equal(safe.cards, -300, 'the last statement is due on the 9th'); assert.equal(safe.amount, 1700);
+  // the money calendar agrees: no Netflix line on chequing
+  assert.ok(!B.forecast(s, T, { days: 9 }).days.some(d => d.items.some(x => x.n === 'Netflix')));
+  // a bill from chequing before payday is still held back
+  s.txns.push(charge('2026-10-10', 'Hydro', -90, 'utilities'), charge('2026-11-10', 'Hydro', -90, 'utilities'));
+  safe = B.safeToSpend(s, T); assert.deepEqual(safe.bills.map(b => b.n), ['Hydro']); assert.equal(safe.amount, 1610);
+  // a card without its dates counts everything owed on it, and its bills still count, as before
+  delete s.accounts[1].closeDay;
+  safe = B.safeToSpend(s, T); assert.deepEqual(safe.bills.map(b => b.n).sort(), ['Hydro', 'Netflix']); assert.equal(safe.amount, round(2000 - 300 - 90 - 16.99));
+});
+const round = n => Math.round(n * 100) / 100;

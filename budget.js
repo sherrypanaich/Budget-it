@@ -389,12 +389,18 @@
     const own = (st.accounts || []).filter(a => !a.other && !a.csv && !a.disconnected);
     const cash = round2(own.filter(a => a.type === 'Chequing').reduce((s, a) => s + inHome(st, a), 0));
     // A card with its statement dates counts only what is due before payday; one without them counts all you owe on it
-    const cards = round2(own.filter(a => a.type === 'Credit card').reduce((s, a) => { const c = cardCycle(st, a, today); return s - (c ? cardDueBy(c, p.next) : Math.max(0, -inHome(st, a))); }, 0));
+    const cycles = new Map(own.filter(a => a.type === 'Credit card').map(a => [a.id, cardCycle(st, a, today)]).filter(x => x[1]));
+    const cards = round2(own.filter(a => a.type === 'Credit card').reduce((s, a) => { const c = cycles.get(a.id); return s - (c ? cardDueBy(c, p.next) : Math.max(0, -inHome(st, a))); }, 0));
     // A bill that is late right now is still due again: a weekly or every-2-weeks one on its next days after the one
     // that was missed, a monthly one next month.
     const due = upcoming(st, today).flatMap(b => GAP[b.every] ? dueDays(b, b.late ? addDays(b.due, 1) : b.due, addDays(p.next, -1)).map(d => ({ ...b, late: false, due: d, days: daysFrom(today, d) }))
         : b.late && b.next ? [{ ...b, late: false, paid: false, due: b.next, days: daysFrom(today, b.next) }] : [b])
-      .filter(b => !b.late && b.due >= today && b.due < p.next && !(b.paid && !GAP[b.every] && ymOf(b.due) === ymOf(today)));
+      .filter(b => !b.late && b.due >= today && b.due < p.next && !(b.paid && !GAP[b.every] && ymOf(b.due) === ymOf(today)))
+      // A bill charged to a card with its statement dates doesn't leave chequing the day it is charged: it is part of
+      // that card's payment, and counts here only when the statement it lands on is due before payday. (Netflix on
+      // the card was held back as a bill and again, a month later, in the card payment, while the money calendar
+      // already left it to the card.) A card without dates counts everything owed on it, so its bills still count.
+      .filter(b => { const c = b.acct && cycles.get(b.acct); return !c || (b.due <= c.nextClose ? c.nextDue : c.later(1)) < p.next; });
     due.push(...houseDue(st, today, p.next, due));   // your share of house bills a housemate pays (Split it)
     const billsTotal = round2(due.reduce((s, b) => s + b.a, 0));
     return { amount: round2(cash + cards - billsTotal), cash, cards, bills: due, billsTotal, payday: p, perDay: round2(Math.max(0, cash + cards - billsTotal) / Math.max(1, p.days)) };
