@@ -128,3 +128,16 @@ test('on a laptop Recent sits in the side column of Home and the categories sit 
   assert.ok(PAGE.includes("return head + (WIDE() ? cols(top + note, cat, true) : top + cat + note);"));
   assert.ok(css.includes('.dash .col-side.long{position:static}'), 'a side column taller than the window scrolls with the page');
 });
+
+test('on a laptop Enter in a pop-up box presses its main button; phones are left alone and guarded buttons are never pressed', () => {
+  const i = PAGE.indexOf("// On a laptop, Enter in a pop-up's box presses its main button");
+  assert.ok(i > 0);
+  const h = PAGE.slice(i, PAGE.indexOf('});', i));
+  assert.ok(h.includes("!matchMedia('(pointer:fine)').matches"), 'only with a mouse or trackpad');
+  assert.ok(h.includes('e.defaultPrevented'), 'a box with its own Enter (a search, add a name) keeps it');
+  assert.ok(h.includes("seen.find(b => 'enter' in b.dataset) || (main.length === 1 && !('noenter' in main[0].dataset) ? main[0] : null)"));
+  assert.ok(h.includes('!go.disabled'), 'a Save that is switched off stays off');
+  assert.ok(PAGE.includes('id="caGo" data-enter>Check</button>'), 'Can I afford it: Enter checks, it does not put it on the calendar');
+  assert.ok(PAGE.includes('id="ok" data-noenter>Send to Split it</button>'), 'sending a charge to Split it takes a click');
+  assert.ok(PAGE.includes("if (e.key === 'Enter') { e.preventDefault(); box.querySelector('#mfGo').click(); }"), 'a small form inside a pop-up is not sent twice');
+});

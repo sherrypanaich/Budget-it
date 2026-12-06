@@ -1417,7 +1417,7 @@ async function splitSheet(t) {
   <b>Group</b><div class="catgrid" role="group" aria-label="Group">${groups.map((g, k) => `<button type="button" data-grp="${esc(g)}" aria-pressed="${k === 0}"><span>${esc(g)}</span></button>`).join('')}</div>
   ${LAPTOP && !t.split ? `<label class="chk"><input type="checkbox" id="mine" ${store.get('bi-mine') === false ? '' : 'checked'}><span><b>Count only my share in my budget</b><br><span class="muted small">The part your housemates owe you back stops counting as your spending. It shows as its own line, “Owed back by housemates”.</span></span></label>` : ''}
   ${!LAPTOP ? '<p class="note">In this preview nothing is sent. On the laptop it goes straight into Split it.</p>' : ''}
-  <div class="btns"><button class="btn primary" type="button" id="ok">Send to Split it</button><button class="btn" type="button" data-close>Cancel</button></div>`, root => {
+  <div class="btns"><button class="btn primary" type="button" id="ok" data-noenter>Send to Split it</button><button class="btn" type="button" data-close>Cancel</button></div>`, root => {
     const gg = pickable(root, 'grp');
     root.querySelector('#ok').onclick = async () => {
       const amount = num(root.querySelector('#sm').value), title = root.querySelector('#st').value, group = gg(); if (!(amount > 0)) return toast('Enter the amount to split', false);
@@ -1834,7 +1834,7 @@ function calendarSheet() {
   <b>Can I afford it?</b><div class="two"><label class="f">How much<input class="inp" id="caA" inputmode="decimal" placeholder="300"></label><label class="f">When<input class="inp" id="caD" type="date" min="${TODAY}" max="${B.addDays(TODAY, 166)}" value="${TODAY}"></label></div>
   <p id="caR" class="small" aria-live="polite" style="margin:0"></p>
   <label class="f"><span>What is it? <span class="muted small">(to plan it)</span></span><input class="inp" id="caN" placeholder="Winter tires"></label>
-  <div class="btns"><button class="btn" type="button" id="caGo">Check</button><button class="btn primary" type="button" id="caPlan">Put it on the calendar</button></div>
+  <div class="btns"><button class="btn" type="button" id="caGo" data-enter>Check</button><button class="btn primary" type="button" id="caPlan">Put it on the calendar</button></div>
   ${(S.planned || []).filter(p => p.date >= TODAY).length ? `<b>Planned</b><div class="card">${S.planned.filter(p => p.date >= TODAY).sort((a, b) => a.date.localeCompare(b.date)).map(p => `<div class="row">${dateTile(p.date)}<span class="rt"><b>${esc(p.n)}</b><small>${esc(longDate(p.date))}</small></span><span class="amt">${money(p.a)}</span><button class="btn sm" type="button" data-unplan="${esc(p.id)}" aria-label="Remove ${esc(p.n)}">${svg('x', 'ico')}</button></div>`).join('')}</div>` : ''}
   <b>Day by day</b><div class="card">${ev.map(d => `<div class="row">${dateTile(d.date, d.bal < 0 ? 'late' : '')}<span class="rt many"><b>${d.items.map(x => esc(billName(x.n))).join(', ')}</b><small>${d.items.map(x => `${x.a > 0 ? '+' : ''}${money(x.a, { abs: x.a > 0 })}${x.guess ? ' (date guessed)' : x.estimate ? ' (about)' : ''}${x.late ? ' (late)' : ''}`).join(' · ')}</small></span><span class="amt${d.bal < 0 ? ' late' : ''}">${money(d.bal, { round: true })}</span></div>`).join('') || '<p class="pad muted" style="margin:0">Nothing due or planned in the next six weeks.</p>'}</div>
   <div class="btns"><button class="btn" type="button" data-close>Done</button></div>`, root => {
@@ -2075,7 +2075,7 @@ function miniForm(box, html, label, go) {
   box.querySelector('#mfNo').onclick = () => { box.innerHTML = ''; };
   box.querySelector('#mfGo').onclick = async e => { const b = e.currentTarget, err = box.querySelector('#mfErr'); busy(b, true); err.hidden = true;
     try { await go(); } catch (x) { err.textContent = x.message; err.hidden = false; busy(b, false); } };
-  box.querySelectorAll('input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') box.querySelector('#mfGo').click(); });
+  box.querySelectorAll('input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); box.querySelector('#mfGo').click(); } });
 }
 // Your own data: a copy to keep, or delete it all (budget, banks, receipts and the account). Only ever your own.
 function myDataSheet() {
@@ -2469,6 +2469,15 @@ document.addEventListener('click', e => {
     wipe: () => sheet(`<h3>Start over?</h3><p>This deletes every account, transaction, budget, goal and receipt in your Budget it here. It can’t be undone.</p><div class="btns"><button class="btn danger" type="button" id="ok">Delete everything</button><button class="btn" type="button" data-close>Keep it</button></div>`,
       root => root.querySelector('#ok').onclick = () => { close(); VIEW.state = S = blankState(); demoUndo = []; tab = 'home'; sub = null; cloudSave(); render(); toast('Started over', false); }),
     reset: () => { close(); try { localStorage.removeItem('bi-demo-v1'); } catch {} demoUndo = []; demoBoot(); tab = 'home'; sub = null; render(); toast('Started over', false); } })[d.act]?.();
+});
+// On a laptop, Enter in a pop-up's box presses its main button, the way a form does: type the amount, press Enter, done.
+// A button marked data-enter wins; one marked data-noenter is never pressed this way. Phones are left alone: there the return key puts the keyboard away.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || !matchMedia('(pointer:fine)').matches) return;
+  const t = e.target, sh = t instanceof HTMLInputElement && !/^(checkbox|radio|file|button|submit|range|color)$/.test(t.type) && t.closest('.sheet'); if (!sh) return;
+  const seen = [...sh.querySelectorAll('button')].filter(b => b.offsetParent !== null), main = seen.filter(b => b.classList.contains('primary'));
+  const go = seen.find(b => 'enter' in b.dataset) || (main.length === 1 && !('noenter' in main[0].dataset) ? main[0] : null);
+  if (go) setTimeout(() => { if (go.isConnected && !go.disabled && go.offsetParent !== null) go.click(); }, 0);   // after the box has taken the key, so what was typed is in
 });
 document.addEventListener('keydown', e => {
   const L = document.getElementById('layer'); if (!L.innerHTML) return;

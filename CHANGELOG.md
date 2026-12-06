@@ -12,6 +12,7 @@
 - **A charge's pop-up has its Close too.** The pop-up for one charge and the "Is this right?" check start with the charge, not a title, so they had no Close in the corner. They do now, the same as every other pop-up.
 - **Assistants live in Settings.** The block about connecting Claude, Muse or ChatGPT left the Accounts page. It is in Settings, under Your other apps and assistants, with the list of what an assistant can do.
 - **Every page starts the same way on a laptop.** On Home, Budgets, Plans and Activity the heading runs across the page, with the month at the right edge, and the two columns start level.
+- **Enter saves on a laptop.** In a pop-up, pressing Enter in a box presses its main button (Save, Add, Create), so you can type an amount and press Enter. In "Can I afford it?" Enter presses Check. On a phone the return key still only puts the keyboard away.
 - **Buttons answer the mouse.** On a laptop, a button changes shade when the pointer is over it, so you can tell what a click will hit. Touch screens are unchanged.
 - **More on the first screen of a laptop.** On Home, Recent moved into the right column, under Save more, so your latest charges show without scrolling. Trends puts the categories beside the chart, so the whole page fits on one screen. Phones are unchanged.
 - **Even gaps on Home and Trends.** The card under the quick-add box and the year button under the Trends card sat a touch closer than everything else on the page. They use the same gap now.
