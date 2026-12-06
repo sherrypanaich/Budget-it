@@ -118,7 +118,11 @@
       .reduce((s, b) => s + b.a * (GAP[b.every] ? dueDays(b, b.due, end).length : 1), 0);
     return round2(Math.max(0, free - later) / left);
   }
-  const moneyOut = (st, ym) => round2(-mine(st).filter(t => ymOf(t.date) === ym && t.a < 0 && t.c !== 'transfer').reduce((s, t) => s + t.a, 0));
+  // What went out in a month, with money that came back taken off: a $900 purchase that was returned is $0 out, the
+  // same as its category shows. (It used to stay $900 here.) Transfers are left out, and pay that was taken back is
+  // less money in, not money out.
+  const isSpending = t => t.c !== 'transfer' && t.c !== 'income';
+  const moneyOut = (st, ym) => Math.max(0, round2(-mine(st).filter(t => ymOf(t.date) === ym && isSpending(t)).reduce((s, t) => s + t.a, 0)));
   const moneyIn = (st, ym) => round2(mine(st).filter(t => ymOf(t.date) === ym && t.c === 'income').reduce((s, t) => s + t.a, 0));
   // 'ok' | 'near' (80% or more) | 'over'
   function budgetState(st, cat, ym) {
@@ -711,10 +715,10 @@
     const m = new Map();
     for (const t of mine(st)) for (const tag of t.tags || []) {
       const x = m.get(tag) || { tag, spent: 0, count: 0, from: t.date, to: t.date };
-      if (t.a < 0 && t.c !== 'transfer') x.spent = round2(x.spent - t.a);
+      if (isSpending(t)) x.spent = round2(x.spent - t.a);   // money back under the same tag comes off
       x.count++; if (t.date < x.from) x.from = t.date; if (t.date > x.to) x.to = t.date; m.set(tag, x);
     }
-    return [...m.values()].sort((a, b) => b.to.localeCompare(a.to));
+    return [...m.values()].map(x => ({ ...x, spent: Math.max(0, x.spent) })).sort((a, b) => b.to.localeCompare(a.to));
   }
 
   // ---------- this week ----------
@@ -861,23 +865,26 @@
   // One year (or the year so far): money in and out, by category, the top places, the biggest month and subscriptions.
   function yearReview(st, year, today) {
     year = String(year); const list = mine(st).filter(t => t.date.slice(0, 4) === year && t.date <= today);
-    const out = list.filter(t => t.a < 0 && t.c !== 'transfer'), byCat = {}, byMonth = {}, byPlace = new Map();
+    // Money that came back (a return, a friend paying their part) comes off what was spent, in its category, its month
+    // and its place, so "kept" is what was really kept. Pay that was taken back is less earned, not spending: it used to
+    // count twice and show "Income" as something you spent on.
+    const out = list.filter(t => isSpending(t)), byCat = {}, byMonth = {}, byPlace = new Map();
     let spentAll = 0, earned = 0;
     for (const t of list) if (t.c === 'income') earned += t.a;
     for (const t of out) {
       spentAll -= t.a; byCat[t.c] = (byCat[t.c] || 0) - t.a; byMonth[ymOf(t.date)] = (byMonth[ymOf(t.date)] || 0) - t.a;
-      if (!isHome(t.c) && t.c !== 'income') { const k = showName(t.m), x = byPlace.get(k) || { name: k, total: 0, count: 0, cat: t.c }; x.total -= t.a; x.count++; byPlace.set(k, x); }
+      if (!isHome(t.c)) { const k = showName(t.m), x = byPlace.get(k) || (t.a < 0 ? { name: k, total: 0, count: 0, cat: t.c } : null); if (x) { x.total -= t.a; if (t.a < 0) x.count++; byPlace.set(k, x); } }
     }
-    const cats = Object.entries(byCat).map(([c, v]) => ({ cat: c, name: catName(c), spent: round2(v) })).sort((a, b) => b.spent - a.spent);
-    const months = Object.entries(byMonth).map(([ym, v]) => ({ ym, spent: round2(v) })).sort((a, b) => a.ym.localeCompare(b.ym));
+    const cats = Object.entries(byCat).map(([c, v]) => ({ cat: c, name: catName(c), spent: round2(v) })).filter(x => x.spent > 0).sort((a, b) => b.spent - a.spent);
+    const months = Object.entries(byMonth).map(([ym, v]) => ({ ym, spent: Math.max(0, round2(v)) })).sort((a, b) => a.ym.localeCompare(b.ym));
     const big = months.reduce((m, x) => !m || x.spent > m.spent ? x : m, null), small = months.reduce((m, x) => !m || x.spent < m.spent ? x : m, null);
-    const places = [...byPlace.values()].map(x => ({ ...x, total: round2(x.total) })).sort((a, b) => b.total - a.total).slice(0, 5);
+    const places = [...byPlace.values()].map(x => ({ ...x, total: round2(x.total) })).filter(x => x.total > 0).sort((a, b) => b.total - a.total).slice(0, 5);
     const subs = bills(st, today).filter(b => b.sub), subsYear = round2(subs.reduce((s, b) => s + b.a * perYear(b), 0));
     const busiest = [...byPlace.values()].sort((a, b) => b.count - a.count)[0] || null;
     earned = round2(earned); spentAll = round2(spentAll);
     return { year, earned, spent: spentAll, kept: round2(earned - spentAll), rate: earned > 0 ? Math.round((earned - spentAll) / earned * 100) : null,
       cats, months, big, small: months.length > 1 ? small : null, places, busiest: busiest && busiest.count >= 3 ? { name: busiest.name, count: busiest.count } : null,
-      subs: subs.length, subsYear, count: out.length };
+      subs: subs.length, subsYear, count: out.filter(t => t.a < 0).length };
   }
 
   // A transaction in another currency, turned into home money at today's rate. Keeps what it really was in orig.

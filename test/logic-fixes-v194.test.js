@@ -59,3 +59,26 @@ test('a card that closes on the 20th with payments due on the 25th is due the mo
   st.accounts[1].closeDay = 1; st.accounts[1].dueDay = 15;
   assert.equal(B.cardCycle(st, st.accounts[1], '2026-12-05').lastDue, '2026-12-15');
 });
+
+const T = (date, m, a, c, o = {}) => ({ id: Math.random().toString(36).slice(2), date, acct: 'chk', m, a, c, note: '', ...o });
+const base = o => ({ accounts: [], txns: [], budgets: {}, rollover: {}, rules: [], goals: [], hiddenBills: [], ...o });
+test('money that came back comes off the month, the year and the tag, and pay taken back is not spending', () => {
+  const st = base({ budgets: { shopping: 300, groceries: 400 }, txns: [
+    T('2026-11-01', 'Payroll', 3000, 'income'), T('2026-11-06', 'Payroll reversal', -200, 'income'),
+    T('2026-11-03', 'Best Buy', -900, 'shopping', { tags: ['desk'] }), T('2026-11-10', 'Best Buy', 900, 'shopping', { tags: ['desk'] }),
+    T('2026-11-04', 'Ikea', -120, 'shopping', { tags: ['desk'] }), T('2026-11-12', 'Ikea', 20, 'shopping', { tags: ['desk'] }),
+    T('2026-11-05', 'Loblaws', -100, 'groceries'), T('2026-11-07', 'To savings', -500, 'transfer')] });
+  // the month: what went out is what the categories add up to (the returned $900 used to stay in it)
+  assert.equal(B.moneyOut(st, '2026-11'), 200); assert.equal(B.totals(st, '2026-11').spent, 200); assert.equal(B.moneyIn(st, '2026-11'), 2800);
+  // the year: kept is what was really kept, Income is not something you spent on, and a place you got all your money back from is not a top place
+  const y = B.yearReview(st, 2026, '2026-12-06');
+  assert.deepEqual([y.earned, y.spent, y.kept], [2800, 200, 2600]);
+  assert.deepEqual(y.cats.map(c => [c.cat, c.spent]), [['shopping', 100], ['groceries', 100]]);
+  assert.deepEqual(y.places.map(p => [p.name, p.total, p.count]).sort(), [['Ikea', 100, 1], ['Loblaws', 100, 1]]);
+  assert.equal(y.count, 3);
+  // the tag
+  assert.equal(B.tagTotals(st).find(x => x.tag === 'desk').spent, 100);
+  // more back than out is never a minus
+  const back = base({ txns: [T('2026-10-02', 'Best Buy', 50, 'shopping')] });
+  assert.equal(B.moneyOut(back, '2026-10'), 0); assert.equal(B.yearReview(back, 2026, '2026-12-06').months[0].spent, 0);
+});

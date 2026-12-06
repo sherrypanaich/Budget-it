@@ -79,6 +79,11 @@ test('dates, months and amounts the way people say them', async () => {
   await fails('add_cash_purchase', { amount: '12,50', what: 'Bake sale' }, /dot for cents: 12\.50, not 12,50/);
   await fails('add_cash_purchase', { amount: 'twelve', what: 'Bake sale' }, /amount has to be a number/);
   await fails('add_cash_purchase', { amount: -5, what: 'Refund' }, /more than 0/);
+  // text has to be text before a tool runs (a name sent as an object was saved as "[object Object]", and true as "true")
+  await fails('add_cash_purchase', { amount: 3, what: { a: 1 } }, /^what has to be text\.$/);
+  await fails('add_category', { name: ['Pets'] }, /^name has to be text\.$/);
+  await fails('add_category', { name: 'Pets', inside: true }, /^inside has to be text\.$/);
+  await fails('add_cash_purchase', { amount: [3], what: 'Coffee' }, /amount has to be a number/);
   await fails('add_cash_purchase', { amount: 3, what: 'Coffee', date: '2026-02-31' }, /date has to be a day like/);
   await fails('add_cash_purchase', { amount: 3, what: 'Coffee', date: 'last tuesday' }, /“today” or “yesterday”/);
   await fails('add_cash_purchase', { amount: 3, what: 'Coffee', date: day(3) }, /can’t be after today/);

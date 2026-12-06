@@ -16,6 +16,9 @@
 ### Fixed
 - **A bill that is late stays on the money calendar.** While a bill was a few days late, its next payments dropped off the money calendar, and a weekly or every-2-weeks bill was no longer held back in **Safe to spend**. Now the late one counts today and the next ones stay on their days.
 - **A card’s payment lands in the right month.** A card whose statement day and due day are only a few days apart (statement on the 20th, due on the 25th) showed its payment five days after the statement. It is now due on the 25th of the month after, the way the bank does it. Cards with the usual three weeks between the two days are unchanged.
+- **A returned purchase comes off what you spent.** Buy something for $900, send it back, and “Spent so far” for the month still said $900 while Shopping said $0. The month, the year in review (with its “kept” amount and top places) and a tag’s total now take money that came back off, so they add up to what the categories show.
+- **Pay that is taken back is not spending.** In the year in review it counted twice, once as less earned and once as spent, and “Income” showed up as something you spent on.
+- **Assistants can’t make a category called “[object Object]”.** A list, an object or “true” where a name belongs is now refused with what is wrong (“name has to be text”), and nothing is saved.
 - **A charge divided in Split it keeps following it.** When you divide a charge in Split it and later delete that expense or change its split there, Budget it now picks that up: your share is worked out again, or the whole charge counts again and waits in Split it to be divided. It used to stay the way it was first divided.
 - **Your assistant sees the whole category.** Asking your assistant for the charges in a main category such as Transport now includes the smaller ones inside it (Gas, Parking, Car care), the same as the budget and the total do. This also lets Drive it find car costs.
 

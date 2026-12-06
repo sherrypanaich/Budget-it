@@ -1142,6 +1142,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       try { const s = h.stateOf(uid);   // switches to this person's own categories
         const home = HOME = B.homeCur(s);
         const args = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
+        // What a tool says is text has to be text before the tool sees it: a list, an object or true where a name belongs
+        // was saved as "[object Object]" or "true". The same for a number.
+        for (const [k, def] of Object.entries(t.inputSchema?.properties || {})) {
+          const v = args[k], types = [].concat(def.type || []); if (v == null) continue;
+          if (types.includes('string') && !types.includes('object') && !types.includes('array') && !types.includes('boolean') && (typeof v === 'object' || typeof v === 'boolean')) throw new Error(`${k} has to be text.`);
+          if ((types.includes('number') || types.includes('integer')) && types.length === 1 && (typeof v === 'object' || typeof v === 'boolean')) throw new Error(`${k} has to be a number.`);
+        }
         const same = SAME[t.name] && SAME[t.name](args, s), k = same && sha(JSON.stringify([uid, t.name, same.key])), was = k && added.get(k);
         if (was && Date.now() - was.at < SAME_MS && args.again !== true) return ok({ content: [{ type: 'text', text: `Already added a moment ago: ${same.what}. Nothing new was added. If the person really means a second one, call it again with again: true.` }] });
         const out = t.run(uid, args);   // noted before waiting, so the same call twice in one batch adds once
