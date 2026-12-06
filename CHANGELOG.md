@@ -9,6 +9,7 @@
 
 ### Improved
 - **Pop-ups end the same way in every app.** Each pop-up has a Close in its top corner, and its main button (Save, Add) is on the right with Cancel on the left, the same as Split it and Drive it.
+- **A charge's pop-up has its Close too.** The pop-up for one charge and the "Is this right?" check start with the charge, not a title, so they had no Close in the corner. They do now, the same as every other pop-up.
 - **Assistants live in Settings.** The block about connecting Claude, Muse or ChatGPT left the Accounts page. It is in Settings, under Your other apps and assistants, with the list of what an assistant can do.
 - **Every page starts the same way on a laptop.** On Home, Budgets, Plans and Activity the heading runs across the page, with the month at the right edge, and the two columns start level.
 

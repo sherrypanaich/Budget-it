@@ -452,6 +452,8 @@ h3+.setg{margin-top:4px}
 .sheet>.in{position:relative}
 .sheet .sheetx{position:absolute;top:12px;right:0;z-index:3}
 .sheet>.in>.grab+h3{padding-right:56px;min-height:28px}
+.sheet>.in>.steps+h3{padding-right:56px;min-height:28px}.sheet .sheetx.low{top:30px}
+.rev-card:has(>.sheetx){position:relative}.rev-card>.sheetx{top:10px;right:10px}.rev-card:has(>.sheetx)>small:first-of-type{padding-right:44px}.rev-card:has(>.sheetx)>small:first-of-type:not(.dots){display:block}
 /* v1.11.0 Accounts: each kind of account shows its total, and the laptop's side column shows what the net worth is made of */
 .sec-n{font:600 13px/16px var(--body);color:var(--ink-muted);white-space:nowrap}
 .made{display:grid;gap:14px}
@@ -1232,7 +1234,10 @@ function sheet(html, onMount) {
   L.innerHTML = `<div class="scrim" data-close></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetT"><div class="in"><div class="grab"></div>${html}</div></div>`;
   const h = L.querySelector('.sheet h3'); if (h) h.id = 'sheetT'; else L.querySelector('.sheet').setAttribute('aria-label', 'Budget it');
   // a pop-up that starts with its name gets the same round Close at the top right as in Split it and Drive it
-  const first = L.querySelector('.sheet>.in>.grab+h3'); if (first) first.insertAdjacentHTML('afterend', `<button class="icon-btn sheetx" type="button" data-close aria-label="Close">${svg('x')}</button>`);
+  const first = L.querySelector('.sheet>.in>.grab+h3,.sheet>.in>.grab+.steps+h3'), X = cls => `<button class="icon-btn sheetx${cls}" type="button" data-close aria-label="Close">${svg('x')}</button>`;
+  if (first) first.insertAdjacentHTML('afterend', X(first.previousElementSibling.className === 'steps' ? ' low' : ''));
+  // a charge's pop-up starts with the charge itself, so its Close sits in the corner of that card
+  else { const c = L.querySelector('.sheet>.in>.grab+.rev-card'); if (c) c.insertAdjacentHTML('afterbegin', X('')); }
   const f = L.querySelector('.sheet input:not([type=checkbox]):not([type=file]),.sheet button:not([data-close])'); if (f) f.focus({ preventScroll: true });
   onMount && onMount(L.querySelector('.sheet'));
   dotify(L);
@@ -1499,7 +1504,7 @@ function newGoal(kind) {
   });
 }
 function income() {
-  sheet(`<h3>Money coming in each month</h3><div class="amtin"><span>$</span><input id="ii" inputmode="decimal" value="${S.expectIncome || B.moneyIn(S, PREV) || ''}" aria-label="Monthly income"></div>
+  sheet(`<h3>Money in each month</h3><div class="amtin"><span>$</span><input id="ii" inputmode="decimal" value="${S.expectIncome || B.moneyIn(S, PREV) || ''}" aria-label="Monthly income"></div>
   <p class="small muted" style="margin:-6px 0 0">Your take-home pay. ${B.moneyIn(S, PREV) ? `${money(B.moneyIn(S, PREV))} came in during ${monName(PREV, 1)}.` : ''}</p>
   <div class="btns"><button class="btn primary" type="button" id="ok">Save</button><button class="btn" type="button" data-close>Cancel</button></div>`, root => root.querySelector('#ok').onclick = () => { const v = num(root.querySelector('#ii').value); close(); if (v >= 0) api('income.set', { amount: v }); });
 }
@@ -1803,7 +1808,7 @@ function calendarSheet() {
   ${nocards.length ? `<p class="note">${nocards.map(a => esc(a.name)).join(', ')} ha${nocards.length === 1 ? 's' : 've'} no statement day, so ${nocards.length === 1 ? 'its' : 'their'} payment is guessed at two weeks from now. <button class="link" type="button" data-acct="${esc(nocards[0].id)}" style="padding:0;margin:0">Add the statement day</button></p>` : ''}
   <b>Can I afford it?</b><div class="two"><label class="f">How much<input class="inp" id="caA" inputmode="decimal" placeholder="300"></label><label class="f">When<input class="inp" id="caD" type="date" min="${TODAY}" max="${B.addDays(TODAY, 166)}" value="${TODAY}"></label></div>
   <p id="caR" class="small" aria-live="polite" style="margin:0"></p>
-  <label class="f">What is it? <span class="muted small">(to plan it)</span><input class="inp" id="caN" placeholder="Winter tires"></label>
+  <label class="f"><span>What is it? <span class="muted small">(to plan it)</span></span><input class="inp" id="caN" placeholder="Winter tires"></label>
   <div class="btns"><button class="btn" type="button" id="caGo">Check</button><button class="btn primary" type="button" id="caPlan">Put it on the calendar</button></div>
   ${(S.planned || []).filter(p => p.date >= TODAY).length ? `<b>Planned</b><div class="card">${S.planned.filter(p => p.date >= TODAY).sort((a, b) => a.date.localeCompare(b.date)).map(p => `<div class="row">${dateTile(p.date)}<span class="rt"><b>${esc(p.n)}</b><small>${esc(longDate(p.date))}</small></span><span class="amt">${money(p.a)}</span><button class="btn sm" type="button" data-unplan="${esc(p.id)}" aria-label="Remove ${esc(p.n)}">${svg('x', 'ico')}</button></div>`).join('')}</div>` : ''}
   <b>Day by day</b><div class="card">${ev.map(d => `<div class="row">${dateTile(d.date, d.bal < 0 ? 'late' : '')}<span class="rt many"><b>${d.items.map(x => esc(billName(x.n))).join(', ')}</b><small>${d.items.map(x => `${x.a > 0 ? '+' : ''}${money(x.a, { abs: x.a > 0 })}${x.guess ? ' (date guessed)' : x.estimate ? ' (about)' : ''}${x.late ? ' (late)' : ''}`).join(' · ')}</small></span><span class="amt${d.bal < 0 ? ' late' : ''}">${money(d.bal, { round: true })}</span></div>`).join('') || '<p class="pad muted" style="margin:0">Nothing due or planned in the next six weeks.</p>'}</div>

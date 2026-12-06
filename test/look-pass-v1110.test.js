@@ -10,7 +10,7 @@ const PAGE = pub('index.html');
 const css = PAGE.slice(PAGE.indexOf('<style>'), PAGE.indexOf('</style>'));
 
 test('every pop-up has a Close in its corner and its main button on the right, as in Split it and Drive it', () => {
-  assert.match(PAGE, /<button class="icon-btn sheetx" type="button" data-close aria-label="Close">/);
+  assert.match(PAGE, /<button class="icon-btn sheetx\$\{cls\}" type="button" data-close aria-label="Close">/);
   assert.match(css, /\.sheet \.btns>\.btn\.primary:first-child:not\(:only-child\)\{order:2\}/);
   assert.match(css, /\.sheet>\.in>\.grab\+h3\{padding-right:56px/);   // a long title never runs under the Close
 });
@@ -54,4 +54,11 @@ test('"Can I afford it?" never goes blank for a day past the calendar', () => {
   assert.match(PAGE, /id="caD" type="date" min="\$\{TODAY\}" max="\$\{B\.addDays\(TODAY, 166\)\}"/);
   assert.match(PAGE, /if \(!r\.low\) \{ out\.textContent = 'That day is too far ahead to tell\. Pick a closer one\.'; return r; \}/);
   assert.match(PAGE, /r\.far \? `That is further than the calendar can see/);
+});
+
+test('a pop-up that starts with a charge or with steps still gets its corner Close', () => {
+  assert.match(PAGE, /L\.querySelector\('\.sheet>\.in>\.grab\+h3,\.sheet>\.in>\.grab\+\.steps\+h3'\)/);
+  assert.match(PAGE, /const c = L\.querySelector\('\.sheet>\.in>\.grab\+\.rev-card'\); if \(c\) c\.insertAdjacentHTML\('afterbegin', X\(''\)\);/);
+  assert.match(css, /\.rev-card>\.sheetx\{top:10px;right:10px\}/);
+  assert.match(PAGE, /<h3>Money in each month<\/h3>/);
 });
