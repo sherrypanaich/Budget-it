@@ -168,3 +168,16 @@ test('amounts in answers and notices carry the thousands comma, like the screens
   s.goals = [{ id: 'g1', n: 'Trip', target: 5000, saved: 0 }];
   assert.equal(ops['goal.fund'](s, { id: 'g1', amount: 1500 }), 'Added $1,500.00 to Trip');
 });
+
+test('a bill whose price went up and stayed shows the new price, not the average of old and new', () => {
+  const mk = amts => { const s = blank(); s.txns = amts.map((a, i) => charge(`2026-${String(8 + i).padStart(2, '0')}-05`, 'NETFLIX.COM', -a, 'subs')); return bill(s, '2026-12-06', 'Netflix'); };
+  // 16.49 until October, 18.99 since: it used to read $17.74 "about", for as long as an old charge was in the last four months
+  let b = mk([16.49, 16.49, 18.99, 18.99, 18.99]); assert.equal(b.a, 18.99); assert.equal(b.varies, false);
+  // the first charge at the new price: every one before it was the same, so the new price it is
+  b = mk([16.49, 16.49, 16.49, 16.49, 18.99]); assert.equal(b.a, 18.99); assert.equal(b.varies, false);
+  // the same price all along
+  b = mk([16.49, 16.49, 16.49, 16.49, 16.49]); assert.equal(b.a, 16.49); assert.equal(b.varies, false);
+  // a bill that really moves month to month keeps its average
+  const s = blank(); s.txns = [84, 91, 78, 88, 95].map((a, i) => charge(`2026-${String(8 + i).padStart(2, '0')}-15`, 'Toronto Hydro', -a, 'home'));
+  const h = bill(s, '2026-12-16', 'Toronto Hydro'); assert.equal(h.a, 87.2); assert.equal(h.varies, true);
+});

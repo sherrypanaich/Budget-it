@@ -559,7 +559,13 @@
       // stopped: it used to drop off the list, and out of safe to spend, until July's payment showed up.
       const newest = list.reduce((m, t) => t.date > m ? t.date : m, last.date);
       if (monthsBetween(ymOf(newest), ymOf(today)) > 1 && daysFrom(newest, today) > 45) continue;
-      const varies = amts.some(a => Math.abs(a - amts[0]) > 0.009);
+      // A price that went up and stayed (16.49 three times, then 18.99) is the new price, not "about" the average of old
+      // and new: Netflix read "$18.49" for five months after it went to $18.99. It counts as settled when the last two
+      // charges are the same, or when every charge before the last one was the same. A bill that really moves (hydro)
+      // keeps its average.
+      const eq = (x, y) => Math.abs(x - y) <= 0.009, n = amts.length;
+      const settled = (n >= 2 && eq(amts[n - 2], amts[n - 1])) || (n >= 3 && amts.slice(0, n - 1).every(a => eq(a, amts[0])));
+      const varies = amts.some(a => !eq(a, amts[0])) && !settled;
       const d = Math.round(days.reduce((s, x) => s + x, 0) / days.length);
       out.push({ m: baseName(last.m), key: k, n: showName(last.m), a: round2(varies ? avg : -last.a), d: d > 31 ? d - 31 : d, acct: last.acct, c: last.c, varies, sub: SUBS.test(last.m) });
     }

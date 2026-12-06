@@ -16,6 +16,7 @@
 - **What is free to move at month end keeps next month's rent.** The month-end picture your assistant uses to set a savings move stopped on the last day of the month. On the 28th, with $2,000 in chequing, rent due on the 1st and pay on the 8th, it said $1,800 was free to move. It now looks on to the day before the next pay, so that reads $150, and it says which day chequing dips.
 - **The money calendar past three months.** A 90-day calendar could leave out its last bills and card payments. Every month it reaches is now there.
 - **Safe to spend and the money calendar agree about bills on a card.** For a card with its statement dates, the calendar left a card-paid bill to the card payment, but safe to spend held the bill back and the card payment too. Safe to spend now does the same as the calendar.
+- **A subscription that went up shows its new price.** When Netflix went from $16.49 to $18.99, the bill read "about $18.49" for months, because old and new prices were averaged. A price that moved once and stayed is now the new price, in the bills list, safe to spend and the money calendar. A bill that really changes every month (hydro) still shows its average.
 - **$1,250.00, not $1250.00.** Amounts of a thousand dollars or more lost their comma in notices and answers: a big charge under Needs you, the card payment and budget reminders, and lines like "Added $1,500.00 to Trip". They are now written the way the screens write them.
 
 ## v1.10.0 · December 6, 2026
