@@ -76,3 +76,24 @@ test('pay on the last day of the month stays on the last day', () => {
   // (a weekend moves it to the Friday once that has been seen: October 30 here)
   assert.deepEqual(wrongDays(ends, 0, '2026-10-30'), []);
 });
+
+test('can I afford it works for a day past six weeks, and compares like with like', () => {
+  const s = blank(); s.accounts[0].bal = 1500;
+  s.txns = ['2026-10-02', '2026-10-16', '2026-10-30', '2026-11-13', '2026-11-27'].map(pay).map(t => ({ ...t, a: 1800 }));
+  s.myBills = [{ id: 'b1', n: 'Rent', a: 1650, d: 1, c: 'rent', since: '2026-12-02' }];
+  const T = '2026-12-06';
+  // ten weeks out: it used to answer with no lowest point at all, and the page and the assistant tool broke on that
+  const r = B.afford(s, T, 300, '2027-02-20');
+  assert.ok(r.low, 'there is a lowest point'); assert.ok(r.low.date >= '2027-02-20');
+  assert.equal(r.ok, true); assert.equal(r.far, undefined);
+  // the low "without it" is from the same day on, so the purchase is exactly the difference
+  assert.equal(r.lowBefore.date, r.low.date); assert.equal(Math.round((r.lowBefore.bal - r.low.bal) * 100), 30000);
+  // rent is on the calendar every month it reaches, not only the first three
+  const f = B.forecast(s, T, { days: 150 });
+  assert.deepEqual(f.days.filter(d => d.items.some(x => x.n === 'Rent')).map(d => d.date), ['2027-01-01', '2027-02-01', '2027-03-01', '2027-04-01', '2027-05-01']);
+  // past about six months is too far: it says so, and still answers for the last day it can see
+  const far = B.afford(s, T, 300, '2028-06-01');
+  assert.equal(far.far, true); assert.ok(far.low && far.date < '2027-07-01');
+  // the six-week calendar is as it was
+  assert.equal(B.forecast(s, T).days.length, 43);
+});

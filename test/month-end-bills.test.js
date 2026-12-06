@@ -40,6 +40,10 @@ test('adding it: Plans, safe to spend and reminders all use the right day each m
   // editing it back to a set day drops the month-end rule
   OPS['bill.add'](s, { id: mine.id, n: 'Apartment rent', amount: 1400, d: 1, every: 'month', c: 'home' });
   assert.equal(s.myBills.find(b => b.n === 'Apartment rent').end, undefined);
-  const back = B.upcoming(s, T).find(b => b.n === 'Apartment rent'); assert.equal(back.due, '2026-12-01'); assert.equal(back.late, true, 'the 1st has passed with no charge');
+  // it was added on the 4th, so it isn't late for the 1st: the next one is January's
+  const back = B.upcoming(s, T).find(b => b.n === 'Apartment rent'); assert.equal(back.due, '2027-01-01'); assert.equal(back.late, false);
+  // one that was here before the 1st is late: the 1st has passed with no charge
+  s.myBills.find(b => b.n === 'Apartment rent').since = '2026-11-15';
+  const was = B.upcoming(s, T).find(b => b.n === 'Apartment rent'); assert.equal(was.due, '2026-12-01'); assert.equal(was.late, true);
   assert.throws(() => OPS['bill.add'](s, { n: 'Odd', amount: 5, end: 20, every: 'month' }), /days before the end/);
 });

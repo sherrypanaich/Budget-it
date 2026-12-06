@@ -137,3 +137,22 @@ test('a bill charged to a card with statement dates is part of the card payment,
   safe = B.safeToSpend(s, T); assert.deepEqual(safe.bills.map(b => b.n).sort(), ['Hydro', 'Netflix']); assert.equal(safe.amount, round(2000 - 300 - 90 - 16.99));
 });
 const round = n => Math.round(n * 100) / 100;
+
+test('a bill you add after this month’s due day is not late for it, and the months before don’t list it', () => {
+  const s = blank(); s.accounts = [{ id: 'chq', name: 'Chequing', type: 'Chequing', bal: 1500 }];
+  s.txns = ['2026-10-02', '2026-10-16', '2026-10-30', '2026-11-13', '2026-11-27'].map(d => ({ id: 'p' + d, date: d, acct: 'chq', m: 'ACME PAYROLL', a: 1800, c: 'income' }));
+  s.myBills = [{ id: 'b1', n: 'Storage', a: 80, d: 1, c: 'home', since: '2026-12-03' }];   // added on the 3rd, due on the 1st
+  const T = '2026-12-03', b = bill(s, T, 'Storage');
+  assert.equal(b.late, false, 'it used to be late the moment it was added'); assert.equal(b.due, '2027-01-01');
+  assert.equal(B.forecast(s, T).days[0].items.length, 0, 'the money calendar doesn’t pay it today');
+  assert.deepEqual(B.comingUp(s, T, 21).filter(x => x.late), []);
+  // Plans: this month shows it, without the late mark; October and November, before it was added, don't list it
+  const dec = B.monthBills(s, T, '2026-12'); assert.equal(dec.length, 1); assert.equal(dec[0].late, false); assert.equal(dec[0].paid, false);
+  assert.deepEqual(B.monthBills(s, T, '2026-11'), []); assert.deepEqual(B.monthBills(s, T, '2026-10'), []);
+  assert.equal(B.monthBills(s, T, '2027-01')[0].due, '2027-01-01');
+  // from January on it is like any other bill: late when its day passes with no charge
+  const j = bill(s, '2027-01-04', 'Storage'); assert.equal(j.late, true); assert.equal(j.due, '2027-01-01');
+  assert.equal(B.monthBills(s, '2027-01-04', '2026-12')[0].late, false, 'December stays without the mark');
+  // a bill from before the app stamped the day it was added is as before
+  delete s.myBills[0].since; assert.equal(bill(s, T, 'Storage').late, true);
+});

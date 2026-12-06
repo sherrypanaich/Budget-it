@@ -632,6 +632,9 @@
       // there is no "due tomorrow".
       const paid = isPaid(b, ym), day = billDom(b, ym), nym = paid && isPaid(b, nextYm(ym)) ? nextYm(nextYm(ym)) : nextYm(ym), nextDue = `${nym}-${pad(billDom(b, nym))}`;
       const days = paid ? daysFrom(today, nextDue) : day - d, late = !paid && days < 0;
+      // A bill you added after this month's due day isn't late for it: it wasn't here that day. It is due next month.
+      // (Add "Storage, due the 1st" on the 3rd and it was late at once, and the money calendar paid it today.)
+      if (late && b.since && b.since > `${ym}-${pad(day)}`) return { ...b, paid: false, late: false, days: daysFrom(today, nextDue), due: nextDue, next: nextDue };
       // Last month's, due in its last days and still not paid, is still late for the first days of this month. (It used
       // to be forgotten at midnight on the 1st, so a bill due on the 30th was never late for more than a day.)
       const pym = prevYm(ym), pdue = `${pym}-${pad(billDom(b, pym))}`, ago = daysFrom(pdue, today);
@@ -667,7 +670,11 @@
       const dates = gap ? dueDays(b, ym + '-01', last) : b.every === 'year' ? (b.due.slice(5, 7) === ym.slice(5) ? [`${ym}-${pad(Math.min(+b.due.slice(8), dim))}`] : []) : [`${ym}-${pad(billDom(b, ym))}`];
       dates.forEach((x, i) => {
         const paid = gap ? x < b.due && x <= today : (ym === cur && b.paid) || (b.every !== 'year' || ym <= cur ? billPaid(st, b, ym) : false), days = daysFrom(today, x);
-        out.push({ ...b, due: x, paid, days, late: !paid && days < 0, nth: i + 1, of: dates.length });
+        // A bill you added isn't late for a day before you added it: the months before it don't list it at all, and
+        // the month you added it shows it without the late mark. (It read "Late?" in every month back to last year.)
+        const before = !gap && !paid && b.since && x < b.since;
+        if (before && ym < ymOf(b.since)) return;
+        out.push({ ...b, due: x, paid, days, late: !paid && days < 0 && !before, nth: i + 1, of: dates.length });
       });
     }
     // card payments: the last statement's (paid or not) and the coming one's, when they fall in this month
@@ -1018,10 +1025,13 @@
   // your usual everyday spending from chequing in between. Planned purchases (st.planned) and `extra` ones are added.
   // -> { start, daily, days: [{ date, bal, items }], low: { date, bal }, end }
   const NEED_CUSHION = 100;   // below this the calendar calls the day tight
+  const FAR = 180;            // how far ahead the calendar can look: about six months
   function forecast(st, today, { days = 42, extra = [] } = {}) {
     const own = (st.accounts || []).filter(a => !a.other && !a.csv && !a.disconnected);
     const chq = own.filter(a => a.type === 'Chequing'), chqIds = new Set(chq.map(a => a.id));
-    const start = round2(chq.reduce((s, a) => s + inHome(st, a), 0)), end = addDays(today, days);
+    days = Math.max(1, Math.min(FAR, Math.round(+days) || 42));
+    // every month the calendar reaches (it used to stop after three, so a 90-day calendar could miss its last bills)
+    const start = round2(chq.reduce((s, a) => s + inHome(st, a), 0)), end = addDays(today, days), months = Math.ceil(days / 28) + 1;
     const ev = new Map(), add = (date, n, a, kind, more = {}) => { if (date < today || date > end || !a) return; if (!ev.has(date)) ev.set(date, []); ev.get(date).push({ n, a: round2(a), kind, ...more }); };
     // Pay: the next payday, then the ones after it
     const p = payday(st, today);
@@ -1038,7 +1048,7 @@
       if (b.every === 'year') { add(b.due, b.n, -b.a, 'bill'); continue; }
       if (GAP[b.every]) { for (const d of dueDays(b, b.late ? addDays(b.due, 1) : b.due, end)) add(d, b.n, -b.a, 'bill'); continue; }
       let ym = ymOf(b.late ? b.next || b.due : b.due);
-      for (let i = 0; i < 3; i++, ym = nextYm(ym)) add(`${ym}-${pad(billDom(b, ym))}`, b.n, -b.a, 'bill');
+      for (let i = 0; i < months; i++, ym = nextYm(ym)) add(`${ym}-${pad(billDom(b, ym))}`, b.n, -b.a, 'bill');
     }
     // Your share of house bills a housemate pays, on the day each one comes (you send it to them about then)
     for (const b of houseDue(st, today, addDays(end, 1), upcoming(st, today))) add(b.due, b.n, -b.a, 'bill', { house: true });
@@ -1050,11 +1060,11 @@
       if (c) {
         if (c.left >= 0.5) add(c.late ? today : c.lastDue, name, -c.left, 'card', { late: c.late });
         add(c.nextDue, name, -Math.max(0, c.owe - c.left), 'card', { estimate: true });
-        for (let i = 1; i <= 2; i++) add(c.later(i), name, -monthly, 'card', { estimate: true });
+        for (let i = 1; i < months; i++) add(c.later(i), name, -monthly, 'card', { estimate: true });
       } else {
         const owe = Math.max(0, -inHome(st, a)); if (!owe) continue;
         add(addDays(today, 14), name, -owe, 'card', { guess: true });
-        add(addDays(today, 44), name, -monthly, 'card', { guess: true, estimate: true });
+        for (let d = 44; d <= days; d += 30) add(addDays(today, d), name, -monthly, 'card', { guess: true, estimate: true });
       }
     }
     // Everyday spending straight from chequing (debit, e-Transfers out), on a usual day: the last 8 weeks, bills left out
@@ -1075,11 +1085,19 @@
     return { start, daily, days: out, low, end: bal, tight: low ? low.bal < NEED_CUSHION : false, cushion: NEED_CUSHION, payday: p, noChequing: !chq.length };
   }
   // "Can I afford $300 this Friday?" The calendar with that purchase in, and its lowest point from that day on.
+  // A day past the six weeks stretches the calendar to two weeks after it (it used to answer nothing at all, and the
+  // page and the assistant tool both broke on that). Past about six months is too far to tell: `far` says so, and
+  // the answer is for the last day the calendar reaches.
   function afford(st, today, amount, date, days = 42) {
     amount = round2(Math.abs(+amount || 0)); if (!date || date < today) date = today;
+    const far = daysFrom(today, date) > FAR - 14; if (far) date = addDays(today, FAR - 14);
+    days = Math.max(days, daysFrom(today, date) + 14);
     const before = forecast(st, today, { days }), after = forecast(st, today, { days, extra: [{ n: 'This purchase', a: amount, date }] });
-    const lowAfter = after.days.filter(d => d.date >= date).reduce((m, d) => !m || d.bal < m.bal ? d : m, null);
-    return { amount, date, ok: !!lowAfter && lowAfter.bal >= 0, comfy: !!lowAfter && lowAfter.bal >= NEED_CUSHION, low: lowAfter && { date: lowAfter.date, bal: lowAfter.bal }, lowBefore: before.low, noChequing: before.noChequing };
+    // the lowest point from that day on, with the purchase and without it (the "without" used to be the lowest of the
+    // whole calendar, so a purchase next month was compared with a low from this week)
+    const lowOf = f => { const m = f.days.filter(d => d.date >= date).reduce((m, d) => !m || d.bal < m.bal ? d : m, null); return m && { date: m.date, bal: m.bal }; };
+    const lowAfter = lowOf(after);
+    return { amount, date, ok: !!lowAfter && lowAfter.bal >= 0, comfy: !!lowAfter && lowAfter.bal >= NEED_CUSHION, low: lowAfter && { date: lowAfter.date, bal: lowAfter.bal }, lowBefore: lowOf(before), noChequing: before.noChequing, ...(far ? { far: true } : {}) };
   }
 
   // ---------- money coming back (refunds) ----------

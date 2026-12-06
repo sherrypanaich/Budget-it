@@ -1004,7 +1004,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid, a) {
         const s = h.stateOf(uid), t = h.today(), amt = Math.abs(amountArg(a.amount)), date = laterArg(a.date), r = B.afford(s, t, amt, date);
         if (r.noChequing) return 'There is no chequing account in Budget it yet, so it can’t tell.';
-        return { text: `${$(amt)} on ${date}: ${r.comfy ? 'yes, comfortably' : r.ok ? 'yes, but it gets tight' : 'no, chequing would go below zero'}. Lowest point after it: ${$(r.low.bal)} on ${r.low.date} (without it: ${$(r.lowBefore.bal)} on ${r.lowBefore.date}).`,
+        if (r.far) throw new Error(`date is too far ahead for Budget it to tell: it can look about six months ahead, up to ${r.date}.`);
+        return { text: `${$(amt)} on ${date}: ${r.comfy ? 'yes, comfortably' : r.ok ? 'yes, but it gets tight' : 'no, chequing would go below zero'}. Lowest point from that day on: ${$(r.low.bal)} on ${r.low.date} (without it: ${$(r.lowBefore.bal)} on ${r.lowBefore.date}).`,
           data: { ok: r.ok, comfy: r.comfy, low: r.low, lowBefore: r.lowBefore, currency: B.homeCur(s) } };
       } },
     { name: 'plan_purchase', title: 'Plan a purchase', annotations: { destructiveHint: false },
