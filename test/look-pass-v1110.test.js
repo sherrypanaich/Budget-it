@@ -86,3 +86,7 @@ test('chart scales stay short, and a goal name on Home takes two lines', () => {
   assert.equal((PAGE.match(/\$\{kscale\(v\)\}<\/text>/g) || []).length, 3);
   assert.match(css, /\.hero \.split small:first-child\{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;/);
 });
+
+test('on a laptop the corner Close stays level with the title, where there is no handle above it', () => {
+  assert.match(css, /@media \(min-width:760px\)\{\.sheet \.sheetx\{top:-8px\}\.sheet \.sheetx\.low\{top:12px\}/);
+});

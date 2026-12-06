@@ -455,6 +455,8 @@ h3+.setg{margin-top:4px}
 .sheet .sheetx{position:absolute;top:12px;right:0;z-index:3}
 .sheet>.in>.grab+h3{padding-right:56px;min-height:28px}
 .sheet>.in>.steps+h3{padding-right:56px;min-height:28px}.sheet .sheetx.low{top:30px}
+/* on a laptop a pop-up has no handle above its title, so the Close moves up to stay level with the title */
+@media (min-width:760px){.sheet .sheetx{top:-8px}.sheet .sheetx.low{top:12px}.rev-card>.sheetx{top:10px}}
 .rev-card:has(>.sheetx){position:relative}.rev-card>.sheetx{top:10px;right:10px}.rev-card:has(>.sheetx)>small:first-of-type{padding-right:44px}.rev-card:has(>.sheetx)>small:first-of-type:not(.dots){display:block}
 /* v1.11.0 Accounts: each kind of account shows its total, and the laptop's side column shows what the net worth is made of */
 .sec-n{font:600 13px/16px var(--body);color:var(--ink-muted);white-space:nowrap}
