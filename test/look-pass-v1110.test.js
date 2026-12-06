@@ -62,3 +62,19 @@ test('a pop-up that starts with a charge or with steps still gets its corner Clo
   assert.match(css, /\.rev-card>\.sheetx\{top:10px;right:10px\}/);
   assert.match(PAGE, /<h3>Money in each month<\/h3>/);
 });
+
+test('with amounts hidden, an amount inside a sentence, a pill or a chart scale is swapped for dots', () => {
+  const i = PAGE.indexOf('function maskAmounts(root)'); assert.ok(i > 0);
+  const fn = PAGE.slice(i, PAGE.indexOf('\n}', i) + 2);
+  assert.match(fn, /if \(!PRIVATE \|\| !root\) return;/);
+  // run the function's own pattern over the kinds of text that used to leak
+  const re = new RegExp(fn.match(/const re = \/(.+?)\/g,/)[1], 'g');
+  const mask = t => t.replace(re, () => '$•••');
+  assert.equal(mask('Next: Car loan $232.66 tomorrow'), 'Next: Car loan $••• tomorrow');
+  assert.equal(mask('$2,850 in, $2,739 out'), '$••• in, $••• out');
+  assert.equal(mask('Over by $585'), 'Over by $•••');
+  assert.equal(mask('$16k'), '$•••');
+  assert.equal(mask('−$40.00 left, 64% of the way'), '$••• left, 64% of the way');
+  // every page and every pop-up passes through it
+  assert.match(PAGE, /for \(const x of parts\) if \(x\.childNodes\.length\) el\.append\(x\);\n  \}\n  maskAmounts\(root\);\n\}/);
+});
