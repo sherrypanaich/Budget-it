@@ -15,6 +15,7 @@
 - **Buttons answer the mouse.** On a laptop, a button changes shade when the pointer is over it, so you can tell what a click will hit. Touch screens are unchanged.
 
 ### Fixed
+- **The join page has the app's icon in its browser tab.** It showed a blank page icon.
 - **The sign-in and join pages have the new look.** Since v1.3.0 they showed the old purple page with a very large picture on any screen taller than a small phone. They now match the app and the sign-in pages of Split it and Drive it.
 - **Hidden amounts are all hidden.** With the eye turned off, the big figures were blurred but amounts inside sentences, on pills and on chart scales still showed ("Next: Car loan $232.66 tomorrow", "Over by $585", "Up $4,200 since July"). Each of those now reads "$•••" until you tap the eye again.
 - **A long goal name fits on Home.** On the main card a goal's name takes up to two lines instead of being cut after a few words.
