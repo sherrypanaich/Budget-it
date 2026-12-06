@@ -79,6 +79,9 @@ test('dates, months and amounts the way people say them', async () => {
   await fails('add_cash_purchase', { amount: '12,50', what: 'Bake sale' }, /dot for cents: 12\.50, not 12,50/);
   await fails('add_cash_purchase', { amount: 'twelve', what: 'Bake sale' }, /amount has to be a number/);
   await fails('add_cash_purchase', { amount: -5, what: 'Refund' }, /more than 0/);
+  // a slip of the keys isn't saved as a ten-million-dollar coffee
+  await fails('add_cash_purchase', { amount: 10000000, what: 'Coffee' }, /too big for a cash purchase/);
+  await fails('create_goal', { name: 'Trip', target: 5e12 }, /too big to be right/);
   // text has to be text before a tool runs (a name sent as an object was saved as "[object Object]", and true as "true")
   await fails('add_cash_purchase', { amount: 3, what: { a: 1 } }, /^what has to be text\.$/);
   await fails('add_category', { name: ['Pets'] }, /^name has to be text\.$/);

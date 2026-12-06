@@ -25,6 +25,8 @@
 - **A goal whose month has gone by.** An assistant still read it as "$60.00 a month to finish by" a month that was over. It now says what is left and that the month has passed.
 - **Your share counts right after a split.** When an assistant moved a charge to Split it, divided it there and then asked for your budget, it still got the whole charge for up to ten minutes, because only an open page looked at Split it. The assistant’s answers now look first, so a $60 dinner split three ways reads as your $20 at once.
 - **"False" means no.** A yes or no sent by an assistant as the word "false" counted as yes, so "always: false" still made a rule. The words are now read as meant, anything else is refused, and a list of ids has to be text.
+- **A return day that can't be right.** A last day to return something that fell before the day you bought it, or a warranty ending before the purchase, was saved, and the answer still promised a reminder two days before. Those are now refused, a year like 2062 is caught, and a day that has already passed says so.
+- **A ten-million-dollar coffee.** An assistant that slipped a few zeros into a cash purchase had it saved. A cash purchase of a million dollars or more, or any amount of a billion or more, is now refused with "Check the amount".
 
 ## v1.10.0 · December 6, 2026
 

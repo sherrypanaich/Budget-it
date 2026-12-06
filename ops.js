@@ -500,11 +500,19 @@
       // ---------- return-by and warranty ----------
       'txn.dates'(s, a) {
         const t = find(s, a.id), clear = v => v === null || v === '';
-        if (a.returnBy !== undefined) { if (clear(a.returnBy)) delete t.returnBy; else t.returnBy = isDate(a.returnBy) ? a.returnBy : bad('Pick the last day to return it.'); delete t.returned; }
-        if (a.warranty !== undefined) { if (clear(a.warranty)) delete t.warranty; else t.warranty = isDate(a.warranty) ? a.warranty : bad('Pick the day the warranty ends.'); }
+        // a day before the purchase, or decades away, is a slip (it was saved, and the answer promised a reminder that never came)
+        const now = today(), odd = (v, far) => +v.slice(0, 4) > +now.slice(0, 4) + far && bad(`The year ${v.slice(0, 4)} doesn’t look right. Check the day.`);
+        if (a.returnBy !== undefined && !clear(a.returnBy)) { if (!isDate(a.returnBy)) bad('Pick the last day to return it.'); if (a.returnBy < t.date) bad(`The last day to return it can’t be before the day you bought it (${t.date}).`); odd(a.returnBy, 2); }
+        if (a.warranty !== undefined && !clear(a.warranty)) { if (!isDate(a.warranty)) bad('Pick the day the warranty ends.'); if (a.warranty < t.date) bad(`A warranty can’t end before the day you bought it (${t.date}).`); odd(a.warranty, 30); }
+        if (a.returnBy !== undefined) { if (clear(a.returnBy)) delete t.returnBy; else t.returnBy = a.returnBy; delete t.returned; }
+        if (a.warranty !== undefined) { if (clear(a.warranty)) delete t.warranty; else t.warranty = a.warranty; }
         if (a.returned !== undefined) { if (a.returned) t.returned = today(); else delete t.returned; }
         t.fresh = false;
-        return a.returned ? 'Marked as returned' : t.returnBy && a.returnBy !== undefined ? `Return by ${t.returnBy}. You’ll be reminded ${B.RETURN_WARN} days before.` : 'Saved';
+        if (a.returned) return 'Marked as returned';
+        const said = [];
+        if (t.returnBy && a.returnBy !== undefined) said.push(t.returnBy < now ? `Return by ${t.returnBy}. That day has passed, so there’s no reminder.` : B.daysFrom(now, t.returnBy) <= B.RETURN_WARN ? `Return by ${t.returnBy}. That’s ${t.returnBy === now ? 'today' : B.daysFrom(now, t.returnBy) === 1 ? 'tomorrow' : 'in 2 days'}, so it’s under Needs you now.` : `Return by ${t.returnBy}. You’ll be reminded ${B.RETURN_WARN} days before.`);
+        if (t.warranty && a.warranty !== undefined) said.push(t.warranty < now ? `Warranty until ${t.warranty}, which has passed.` : `Warranty until ${t.warranty}.`);
+        return said.join(' ') || 'Saved';
       },
       // ---------- purchases tapped on the phone ----------
       // A purchase tapped on the phone (the Apple Pay shortcut, through /api/tap). Only the server calls this.

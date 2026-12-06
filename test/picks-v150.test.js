@@ -108,6 +108,20 @@ test('return-by dates show under Needs you two days before, with a readable day'
   assert.equal(B.returnsDue(s, T).length, 0);
 });
 
+test('a return day or warranty that cannot be right is refused, and the answer never promises a reminder that will not come', () => {
+  const s = base(), OPS = opsFor();   // today is T
+  s.txns.push({ id: 'buy', acct: 'visa', date: '2026-11-30', a: -80, m: 'Shoes', c: 'shopping' });
+  assert.throws(() => OPS['txn.dates'](s, { id: 'buy', returnBy: '2026-11-01' }), /can’t be before the day you bought it \(2026-11-30\)/);
+  assert.throws(() => OPS['txn.dates'](s, { id: 'buy', warranty: '2025-11-30' }), /warranty can’t end before the day you bought it/);
+  assert.throws(() => OPS['txn.dates'](s, { id: 'buy', returnBy: '2062-12-20' }), /year 2062 doesn’t look right/);
+  assert.throws(() => OPS['txn.dates'](s, { id: 'buy', warranty: '2090-11-30' }), /year 2090 doesn’t look right/);
+  assert.equal(s.txns.find(t => t.id === 'buy').returnBy, undefined, 'nothing was saved');
+  assert.match(OPS['txn.dates'](s, { id: 'buy', returnBy: '2026-12-01' }), /That day has passed, so there’s no reminder/);
+  assert.match(OPS['txn.dates'](s, { id: 'buy', returnBy: T }), /That’s today, so it’s under Needs you now/);
+  assert.match(OPS['txn.dates'](s, { id: 'buy', returnBy: '2026-12-30', warranty: '2031-11-30' }), /^Return by 2026-12-30\. You’ll be reminded 2 days before\. Warranty until 2031-11-30\.$/);
+  assert.equal(OPS['txn.dates'](s, { id: 'buy', returnBy: '', warranty: '' }), 'Saved');
+});
+
 test('a tap and the bank’s copy: matched on amount, card, a few days and the name', () => {
   const s = base();
   s.txns.push({ id: 'tap', acct: 'visa', date: T, a: -6.75, m: 'Starbucks', c: 'coffee', manual: true, tap: { at: 1, acct: 'visa' } });

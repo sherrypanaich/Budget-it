@@ -377,6 +377,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   const amountArg = (v, name = 'amount') => {
     const n = typeof v === 'number' ? v : /^\s*-?\s*\$?\s*(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?\s*$/.test(String(v ?? '')) && /\d/.test(String(v)) ? +String(v).replace(/[$,\s]/g, '') : NaN;
     if (!isFinite(n)) throw new Error(/,\d{1,2}\s*$/.test(String(v)) ? `${name} has to be a number with a dot for cents: 12.50, not 12,50.` : `${name} has to be a number, like 12.50.`);
+    // a billion or more isn't money in a home budget: a slip of the keys, or a number that isn't an amount at all
+    if (Math.abs(n) >= 1e9) throw new Error(`${name} is too big to be right. Check the number.`);
     return n;
   };
   const shiftDay = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
@@ -513,6 +515,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid, a) {
         const c = a.category ? findCat(a.category) : null; if (a.category && !c) throw new Error('Unknown category. ' + catList());
         const amount = amountArg(a.amount), date = dayArg(a.date); if (!(amount > 0)) throw new Error('amount has to be more than 0.');
+        if (amount >= 1e6) throw new Error(`${$(amount)} is too big for a cash purchase. Check the amount.`);
         if (!String(a.what ?? '').trim()) throw new Error('Say where or what it was, in what.');
         h.applyOp(uid, 'txn.add', { amount, m: a.what, c, date, note: a.note, via: 'assistant' });
         const s = h.stateOf(uid), t = h.today(), added = s.txns[s.txns.length - 1], st = B.budgetStatus(s, B.ymOf(t), t).find(b => b.cat === added.c);
