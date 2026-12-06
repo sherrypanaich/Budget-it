@@ -101,3 +101,10 @@ test('a short window keeps every tab in reach: the side bar tightens, drops the 
 test('a line of dotted details starts level with the text around it, even where the line sets its own spacing', () => {
   assert.match(css, /\.dots\.dots\{display:flex;flex-wrap:wrap;margin-left:-\.9em!important;clip-path:inset\(0 0 0 \.9em\)\}/);
 });
+
+test('with a mouse a button answers when the pointer is over it, and only where there is a mouse', () => {
+  const hov = css.slice(css.indexOf('@media (hover:hover){'));
+  assert.ok(hov.includes(".btn:not(.primary):not(.danger):not(:disabled):hover{background:var(--surface-200)}"));
+  assert.ok(hov.includes(".btn.primary:not(:disabled):hover{filter:brightness(1.08)}"));
+  assert.ok(hov.includes(".btn.danger:not(:disabled):hover{background:var(--alert-soft)}"));
+});

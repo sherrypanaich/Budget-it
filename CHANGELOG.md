@@ -12,6 +12,7 @@
 - **A charge's pop-up has its Close too.** The pop-up for one charge and the "Is this right?" check start with the charge, not a title, so they had no Close in the corner. They do now, the same as every other pop-up.
 - **Assistants live in Settings.** The block about connecting Claude, Muse or ChatGPT left the Accounts page. It is in Settings, under Your other apps and assistants, with the list of what an assistant can do.
 - **Every page starts the same way on a laptop.** On Home, Budgets, Plans and Activity the heading runs across the page, with the month at the right edge, and the two columns start level.
+- **Buttons answer the mouse.** On a laptop, a button changes shade when the pointer is over it, so you can tell what a click will hit. Touch screens are unchanged.
 
 ### Fixed
 - **The sign-in and join pages have the new look.** Since v1.3.0 they showed the old purple page with a very large picture on any screen taller than a small phone. They now match the app and the sign-in pages of Split it and Drive it.
