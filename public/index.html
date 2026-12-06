@@ -444,6 +444,14 @@ h3+.setg{margin-top:4px}
 .lookseg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border-radius:16px;background:var(--surface-200);box-shadow:inset 0 0 0 1px var(--line-strong)}
 .lookseg button{min-height:44px;border:0;border-radius:12px;background:none;color:var(--ink-muted);font:600 15px/20px var(--body);cursor:pointer}
 .lookseg button[aria-pressed="true"]{background:var(--glow-soft);color:var(--glow-ink)}
+/* v1.11.0: on a small phone a budget's name wraps instead of ending in "…" ("Home & bills"); the amount keeps its own line height */
+.bud .h b{white-space:normal;overflow:visible;overflow-wrap:anywhere;min-width:0}
+.bud .h .amt,.bud .h .pill{flex:none;white-space:nowrap}
+/* v1.11.0: pop-ups end like the other apps: the way out (Cancel, Done, Later) on the left, the main button on the right, and a round Close at the top */
+.sheet .btns>.btn.primary:first-child:not(:only-child){order:2}
+.sheet>.in{position:relative}
+.sheet .sheetx{position:absolute;top:12px;right:0;z-index:3}
+.sheet>.in>.grab+h3{padding-right:56px;min-height:28px}
 </style>
 <script>/* feels like an app: no pinch zoom on iPhone (Safari ignores user-scalable=no) */document.addEventListener("gesturestart",function(e){e.preventDefault()},{passive:false});</script>
 </head>
@@ -904,7 +912,7 @@ function home() {
     const debtH = debts.slice(0, 2).map(d => `<button class="row" type="button" data-acct="${esc(d.id)}">${ticK('target', '--c7')}<span class="rt"><b>${esc(d.name)}: debt-free ${(ym => monName(ym, 1) + ' ' + ym.slice(0, 4))(Array.from({ length: d.months }).reduce(y => B.nextYm(y), CUR))}</b><small style="white-space:normal">${money(d.owe, { round: true })} left at ${d.apr}% · ${money(d.pay, { round: true })} a month · ${money(d.interest, { round: true })} interest to go</small></span>${chev}</button>`).join('');
     rows = mv + debtH + rows;
     return rows ? sec('Save more') + `<div class="card savemore">${rows}</div>` : ''; })();
-  if (WIDE()) return cols(head + hero + quick + upH + needsH + recentH + foot, saveH + tiles);
+  if (WIDE()) return head + cols(hero + quick + upH + needsH + recentH + foot, saveH + tiles, true);   // the heading runs across both columns, so Settings sits at the page's right edge as in Split it and Drive it
   return head + hero + quick + upH + saveH + needsH + tiles + recentH + foot;
 }
 
@@ -1213,6 +1221,8 @@ function sheet(html, onMount) {
   if (!L.innerHTML) { lastFocus = document.activeElement; if (LAPTOP) history.pushState({ bi: 'sheet' }, ''); }
   L.innerHTML = `<div class="scrim" data-close></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetT"><div class="in"><div class="grab"></div>${html}</div></div>`;
   const h = L.querySelector('.sheet h3'); if (h) h.id = 'sheetT'; else L.querySelector('.sheet').setAttribute('aria-label', 'Budget it');
+  // a pop-up that starts with its name gets the same round Close at the top right as in Split it and Drive it
+  const first = L.querySelector('.sheet>.in>.grab+h3'); if (first) first.insertAdjacentHTML('afterend', `<button class="icon-btn sheetx" type="button" data-close aria-label="Close">${svg('x')}</button>`);
   const f = L.querySelector('.sheet input:not([type=checkbox]):not([type=file]),.sheet button:not([data-close])'); if (f) f.focus({ preventScroll: true });
   onMount && onMount(L.querySelector('.sheet'));
   dotify(L);
