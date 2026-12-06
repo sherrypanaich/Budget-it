@@ -22,6 +22,7 @@
 - **An assistant's retry doesn't add a bill twice.** When an assistant sent the same bill or planned purchase again within two minutes (it does that when an answer is slow), both were saved, held back twice in safe to spend and drawn twice on the money calendar. The second one is now answered with "Already added a moment ago", as cash purchases and goals already were.
 - **A pending charge keeps what you did to it when it posts.** Some banks post a charge under a new number without saying which pending charge it was. Budget it then threw the pending one away, with the category, note or split you gave it, and the posted one came in as new to check again. When the account, the amount and the name match and it posts within a week, it is now the same charge carried on.
 - **Your year in January.** In the first days of a new year, an assistant asking for the year review got "No spending yet" and stopped there. The answer now adds that last year is there to ask for.
+- **A goal whose month has gone by.** An assistant still read it as "$60.00 a month to finish by" a month that was over. It now says what is left and that the month has passed.
 
 ## v1.10.0 · December 6, 2026
 

@@ -102,6 +102,11 @@ test('dates, months and amounts the way people say them', async () => {
   assert.match(await ok('year_review', { year: 'last year' }), /No spending in \d{4}/);
   assert.doesNotMatch(await ok('year_review', { year: 'last year' }), /ask for/, 'the hint about last year is only for a question with no year');
   await fails('year_review', { year: 'twenty' }, /year has to be like/);
+  // a goal whose month went by: what is left and that the month has passed, not "a month to finish by" a month that is over
+  const past = String(new Date().getFullYear() - 1) + '-01';
+  assert.equal((await sherry.op('goal.add', { n: 'Old trip', target: 500, by: past })).status, 200);
+  assert.match(await ok('list_goals'), new RegExp('"?Old trip"?: \\$0\\.00 of \\$500\\.00, \\$500\\.00 to go, and its month \\(' + past + '\\) has passed'));
+  assert.doesNotMatch(await ok('list_goals'), new RegExp('finish by ' + past));
   assert.match(await ok('month_report', { month: '2020-01' }), /No transactions in 2020-01 in Budget it/);
   // goals and budgets
   await fails('create_goal', { name: 'Car', target: 8000, by: 'next summer' }, /by has to be a month/);

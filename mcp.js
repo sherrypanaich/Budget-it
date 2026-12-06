@@ -496,7 +496,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today();
         if (!s.goals.length) return 'No savings goals yet.';
-        return s.goals.map(g => { const sv = B.goalSaved(s, g); return `${said(g.n)}: ${$(sv)} of ${$(g.target)}${g.acct ? ' (follows an account balance)' : g.debt ? ' paid off (a goal to pay off a loan or card; it follows what is owed)' : ''}${sv >= g.target ? ' (done)' : `, ${$(B.goalMonthly(g, t, s))} a month to finish by ${g.by}`}`; }).join('\n');
+        return s.goals.map(g => { const sv = B.goalSaved(s, g); return `${said(g.n)}: ${$(sv)} of ${$(g.target)}${g.acct ? ' (follows an account balance)' : g.debt ? ' paid off (a goal to pay off a loan or card; it follows what is owed)' : ''}${sv >= g.target ? ' (done)' : g.by && g.by < B.ymOf(t) ? `, ${$(B.goalMonthly(g, t, s))} to go, and its month (${g.by}) has passed` : `, ${$(B.goalMonthly(g, t, s))} a month to finish by ${g.by}`}`; }).join('\n');
       } },
     { name: 'set_category', title: 'Change a category', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Changes the category of one transaction (ids come from list_transactions). Set always=true to also make a rule so that place always goes in this category, including past transactions. Confirm the change with the user first.',
@@ -542,7 +542,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
           x.after ? `After the month ends and before the next pay (${x.after.pay}), chequing dips to about ${$(x.after.bal)} on ${x.after.date}. That is counted in what is free.` : '',
           `Free to move without going under ${$(x.keep)}: about ${$(x.free)}.`,
           x.debts.length ? 'Debts (highest interest first): ' + x.debts.map(d => `${said(d.name)} ${$(d.owe)} at ${d.apr}%${d.pay ? `, paying ${$(d.pay)} a month${d.months ? ` (debt-free in ${d.months} months)` : ''}` : ', no monthly payment set'}`).join('; ') + '.' : 'No loans in Budget it.',
-          x.goals.length ? 'Goals: ' + x.goals.map(g => `${said(g.name)} ${$(g.saved)} of ${$(g.target)}${g.by ? ' by ' + g.by : ''} (needs ${$(g.monthly)} a month)`).join('; ') + '.' : 'No open goals.'];
+          x.goals.length ? 'Goals: ' + x.goals.map(g => `${said(g.name)} ${$(g.saved)} of ${$(g.target)}${g.by ? ' by ' + g.by : ''} (${g.by && g.by < B.ymOf(t) ? `that month has passed, ${$(g.monthly)} to go` : `needs ${$(g.monthly)} a month`})`).join('; ') + '.' : 'No open goals.'];
         const m = B.saveMove(s, t);
         if (m) lines.push(`Already set and not moved yet: ${$(m.amount)} (${m.parts.map(p => `${said(p.n)} ${$(p.amount)}`).join(', ')}).`);
         return { text: lines.filter(Boolean).join('\n'), data: { ...x, currency: B.homeCur(s), pending: m || null } };
