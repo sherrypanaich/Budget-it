@@ -1,5 +1,16 @@
 # What's new in Budget it
 
+## v1.10.0 · December 6, 2026
+
+**Settings that match your other apps.** Small things that make Budget it look and read the same as Split it, Drive it and Home it.
+
+### Improved
+- **Look is one switch.** In Settings, Auto, Day and Night are one switch with three parts, the same as in your other apps, instead of three loose buttons.
+
+### Fixed
+- The small headings in Settings ("Look", "Reminders", "Saving") and the bills summary on Plans were drawn in the wrong lettering and size. They now match the rest of the app.
+- On a laptop, a setting that sits alone in its group (Monthly recap, Before you shop) fills the card instead of leaving an empty half beside it.
+
 ## v1.9.3 · December 5, 2026
 
 **Plain names, nothing cut off.** Stores, bills and accounts read the way you’d say them instead of the way your bank prints them, and nothing on a screen is cut short.
