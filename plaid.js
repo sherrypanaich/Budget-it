@@ -10,9 +10,16 @@
 //                                   address to send people back to: your PUBLIC_URL followed by /plaid/return. It must be
 //                                   https and listed under Allowed redirect URIs in the Plaid dashboard, or Plaid refuses it.
 //   PLAID_WEBHOOK_URL               optional. Where Plaid tells Budget it that a bank has new transactions, so they come in
-//                                   within minutes instead of at the next SYNC_HOURS update. Defaults to PUBLIC_URL followed by
+//                                   when the bank's turn comes instead of the bank being asked with nothing new. Defaults to PUBLIC_URL followed by
 //                                   /plaid/webhook when PUBLIC_URL is https. Set it to off to turn it off. Every message is
 //                                   checked against Plaid's signature before Budget it acts on it.
+//   PLAID_EXTRAS                    keep (the default), on or off. Plaid charges a monthly fee per bank for each of its
+//                                   products, whatever the number of requests. Transactions is the one Budget it needs.
+//                                   Two more are extras with their own fee per bank: the bills Plaid finds (Recurring
+//                                   Transactions) and what investment accounts hold (Investments). keep: banks that
+//                                   already have an extra keep using it, and a newly connected bank gets Transactions
+//                                   only. on: every bank is asked for both. off: no bank is asked for either (a fee that
+//                                   already started at Plaid only ends when that bank is disconnected).
 //   PLAID_URL                       only for tests: a fake Plaid to talk to
 //
 // Access tokens are encrypted (AES-256-GCM) before they're saved. The key is BUDGET_IT_KEY if set,
@@ -21,8 +28,9 @@
 const fs = require('fs');
 const crypto = require('crypto');
 
-module.exports = function makePlaid({ keyFile, mayMake = () => true }) {
+module.exports = function makePlaid({ keyFile, mayMake = () => true, onCall = () => {} }) {
   const env = k => (process.env[k] || '').trim();
+  const EXTRAS = ['on', 'off'].includes(env('PLAID_EXTRAS').toLowerCase()) ? env('PLAID_EXTRAS').toLowerCase() : 'keep';
   const ID = env('PLAID_CLIENT_ID'), SECRET = env('PLAID_SECRET');
   const ENV = (env('PLAID_ENV') || 'sandbox').toLowerCase();
   const URL = env('PLAID_URL') || `https://${ENV === 'production' ? 'production' : 'sandbox'}.plaid.com`;
@@ -83,6 +91,7 @@ module.exports = function makePlaid({ keyFile, mayMake = () => true }) {
   async function call(endpoint, body) {
     if (!configured) throw Object.assign(new Error('Plaid isn’t set up yet. Add PLAID_CLIENT_ID and PLAID_SECRET to budget-it.env, then restart.'), { code: 'NOT_CONFIGURED' });
     let r;
+    try { onCall(endpoint); } catch {}   // every request to Plaid is counted, so the app can show how many it makes
     try {
       r = await fetch(URL + endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_id: ID, secret: SECRET, ...body }), signal: AbortSignal.timeout(30000) });
     } catch (e) { throw Object.assign(new Error('Couldn’t reach Plaid. Check the laptop’s internet connection.'), { code: 'NETWORK' }); }
@@ -98,7 +107,7 @@ module.exports = function makePlaid({ keyFile, mayMake = () => true }) {
   // A new connection asks for up to two years of history (730 days is Plaid's most); banks send what they have.
   const linkToken = (uid, accessToken) => call('/link/token/create', {
     client_name: 'Budget it', language: 'en', country_codes: COUNTRIES, user: { client_user_id: uid }, ...(redirect ? { redirect_uri: redirect } : {}), ...(webhook ? { webhook } : {}),
-    ...(accessToken ? { access_token: accessToken } : { products: ['transactions'], optional_products: ['investments'], transactions: { days_requested: 730 } })
+    ...(accessToken ? { access_token: accessToken } : { products: ['transactions'], ...(EXTRAS === 'on' ? { optional_products: ['investments'] } : {}), transactions: { days_requested: 730 } })
   }).then(j => j.link_token);
   const exchange = publicToken => call('/item/public_token/exchange', { public_token: publicToken });
   const accounts = accessToken => call('/accounts/get', { access_token: accessToken });
@@ -170,5 +179,5 @@ module.exports = function makePlaid({ keyFile, mayMake = () => true }) {
     const want = Buffer.from(String(claims.request_body_sha256 || ''), 'utf8'), got = Buffer.from(crypto.createHash('sha256').update(rawBody).digest('hex'), 'utf8');
     return want.length === got.length && crypto.timingSafeEqual(want, got);
   }
-  return { configured, env: ENV, redirect, webhook, setWebhook, verifyWebhook, needsLogin, forgetKey, keyProblem, seal, open, linkToken, exchange, accounts, remove, holdings, recurring, sync };
+  return { configured, env: ENV, extras: EXTRAS, redirect, webhook, setWebhook, verifyWebhook, needsLogin, forgetKey, keyProblem, seal, open, linkToken, exchange, accounts, remove, holdings, recurring, sync };
 };

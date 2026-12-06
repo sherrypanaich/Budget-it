@@ -117,7 +117,7 @@ test('after a restart, banks that missed their turn are updated right away, and 
   await wait(700); await stop();
   const file = path.join(DATA, 'db.json'), db = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(db.items['item-one'].cursor, 'c3');
-  db.items['item-one'].syncedAt = Date.now() - 7 * 3600e3;   // the app was off for its last turn
+  db.items['item-one'].syncedAt = db.items['item-one'].triedAt = Date.now() - 25 * 3600e3;   // the app was off for its last turn (once a day)
   const s = Object.values(db.people)[0];
   // what 1.3 did: the history that came on the second update was all marked new
   for (const id of ['h1', 'h2', 'h3']) s.txns.find(t => t.plaidId === id).fresh = true;

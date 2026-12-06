@@ -386,8 +386,10 @@
     const cash = round2(own.filter(a => a.type === 'Chequing').reduce((s, a) => s + inHome(st, a), 0));
     // A card with its statement dates counts only what is due before payday; one without them counts all you owe on it
     const cards = round2(own.filter(a => a.type === 'Credit card').reduce((s, a) => { const c = cardCycle(st, a, today); return s - (c ? cardDueBy(c, p.next) : Math.max(0, -inHome(st, a))); }, 0));
-    const due = upcoming(st, today).flatMap(b => GAP[b.every] && !b.late ? dueDays(b, b.due, addDays(p.next, -1)).map(d => ({ ...b, due: d, days: daysFrom(today, d) }))
-        : b.late && b.next && !GAP[b.every] ? [{ ...b, late: false, paid: false, due: b.next, days: daysFrom(today, b.next) }] : [b])
+    // A bill that is late right now is still due again: a weekly or every-2-weeks one on its next days after the one
+    // that was missed, a monthly one next month.
+    const due = upcoming(st, today).flatMap(b => GAP[b.every] ? dueDays(b, b.late ? addDays(b.due, 1) : b.due, addDays(p.next, -1)).map(d => ({ ...b, late: false, due: d, days: daysFrom(today, d) }))
+        : b.late && b.next ? [{ ...b, late: false, paid: false, due: b.next, days: daysFrom(today, b.next) }] : [b])
       .filter(b => !b.late && b.due >= today && b.due < p.next && !(b.paid && !GAP[b.every] && ymOf(b.due) === ymOf(today)));
     due.push(...houseDue(st, today, p.next, due));   // your share of house bills a housemate pays (Split it)
     const billsTotal = round2(due.reduce((s, b) => s + b.a, 0));
@@ -900,7 +902,7 @@
   const domOnOrAfter = (from, dom) => { let ym = ymOf(from); for (;;) { const d = onDom(ym, dom); if (d >= from) return d; ym = nextYm(ym); } };
   const domBefore = (before, dom) => { let ym = ymOf(before); for (;;) { const d = onDom(ym, dom); if (d < before) return d; ym = prevYm(ym); } };
   const okDay = v => { const n = Math.round(+v); return n >= 1 && n <= 31 ? n : null; };
-  const CARD_GRACE = 21;
+  const CARD_GRACE = 21, CARD_MIN_GRACE = 14;
 
   // ---------- card statement dates ----------
   // You type two days of the month for a card: when its statement closes and when the payment is due. With only the
@@ -910,7 +912,9 @@
   // With only the statement day, the payment is due 21 days after the statement (the least a Canadian card gives).
   function cardCycle(st, a, today) {
     const due = okDay(a.dueDay), close = okDay(a.closeDay); if ((!due && !close) || a.type !== 'Credit card') return null;
-    const dueOf = c => due ? domOnOrAfter(addDays(c, 1), due) : addDays(c, CARD_GRACE);
+    // The payment is due on the first due day at least two weeks after the statement closes: a card that closes on
+    // the 20th with payments due on the 25th is due on the 25th of the month after, not five days later.
+    const dueOf = c => due ? domOnOrAfter(addDays(c, CARD_MIN_GRACE), due) : addDays(c, CARD_GRACE);
     const lastClose = close ? domBefore(today, close) : addDays(domBefore(addDays(today, 21), due), -21);
     const nextClose = close ? domOnOrAfter(today, close) : addDays(domOnOrAfter(addDays(today, 21), due), -21);
     const owe = round2(Math.max(0, -inHome(st, a)));
@@ -960,10 +964,12 @@
     for (const b of upcoming(st, today)) {
       billKeys.add(b.mine ? norm(b.n) : b.key);
       if (b.acct && (cardIds.has(b.acct) || (!chqIds.has(b.acct) && own.some(a => a.id === b.acct)))) continue;
-      if (b.late) { add(today, b.n, -b.a, 'bill', { late: true }); continue; }
+      // A late one is paid today, and it still comes again after that: the payments after the missed one stay on the
+      // calendar (they used to drop off it for as long as the bill was late).
+      if (b.late) add(today, b.n, -b.a, 'bill', { late: true });
       if (b.every === 'year') { add(b.due, b.n, -b.a, 'bill'); continue; }
-      if (GAP[b.every]) { for (const d of dueDays(b, b.due, end)) add(d, b.n, -b.a, 'bill'); continue; }
-      let ym = ymOf(b.due);
+      if (GAP[b.every]) { for (const d of dueDays(b, b.late ? addDays(b.due, 1) : b.due, end)) add(d, b.n, -b.a, 'bill'); continue; }
+      let ym = ymOf(b.late ? b.next || b.due : b.due);
       for (let i = 0; i < 3; i++, ym = nextYm(ym)) add(`${ym}-${pad(billDom(b, ym))}`, b.n, -b.a, 'bill');
     }
     // Your share of house bills a housemate pays, on the day each one comes (you send it to them about then)
