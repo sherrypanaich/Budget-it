@@ -10,11 +10,13 @@
 ### Improved
 - **Pop-ups end the same way in every app.** Each pop-up has a Close in its top corner, and its main button (Save, Add) is on the right with Cancel on the left, the same as Split it and Drive it.
 - **Assistants live in Settings.** The block about connecting Claude, Muse or ChatGPT left the Accounts page. It is in Settings, under Your other apps and assistants, with the list of what an assistant can do.
-- **Home on a laptop.** The greeting runs across the page and the two columns start level, with the main card leading the left one.
+- **Every page starts the same way on a laptop.** On Home, Budgets, Plans and Activity the heading runs across the page, with the month at the right edge, and the two columns start level.
 
 ### Fixed
 - **The sign-in and join pages have the new look.** Since v1.3.0 they showed the old purple page with a very large picture on any screen taller than a small phone. They now match the app and the sign-in pages of Split it and Drive it.
 - **A long budget name wraps.** On a small phone a long name was cut off beside its amount.
+- **Pay that is due today reads right.** When your pay is due today and has not landed yet, Home and Safe to spend say so, instead of "for the 0 days until your next pay".
+- **The subscriptions tile on Year** says how many there are, what they cost and "a year" on three clean lines. The word Subscriptions used to break in two.
 
 ## v1.10.0 · December 6, 2026
 

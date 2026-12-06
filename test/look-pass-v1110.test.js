@@ -19,6 +19,22 @@ test('on a laptop Home\'s heading runs across both columns and the two columns s
   assert.match(PAGE, /if \(WIDE\(\)\) return head \+ cols\(hero \+ quick \+ upH \+ needsH \+ recentH \+ foot, saveH \+ tiles, true\);/);
 });
 
+test('Budgets, Plans and Activity run their heading across the page too', () => {
+  assert.match(PAGE, /return WIDE\(\) \? head \+ cols\(mainH, statsH, true\) : head \+ statsH \+ mainH;/);
+  assert.match(PAGE, /<header class="top"><h1>Plans<\/h1>\$\{up\.length \? pmPick : ''\}<\/header>` \+ cols\(`/);
+  assert.match(PAGE, /return head \+ cols\(`<section class="hero\$\{cur && T\.left < 0/);
+});
+
+test('pay that is due today is said in words, never as "0 days"', () => {
+  assert.match(PAGE, /x\.payday\.days > 0 \? `About <b>/);
+  assert.match(PAGE, /'Your pay is due today\.'/);
+  assert.match(PAGE, /safe\.payday\.days === 0 \? 'Payday is today'/);
+});
+
+test('the Year tile for subscriptions has no word broken in two', () => {
+  assert.doesNotMatch(PAGE, /Subscrip&shy;tions/);
+});
+
 test('a long budget name wraps instead of being cut off', () => {
   assert.match(css, /\.bud \.h b\{white-space:normal/);
 });
