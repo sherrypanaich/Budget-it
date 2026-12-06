@@ -451,6 +451,12 @@ async function syncOnce(itemId, opts = {}) {
     if (drop.size) {
       s.txns = s.txns.filter(t => !drop.has(t.id) && !drop.has(t.splitOf));
       for (const t of s.txns) if (t.pair && drop.has(t.pair)) { delete t.pair; if (!t.set) t.c = B.pickCat(s, t.m, t.a > 0 ? 'income' : null); }
+      // Money back that was ticked off against a credit the bank then took away is waiting again (it stayed ticked for
+      // good, and the real credit that posted later was never matched). A credit whose charge went is a plain credit.
+      for (const t of s.txns) {
+        if (t.refund && t.refund.got && drop.has(t.refund.got)) { delete t.refund.got; delete t.refund.on; delete t.refund.amt; }
+        if (t.refundOf && drop.has(t.refundOf)) { delete t.refundOf; if (!t.set) t.c = B.pickCat(s, t.m, t.a > 0 ? 'income' : null); }
+      }
     }
     // Undo holds copies of the budget from before this: going back to one would lose what the bank just sent for good
     if (r.added.length || r.modified.length || drop.size) undo.delete(it.uid);
@@ -471,7 +477,7 @@ async function syncOnce(itemId, opts = {}) {
     if (added) s.seenNew = 0;
     saveDb();
     if (added) B.matchTransfers(s);
-    if (added) B.matchRefunds(s);   // money coming back that just arrived
+    if (added || drop.size) B.matchRefunds(s);   // money coming back that just arrived
     saveDb();
     // The update itself worked: a notification that can't be sent is no reason to show the bank as broken
     try { await nudge(it.uid, before); await headsUp(it.uid); } catch (e) { console.error(`Notifications after a bank update (${it.inst}):`, e.message); }
