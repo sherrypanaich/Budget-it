@@ -227,7 +227,9 @@ function applyOp(uid, op, args = {}, inside) {
   const fn = Object.hasOwn(OPS, op) && OPS[op]; if (!fn) bad('Unknown change: ' + op);
   const s = stateOf(uid);
   const before = JSON.stringify(s), status = B.budgetStatus(s, B.ymOf(today()), today());
+  const waited = (op === 'txn.delete' || op === 'account.delete') && db.splitit?.[uid] ? s.txns.filter(t => t.inbox && !t.other).map(t => [t.id, t.inbox]) : [];
   let msg = fn(s, args);
+  if (waited.length) { const ids = new Set(s.txns.map(t => t.id)); forgetInSplitIt(uid, waited.filter(([id]) => !ids.has(id)).map(([, ref]) => ref)); }
   if (op === 'account.share') {   // only people who are really here, never yourself; and say who can see it now
     const x = s.accounts.find(y => y.id === args.id); x.shared = sharedWith(x, uid);
     msg = x.shared.length ? 'Shared with ' + x.shared.map(nameFor).join(', ') : 'Only you can see it now';
@@ -449,6 +451,7 @@ async function syncOnce(itemId, opts = {}) {
     // transfer they matched stops being one, and gets a category again if the person didn't pick one.
     const removed = new Set(r.removed.map(x => x.transaction_id)), drop = new Set(s.txns.filter(t => t.plaidId && removed.has(t.plaidId)).map(t => t.id));
     if (drop.size) {
+      forgetInSplitIt(it.uid, s.txns.filter(t => drop.has(t.id) && t.inbox && !t.other).map(t => t.inbox));
       s.txns = s.txns.filter(t => !drop.has(t.id) && !drop.has(t.splitOf));
       for (const t of s.txns) if (t.pair && drop.has(t.pair)) { delete t.pair; if (!t.set) t.c = B.pickCat(s, t.m, t.a > 0 ? 'income' : null); }
       // Money back that was ticked off against a credit the bank then took away is waiting again (it stayed ticked for
@@ -672,6 +675,14 @@ async function moveToSplitIt(uid, id) {
   undo.delete(uid);   // it waits in Split it now: an Undo here would only forget that, and leave it there
   changed([uid]);
   return { msg: `Moved to Split it. Divide it there under To split, and only your share will count here` };
+}
+// A charge that waited in Split it and is gone here (the bank took a pending one back, or a cash purchase was deleted)
+// comes off the To split list there too. It used to stay there as a charge nobody could find here: dividing it
+// changed nothing in this budget. Never holds up or fails what called it.
+let forgetting = Promise.resolve();
+function forgetInSplitIt(uid, refs) {
+  if (!refs.length || !db.splitit?.[uid]) return forgetting;
+  return forgetting = forgetting.then(async () => { for (const ref of refs.slice(0, 50)) await splitItCall(uid, 'dismiss_inbox_item', { item: ref }).catch(() => {}); });
 }
 // What happened to charges waiting in Split it: once split, only my share counts; once removed there, it's mine again
 const SPLIT_RECHECK = 100;   // how many already-divided charges are looked at again

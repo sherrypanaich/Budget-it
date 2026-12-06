@@ -28,6 +28,7 @@
 - **A return day that can't be right.** A last day to return something that fell before the day you bought it, or a warranty ending before the purchase, was saved, and the answer still promised a reminder two days before. Those are now refused, a year like 2062 is caught, and a day that has already passed says so.
 - **A ten-million-dollar coffee.** An assistant that slipped a few zeros into a cash purchase had it saved. A cash purchase of a million dollars or more, or any amount of a billion or more, is now refused with "Check the amount".
 - **Money back that didn't come after all.** When your bank showed a refund as pending and then took it away, the purchase stayed ticked off as "money back received", and the real refund that posted days later was never matched to it. The purchase now waits again, and the real refund ticks it off.
+- **A charge that is gone leaves Split it too.** A pending charge your bank took back, or a cash purchase you deleted, stayed in Split it's To split list if you had moved it there. Dividing it there then changed nothing in your budget. It now comes off that list (this needs Split it v2.9.1 too).
 
 ## v1.10.0 · December 6, 2026
 

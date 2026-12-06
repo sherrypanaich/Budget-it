@@ -22,6 +22,7 @@ const fakeSplit = http.createServer((req, res) => {
     if (req.headers.authorization !== 'Bearer ' + SPLIT_KEY) { res.writeHead(401); return res.end('{}'); }
     if (name === 'list_groups') return reply('"House": you, Mo', { groups: [{ name: 'House' }] });
     if (name === 'inbox_add') { const dup = inbox.has(a.ref); if (!dup) inbox.set(a.ref, { ref: a.ref, state: 'waiting', amount: a.amount }); return reply(`Added ${a.title} to To split.`, { id: 'in_' + a.ref, ref: a.ref, duplicate: dup }); }
+    if (name === 'dismiss_inbox_item') { const x = inbox.get(a.item); if (x) x.state = 'removed'; return reply(x ? 'Kept as yours.' : 'No charge like that.', {}); }
     if (name === 'inbox_status') return reply('ok', { items: (a.refs || []).map(r => inbox.get(r)).filter(Boolean) });
     reply('unknown', {});
   });
@@ -157,4 +158,16 @@ test('an assistant that divides a charge in Split it reads the new numbers here 
   assert.match(after, amount(mine / 100), after);
   const now = (await me.state()).txns.find(x => x.id === t.id);
   assert.equal(Math.round(-now.a * 100), mine); assert.equal(now.inbox, undefined);
+});
+
+test('a cash purchase deleted here while it waits in Split it comes off the To split list there', async () => {
+  // It stayed in To split as a charge nobody could find here: dividing it there changed nothing in this budget.
+  assert.match((await tool('add_cash_purchase', { amount: 44, what: 'Garage sale lamp', category: 'shopping' })).text, /Added/);
+  const t = (await me.state()).txns.find(x => x.m === 'Garage sale lamp');
+  assert.match((await tool('move_to_split_it', { id: t.id })).text, /Moved to Split it/);
+  assert.equal(inbox.get(t.id).state, 'waiting');
+  assert.ok(!(await tool('delete_cash_purchase', { id: t.id })).error);
+  for (let i = 0; i < 40 && inbox.get(t.id).state !== 'removed'; i++) await new Promise(r => setTimeout(r, 50));
+  assert.equal(inbox.get(t.id).state, 'removed');
+  assert.ok(calls.includes('dismiss_inbox_item'));
 });
