@@ -332,6 +332,9 @@ const HOLD_EVERY = 20 * HOUR, BILLS_EVERY = 7 * DAY;   // holdings once a day at
 
 async function syncOnce(itemId, opts = {}) {
   const it = db.items[itemId]; if (!it) return { added: 0 };
+  // An update that waited its turn behind another one of the same bank (Plaid's message and the regular look can
+  // arrive together) is dropped when that one already brought the bank up to date.
+  if (opts.ifDue && !(isDue(it) || (isYoung(it) && it.news))) return { added: 0 };
   const s = stateOf(it.uid), news = it.news, started = Date.now();
   it.triedAt = started;
   // the key to the bank connections doesn't open this one (secret.key replaced): say so on the bank, don't stop the rest
@@ -468,12 +471,12 @@ async function syncOnce(itemId, opts = {}) {
 // same bank close together become one update.
 const hookTimers = new Map();
 const HOOK_WAIT = Math.max(0, +process.env.PLAID_HOOK_WAIT_MS || 60e3);   // only the tests change it
-function syncSoon(itemId, ms = HOOK_WAIT) {
+function syncSoon(itemId, ms = HOOK_WAIT, opts) {
   if (hookTimers.has(itemId)) return;
   const t = setTimeout(() => {
     hookTimers.delete(itemId);
     const it = db.items[itemId]; if (!it) return;
-    syncItem(itemId).then(() => changed(householdOf(it.uid))).catch(e => { console.error(`Bank sync (${it.inst}):`, e.message); changed([it.uid]); });
+    syncItem(itemId, opts).then(() => changed(householdOf(it.uid))).catch(e => { console.error(`Bank sync (${it.inst}):`, e.message); changed([it.uid]); });
   }, ms);
   t.unref?.(); hookTimers.set(itemId, t);
 }
@@ -497,7 +500,7 @@ function plaidHook(msg) {
     if (type === 'HOLDINGS') it.holdNews = true;
     if (code === 'RECURRING_TRANSACTIONS_UPDATE') it.billsNews = true;
     saveDb();
-    if (isYoung(it) || isDue(it)) syncSoon(itemId);
+    if (isYoung(it) || isDue(it)) syncSoon(itemId, HOOK_WAIT, { ifDue: true });
     return;
   }
   saveDb();
@@ -541,7 +544,7 @@ async function syncOverdue() {
     const due = Object.entries(db.items).filter(([, it]) => isDue(it));
     for (const [id, it] of due) {
       if (db.items[id] !== it) continue;
-      try { await syncItem(id); changed(householdOf(it.uid)); } catch (e) { console.error(`Bank sync (${it.inst}):`, e.message); changed([it.uid]); }
+      try { await syncItem(id, { ifDue: true }); changed(householdOf(it.uid)); } catch (e) { console.error(`Bank sync (${it.inst}):`, e.message); changed([it.uid]); }
     }
     if (callsDirty) { callsDirty = false; saveDb(); }
     return due.length;
