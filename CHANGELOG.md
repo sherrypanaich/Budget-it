@@ -13,6 +13,7 @@
 - **Assistants live in Settings.** The block about connecting Claude, Muse or ChatGPT left the Accounts page. It is in Settings, under Your other apps and assistants, with the list of what an assistant can do.
 - **Every page starts the same way on a laptop.** On Home, Budgets, Plans and Activity the heading runs across the page, with the month at the right edge, and the two columns start level.
 - **Buttons answer the mouse.** On a laptop, a button changes shade when the pointer is over it, so you can tell what a click will hit. Touch screens are unchanged.
+- **Even gaps on Home and Trends.** The card under the quick-add box and the year button under the Trends card sat a touch closer than everything else on the page. They use the same gap now.
 
 ### Fixed
 - **The join page has the app's icon in its browser tab.** It showed a blank page icon.

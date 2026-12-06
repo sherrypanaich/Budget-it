@@ -116,3 +116,8 @@ test('the join page carries the same tab icon as the sign-in page', () => {
   assert.ok(icons(login).length > 0);
   assert.equal(icons(join), icons(login));
 });
+
+test('the card under the quick-add box and the year button on Trends keep the page\'s usual 16px gap', () => {
+  assert.match(PAGE, /<div class="card" style="margin-top:16px"><button class="needs" type="button" data-go="plans">/);
+  assert.match(PAGE, /data-sub="year" style="margin-top:16px"/);
+});
