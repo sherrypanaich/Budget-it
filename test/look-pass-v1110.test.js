@@ -90,3 +90,10 @@ test('chart scales stay short, and a goal name on Home takes two lines', () => {
 test('on a laptop the corner Close stays level with the title, where there is no handle above it', () => {
   assert.match(css, /@media \(min-width:760px\)\{\.sheet \.sheetx\{top:-8px\}\.sheet \.sheetx\.low\{top:12px\}/);
 });
+
+test('a short window keeps every tab in reach: the side bar tightens, drops the logo and scrolls as a last resort', () => {
+  const short = css.slice(css.indexOf('@media (min-width:760px) and (max-height:560px){'));
+  assert.ok(short.includes("nav.tabs .in .tab{flex:0 1 64px;min-height:40px;padding-block:2px}"));
+  assert.ok(short.includes('{overflow-y:auto;scrollbar-width:none}'));
+  assert.ok(short.includes("@media (min-width:760px) and (max-height:480px){nav.tabs .in .brand{display:none}"));
+});

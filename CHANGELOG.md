@@ -22,6 +22,7 @@
 - **Pay that is due today reads right.** When your pay is due today and has not landed yet, Home and Safe to spend say so, instead of "for the 0 days until your next pay".
 - **"Can I afford it?" answers for a day far ahead.** Picking a day more than six weeks away used to show nothing. It now says the day is too far ahead to tell, and the day picker stops at about five and a half months.
 - **The subscriptions tile on Year** says how many there are, what they cost and "a year" on three clean lines. The word Subscriptions used to break in two.
+- **A short window keeps every tab.** With the phone on its side, or a laptop window that is short or zoomed in, the side bar ran off the bottom and Activity, Accounts and Settings could not be reached. The bar now tightens to fit, and scrolls if it still cannot.
 
 ## v1.10.0 · December 6, 2026
 
