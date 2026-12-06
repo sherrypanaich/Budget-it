@@ -58,11 +58,15 @@ test('the everyday words use curly apostrophes and quotes', () => {
   assert.doesNotMatch(between('<input id="qa" placeholder="', '"'), /'/);
 });
 
-test('the Accounts page names the same assistants as Settings and links to setting one up', () => {
-  const side = between('const side = `${worthChart(nw)}', '</div>\n');
-  assert.match(side, /Ask Claude, Muse or ChatGPT/);
-  assert.match(side, /data-act="assistants">Set up</);
+test('assistants are set up in Settings only: the Accounts page is about accounts', () => {
+  const acc = between('function accounts(', '\n}\n');
+  assert.doesNotMatch(acc, /Ask Claude, Muse or ChatGPT|data-act="assistants"/);
   assert.match(PAGE, /Connect Claude, Muse or ChatGPT to your budget/);
+  // the list of what an assistant can do moved with it
+  assert.match(between('async function assistantsSheet(', '\n}\n'), /What it can do/);
+  // each kind of account shows its total, and the laptop's side column what the net worth is made of
+  assert.match(acc, /sec-n num/);
+  assert.match(acc, /What makes it up/);
 });
 
 test('a bank that needs you says so in full on the Accounts page', () => {
