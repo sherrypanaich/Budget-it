@@ -774,7 +774,7 @@ async function nudge(uid, before) {
     if (!lvl || s.nudged[key]) continue;
     s.nudged[key] = Date.now(); saveDb();
     await notify(uid, { title: lvl === 'over' ? `${b.name} is over budget` : `${b.name} is at ${Math.round(b.spent / b.limit * 100)}%`,
-      body: lvl === 'over' ? `$${(-b.left).toFixed(2)} over this month.` : `$${b.left.toFixed(2)} left for the rest of the month.`, tag: 'budget-' + b.cat });
+      body: lvl === 'over' ? `${B.dollars(-b.left)} over this month.` : `${B.dollars(b.left)} left for the rest of the month.`, tag: 'budget-' + b.cat });
   }
   for (const k of Object.keys(s.nudged)) if (!k.startsWith(ym)) delete s.nudged[k];
 }
@@ -814,7 +814,7 @@ async function billReminders() {
       const due = B.billNudges(s, t);
       const one = due[0], same = due.every(x => x.days === one.days);
       if (due.length) await notify(uid, { title: due.length === 1 ? `${one.b.n} is due ${when(one.b, one.days)}` : same ? `${due.length} bills due ${when(one.b, one.days)}` : `${due.length} bills coming up`,
-        body: due.map(x => `${x.b.n} $${x.b.a.toFixed(2)}${same ? '' : ' ' + when(x.b, x.days)}`).join(', '), tag: 'bills' });
+        body: due.map(x => `${x.b.n} ${B.dollars(x.b.a)}${same ? '' : ' ' + when(x.b, x.days)}`).join(', '), tag: 'bills' });
     } catch (e) { console.error('Bill reminders:', e.message); }
     try { await moneyReminders(uid, s, t); } catch (e) { console.error('Reminders:', e.message); }
   }
@@ -1367,11 +1367,11 @@ async function moneyReminders(uid, s, t) {
   const ahead = B.remindDays(s), sent = new Set(s.alerted || []), fresh = [];
   const when = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
   for (const c of B.cardCycles(s, t)) if (c.left >= 0.5 && !c.late && (c.payNext.days === ahead || c.payNext.days === 1))
-    fresh.push({ key: `card:${c.id}:${c.lastDue}:${c.payNext.days}`, title: `Pay ${c.name} ${when(c.payNext.days)}`, body: `$${c.left.toFixed(2)} left on the statement, due ${c.lastDue}. Pay it in full to skip the interest.`, tag: 'card-' + c.id });
+    fresh.push({ key: `card:${c.id}:${c.lastDue}:${c.payNext.days}`, title: `Pay ${c.name} ${when(c.payNext.days)}`, body: `${B.dollars(c.left)} left on the statement, due ${c.lastDue}. Pay it in full to skip the interest.`, tag: 'card-' + c.id });
   for (const r of B.returnsDue(s, t)) if (r.days === B.RETURN_WARN || r.days === 0)
-    fresh.push({ key: `return:${r.id}:${r.days}`, title: r.days ? `Last day to return ${r.m} is ${new Date(r.by + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' })}` : `Last day to return ${r.m}`, body: `$${r.a.toFixed(2)}${r.receipt ? ', receipt in Budget it' : ''}.`, tag: 'return-' + r.id });
+    fresh.push({ key: `return:${r.id}:${r.days}`, title: r.days ? `Last day to return ${r.m} is ${new Date(r.by + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' })}` : `Last day to return ${r.m}`, body: `${B.dollars(r.a)}${r.receipt ? ', receipt in Budget it' : ''}.`, tag: 'return-' + r.id });
   for (const r of B.refundsWaiting(s, t)) if (r.late)
-    fresh.push({ key: `refund:${r.id}`, title: `No money back yet from ${r.m}`, body: `$${r.a.toFixed(2)} was coming back. It’s been ${r.days} days.`, tag: 'refund-' + r.id });
+    fresh.push({ key: `refund:${r.id}`, title: `No money back yet from ${r.m}`, body: `${B.dollars(r.a)} was coming back. It’s been ${r.days} days.`, tag: 'refund-' + r.id });
   const todo = fresh.filter(x => !sent.has(x.key)); if (!todo.length) return;
   s.alerted = [...sent, ...todo.map(x => x.key)].slice(-300); saveDb();
   for (const x of todo) await notify(uid, { title: x.title, body: x.body, tag: x.tag, url: '/' });

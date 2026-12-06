@@ -122,6 +122,8 @@
   // same as its category shows. (It used to stay $900 here.) Transfers are left out, and pay that was taken back is
   // less money in, not money out.
   const isSpending = t => t.c !== 'transfer' && t.c !== 'income';
+  // Money in a sentence, as the screens write it: "$1,250.00" (answers and notices used to say "$1250.00")
+  const dollars = v => (v < 0 ? '-' : '') + '$' + Math.abs(+v || 0).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const moneyOut = (st, ym) => Math.max(0, round2(-mine(st).filter(t => ymOf(t.date) === ym && isSpending(t)).reduce((s, t) => s + t.a, 0)));
   const moneyIn = (st, ym) => round2(mine(st).filter(t => ymOf(t.date) === ym && t.c === 'income').reduce((s, t) => s + t.a, 0));
   // 'ok' | 'near' (80% or more) | 'over'
@@ -824,7 +826,7 @@
   // Each has a key, so it's only shown (and sent to the phone) once, and can be dismissed.
   function alerts(st, today) {
     const out = [], T = new Date(today + 'T12:00:00').getTime(), back = n => ymd(new Date(T - n * 864e5)), list = mine(st), seen = new Set(st.dismissed || []);
-    const fmt = v => '$' + Math.abs(v).toFixed(2);
+    const fmt = v => dollars(Math.abs(v));
     const byName = new Map();   // every charge by name, once, instead of a pass over everything for each one
     for (const x of list) if (x.a < 0) { const k = norm(x.m); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(x); }
     for (const t of list) {
@@ -1212,14 +1214,14 @@
   const niceDay = d => new Date(d + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' });
   function needsYou(st, today) {
     const out = [];
-    for (const r of refundsWaiting(st, today)) if (r.late) out.push({ kind: 'refund', id: r.id, title: `No money back yet from ${r.m}`, body: `$${r.a.toFixed(2)} expected, ${r.days} days ago.` });
+    for (const r of refundsWaiting(st, today)) if (r.late) out.push({ kind: 'refund', id: r.id, title: `No money back yet from ${r.m}`, body: `${dollars(r.a)} expected, ${r.days} days ago.` });
     for (const r of returnsDue(st, today)) if (r.days <= RETURN_WARN) out.push({ kind: 'return', id: r.id, title: `Return ${r.m} ${r.days === 0 ? 'today' : r.days === 1 ? 'by tomorrow' : 'in ' + r.days + ' days'}`, body: `Last day ${niceDay(r.by)}.` });
-    for (const t of tapsWaiting(st, today)) if (t.late) out.push({ kind: 'tap', id: t.id, title: `The bank never sent ${t.m}`, body: `$${t.a.toFixed(2)} tapped ${t.days} days ago. Declined, or under another name? Remove it or keep it.` });
-    for (const c of cardCycles(st, today)) if (c.left >= 0.5 && c.payNext.days <= 5) out.push({ kind: 'card', id: c.id, title: c.late ? `${c.name} payment is late` : `Pay ${c.name} by ${niceDay(c.lastDue)}`, body: `$${c.left.toFixed(2)} left on the statement.` });
+    for (const t of tapsWaiting(st, today)) if (t.late) out.push({ kind: 'tap', id: t.id, title: `The bank never sent ${t.m}`, body: `${dollars(t.a)} tapped ${t.days} days ago. Declined, or under another name? Remove it or keep it.` });
+    for (const c of cardCycles(st, today)) if (c.left >= 0.5 && c.payNext.days <= 5) out.push({ kind: 'card', id: c.id, title: c.late ? `${c.name} payment is late` : `Pay ${c.name} by ${niceDay(c.lastDue)}`, body: `${dollars(c.left)} left on the statement.` });
     return out;
   }
 
-  const api = { WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { dollars, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, nice, niceAcct, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };

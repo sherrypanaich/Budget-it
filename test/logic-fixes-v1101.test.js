@@ -156,3 +156,15 @@ test('a bill you add after this month’s due day is not late for it, and the mo
   // a bill from before the app stamped the day it was added is as before
   delete s.myBills[0].since; assert.equal(bill(s, T, 'Storage').late, true);
 });
+
+test('amounts in answers and notices carry the thousands comma, like the screens', () => {
+  assert.equal(B.dollars(1250), '$1,250.00'); assert.equal(B.dollars(12.5), '$12.50'); assert.equal(B.dollars(-1250.5), '-$1,250.50');
+  assert.equal(B.dollars(0), '$0.00'); assert.equal(B.dollars(999.999), '$1,000.00'); assert.equal(B.dollars(1234567.8), '$1,234,567.80');
+  // a big charge under Needs you used to read "$1250.00 at Apple Store"
+  const s = blank(); s.accounts = [{ id: 'chq', name: 'Chequing', type: 'Chequing', bal: 5000 }];
+  s.txns = [{ id: 't1', date: '2026-12-05', acct: 'chq', m: 'Apple Store', a: -1250, c: 'shopping' }];
+  assert.equal(B.alerts(s, '2026-12-06')[0].title, '$1,250.00 at Apple Store');
+  const ops = require('../ops')(B, { today: () => '2026-12-06', rid: p => p + '1', sample: () => blank() }).OPS;
+  s.goals = [{ id: 'g1', n: 'Trip', target: 5000, saved: 0 }];
+  assert.equal(ops['goal.fund'](s, { id: 'g1', amount: 1500 }), 'Added $1,500.00 to Trip');
+});
