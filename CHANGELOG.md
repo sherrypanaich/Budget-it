@@ -15,6 +15,7 @@
 ### Fixed
 - The small headings in Settings ("Look", "Reminders", "Saving") and the bills summary on Plans were drawn in the wrong lettering and size. They now match the rest of the app.
 - On a laptop, a setting that sits alone in its group (Monthly recap, Before you shop) fills the card instead of leaving an empty half beside it.
+- On Plans, the Still to pay card and the calendar under it touched. They now have the same space between them as every other pair of cards.
 - On a laptop, a goal on Plans no longer squeezes its words into four short lines: Add to goal sits under them, as on a phone.
 
 ## v1.9.3 · December 5, 2026

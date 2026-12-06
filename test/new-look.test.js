@@ -128,6 +128,8 @@ test('Plans shows every bill of the month you pick, Settings is in named groups,
       assert.equal(now.rows, n, 'the total line counts every payment listed: ' + now.sum);
       assert.match(await page.$eval('header.top + .hero', e => e.innerText), /\$[\d,]+/, 'the month\'s hero shows its amount, right under the title');
       assert.ok(await page.$('header.top .mpick'), 'the month picker sits beside the title, as on Budgets and Activity');
+      const gap = await page.evaluate(() => { const h = document.querySelector('header.top + .hero'), c = h.nextElementSibling; return c.getBoundingClientRect().top - h.getBoundingClientRect().bottom; });
+      assert.ok(gap >= 12, `the bills total and the calendar under it are two cards with space between them, not touching (${gap}px)`);
       assert.equal(await page.$eval('.billsum', e => e.parentElement.lastElementChild.innerText.trim()), 'Add a bill', 'the list of bills ends with Add a bill');
       // next month: a different month, every bill still listed (none drop off once paid)
       await page.click('.mpick [data-planm]:last-of-type'); await page.waitForTimeout(150);
