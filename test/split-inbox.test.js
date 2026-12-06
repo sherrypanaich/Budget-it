@@ -141,3 +141,20 @@ test('a charge waiting in Split it can’t be split by category here, and Undo c
   assert.equal(owed.inbox, undefined); assert.equal(owed.sentTo, undefined);
   assert.ok((await tool('undo_last_change')).error, 'what Split it divided can’t be undone from here');
 });
+
+test('an assistant that divides a charge in Split it reads the new numbers here right away', async () => {
+  // Only an open page or the ten-minute round used to look at Split it, so the budget an assistant read right after
+  // dividing a charge still held the whole charge.
+  const t = (await me.state()).txns.find(x => x.a <= -30 && !x.other && !x.split && !x.inbox && !x.wasInbox && !x.splitOf && x.c === 'dining');
+  assert.match((await tool('move_to_split_it', { id: t.id })).text, /Moved to Split it/);
+  const line = async () => (await tool('list_transactions', { search: t.id })).text;
+  const amount = v => new RegExp('-\\$' + v.toFixed(2).replace('.', '\\.'));
+  const whole = (await tool('list_transactions', { month: t.date.slice(0, 7), category: 'Dining out' })).text;
+  assert.match(whole, amount(-t.a), 'still all mine while it waits');
+  const total = Math.round(-t.a * 100), mine = Math.round(total / 2);
+  Object.assign(inbox.get(t.id), { state: 'split', group: 'House', totalCents: total, yourShareCents: mine });
+  const after = (await tool('list_transactions', { month: t.date.slice(0, 7), category: 'Dining out' })).text;   // no page opened, no wait
+  assert.match(after, amount(mine / 100), after);
+  const now = (await me.state()).txns.find(x => x.id === t.id);
+  assert.equal(Math.round(-now.a * 100), mine); assert.equal(now.inbox, undefined);
+});

@@ -1099,6 +1099,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   };
   for (const t of tools) if (SAME[t.name]) t.inputSchema.properties.again = { type: 'boolean', description: 'Only when the person says this really is a second one, the same as one just added.' };
   const added = new Map();   // hash of person, tool and arguments -> { uid, at }
+  const splitLooked = new Map();   // uid -> when an assistant tool last asked Split it about waiting charges
   const forget = uid => { for (const [k, v] of added) if (v.uid === uid) added.delete(k); };   // after an undo, adding it again is meant
 
 
@@ -1146,6 +1147,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       const t = tools.find(x => x.name === params.name);
       if (!t) return fail(-32602, 'Unknown tool: ' + params.name);
       if (ro && !t.annotations.readOnlyHint) return ok({ content: [{ type: 'text', text: 'This connection is read only, so it can’t change anything in Budget it. To allow changes, connect again without “Read only”, or make a new key in Budget it under Settings, AI assistants.' }], isError: true });
+      // A charge waiting in Split it's To split, or divided there a moment ago: look before answering. An assistant that
+      // moved a charge, divided it in Split it and then asked for the budget got the whole charge for up to ten minutes
+      // (only an open page or the ten-minute round looked). Two seconds at most, and Split it being off never blocks.
+      if (h.splitItLinked && h.splitItLinked(uid) && h.checkSplitInbox && params.name !== 'move_to_split_it') {
+        const waits = h.stateOf(uid).txns.some(x => x.inbox && !x.other), last = splitLooked.get(uid) || 0;
+        if (waits || Date.now() - last > 60e3) { splitLooked.set(uid, Date.now()); await Promise.race([h.checkSplitInbox(uid, true).catch(() => 0), new Promise(r => setTimeout(r, 2000))]); }
+      }
       try { const s = h.stateOf(uid);   // switches to this person's own categories
         const home = HOME = B.homeCur(s);
         const args = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
