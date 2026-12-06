@@ -402,9 +402,24 @@ async function syncOnce(itemId, opts = {}) {
       byPlaid.delete(x.transaction_id); t.tap = { at: typeof t.tapped === 'number' ? t.tapped : Date.now(), acct: t.acct }; t.manual = true;
       delete t.plaidId; delete t.pending; delete t.tapped;
     }
+    // A pending charge the bank takes back while the same charge posts under a new id, with nothing saying the two
+    // are one (not every bank tells Plaid which pending charge a posted one came from). The pending one used to be
+    // thrown away with the person's category, note and split, and the posted one came in as new, to be checked again.
+    // Same account, same amount, same name, posted within a week after, and only one that fits: it is that charge.
+    const posted = new Map();   // the posted charge's id -> the pending charge it carries on
+    {
+      const linked = new Set([...r.added, ...r.modified].map(p => p.pending_transaction_id).filter(Boolean));
+      const days = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+      for (const x of r.removed) {
+        const t = byPlaid.get(x.transaction_id); if (!t || !t.pending || t.splitOf || linked.has(x.transaction_id)) continue;
+        const fits = r.added.filter(p => !p.pending && !p.pending_transaction_id && !byPlaid.has(p.transaction_id) && !posted.has(p.transaction_id) && 'p_' + p.account_id === t.acct
+          && B.round2(-p.amount) === fullAmount(s, t) && B.norm(text(p.merchant_name || p.name || 'Bank transaction')) === B.norm(t.m) && days(t.date, p.date) >= 0 && days(t.date, p.date) <= 7);
+        if (fits.length === 1) posted.set(fits[0].transaction_id, t);
+      }
+    }
     let added = 0;
     for (const p of [...r.added, ...r.modified]) {
-      let old = byPlaid.get(p.transaction_id) || (p.pending_transaction_id && byPlaid.get(p.pending_transaction_id));
+      let old = byPlaid.get(p.transaction_id) || (p.pending_transaction_id && byPlaid.get(p.pending_transaction_id)) || posted.get(p.transaction_id);
       const a = B.round2(-p.amount), m = text(p.merchant_name || p.name || 'Bank transaction');
       const fields = { plaidId: p.transaction_id, date: p.authorized_date && p.pending ? p.authorized_date : p.date, acct: 'p_' + p.account_id, a, pending: !!p.pending };
       const tc = /^[A-Z]{3}$/.test(p.iso_currency_code || '') ? p.iso_currency_code : null;

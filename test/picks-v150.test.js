@@ -236,6 +236,30 @@ test('the bank’s pending copy and then its posted copy go into the tap: one pu
   assert.equal(mine(await state(), x => x.a === -12.5).length, 1);
 });
 
+test('a pending charge that posts under a new id, with nothing linking the two, is still one charge', async () => {
+  // not every bank tells Plaid which pending charge a posted one came from: the pending one is taken back and a new one added
+  next = { added: [charge('up1', 23.4, 'Bulk Barn', { pending: true }), charge('up2', 8, 'Corner Cafe', { pending: true }), charge('up3', 8, 'Corner Cafe', { pending: true })], modified: [], removed: [] };
+  await sync();
+  let s = await state(), t = mine(s, x => x.m === 'Bulk Barn');
+  assert.equal(t.length, 1); assert.equal(t[0].pending, true);
+  assert.equal((await req('POST', '/api/op', { op: 'txn.update', args: { id: t[0].id, c: 'household', note: 'for the party' } })).status, 200);
+  const id = t[0].id;
+  // it posts: new id, no pending_transaction_id, the pending one removed. Two cafe charges of the same amount post as one.
+  next = { added: [charge('uf1', 23.4, 'Bulk Barn'), charge('uf2', 8, 'Corner Cafe')], modified: [], removed: [{ transaction_id: 'up1' }, { transaction_id: 'up2' }, { transaction_id: 'up3' }] };
+  await sync();
+  s = await state(); t = mine(s, x => x.m === 'Bulk Barn');
+  assert.equal(t.length, 1, JSON.stringify(t));
+  assert.equal(t[0].id, id, 'the same charge'); assert.equal(t[0].plaidId, 'uf1'); assert.ok(!t[0].pending);
+  assert.equal(t[0].c, 'household', 'the category the person picked stays'); assert.equal(t[0].note, 'for the party');
+  // the cafe: one posted charge carries on one of the two pending ones, the other pending one is gone
+  assert.equal(mine(s, x => x.m === 'Corner Cafe').length, 1);
+  // a different amount is not taken for the same charge: the pending one goes and the posted one is new
+  next = { added: [charge('up4', 40, 'Pizzeria', { pending: true })], modified: [], removed: [] }; await sync();
+  next = { added: [charge('uf4', 48, 'Pizzeria')], modified: [], removed: [{ transaction_id: 'up4' }] }; await sync();
+  t = mine(await state(), x => x.m === 'Pizzeria'); assert.equal(t.length, 1); assert.equal(t[0].a, -48); assert.equal(t[0].plaidId, 'uf4');
+  next = { added: [], modified: [], removed: [] };
+});
+
 test('a tap that comes after the bank’s copy is that charge, not a second one', async () => {
   next.added = [charge('s1', 30, 'Shoppers Drug Mart')];
   await sync();
