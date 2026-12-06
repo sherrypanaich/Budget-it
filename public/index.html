@@ -1801,7 +1801,7 @@ function calendarSheet() {
   sheet(`<h3>Money calendar</h3><p class="muted" style="margin:-6px 0 0">Your chequing for the next six weeks: pay coming in, bills and card payments going out${f.daily >= 1 ? `, and about ${money(f.daily, { round: true })} a day of everyday spending from chequing` : ''}.</p>
   <div class="card pad"><b class="${f.low.bal < 0 ? 'late' : ''}">${lowLine(f)}</b>${calChart(f)}${f.tight && f.low.bal >= 0 ? '<p class="small muted" style="margin:4px 0 0">Under $100 that day. Moving a planned purchase after payday would help.</p>' : ''}</div>
   ${nocards.length ? `<p class="note">${nocards.map(a => esc(a.name)).join(', ')} ha${nocards.length === 1 ? 's' : 've'} no statement day, so ${nocards.length === 1 ? 'its' : 'their'} payment is guessed at two weeks from now. <button class="link" type="button" data-acct="${esc(nocards[0].id)}" style="padding:0;margin:0">Add the statement day</button></p>` : ''}
-  <b>Can I afford it?</b><div class="two"><label class="f">How much<input class="inp" id="caA" inputmode="decimal" placeholder="300"></label><label class="f">When<input class="inp" id="caD" type="date" min="${TODAY}" value="${TODAY}"></label></div>
+  <b>Can I afford it?</b><div class="two"><label class="f">How much<input class="inp" id="caA" inputmode="decimal" placeholder="300"></label><label class="f">When<input class="inp" id="caD" type="date" min="${TODAY}" max="${B.addDays(TODAY, 166)}" value="${TODAY}"></label></div>
   <p id="caR" class="small" aria-live="polite" style="margin:0"></p>
   <label class="f">What is it? <span class="muted small">(to plan it)</span><input class="inp" id="caN" placeholder="Winter tires"></label>
   <div class="btns"><button class="btn" type="button" id="caGo">Check</button><button class="btn primary" type="button" id="caPlan">Put it on the calendar</button></div>
@@ -1810,7 +1810,10 @@ function calendarSheet() {
   <div class="btns"><button class="btn" type="button" data-close>Done</button></div>`, root => {
     const a = () => num(root.querySelector('#caA').value), d = () => root.querySelector('#caD').value || TODAY, out = root.querySelector('#caR');
     const check = () => { const v = a(); if (!(v > 0)) { out.textContent = 'Type an amount first.'; return null; }
-      const r = B.afford(S, TODAY, v, d()); out.innerHTML = `<b>${r.comfy ? 'Yes, comfortably.' : r.ok ? 'Yes, but it gets tight.' : 'Not without going below zero.'}</b> After it, the lowest point is ${money(r.low.bal, { round: true })} on ${esc(longDate(r.low.date))}.`; return r; };
+      const r = B.afford(S, TODAY, v, d());
+      // A day past what the calendar can see: say so, and answer for the last day it knows when there is one.
+      if (!r.low) { out.textContent = 'That day is too far ahead to tell. Pick a closer one.'; return r; }
+      out.innerHTML = `${r.far ? `That is further than the calendar can see, so this is up to ${esc(longDate(r.date))}. ` : ''}<b>${r.comfy ? 'Yes, comfortably.' : r.ok ? 'Yes, but it gets tight.' : 'Not without going below zero.'}</b> After it, the lowest point is ${money(r.low.bal, { round: true })} on ${esc(longDate(r.low.date))}.`; return r; };
     root.querySelector('#caGo').onclick = check; root.querySelector('#caA').onchange = check; root.querySelector('#caD').onchange = check;
     root.querySelector('#caPlan').onclick = async () => { const v = a(); if (!(v > 0)) return check(); close(); await api('plan.add', { n: root.querySelector('#caN').value, amount: v, date: d() }); calendarSheet(); };
     root.querySelectorAll('[data-unplan]').forEach(b => b.onclick = async () => { close(); await api('plan.delete', { id: b.dataset.unplan }, true); calendarSheet(); });

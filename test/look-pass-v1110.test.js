@@ -49,3 +49,9 @@ test('the sign-in and join pages get the new look on a screen of any height', ()
     assert.match(style, /main\{background:var\(--surface\)!important;box-shadow:var\(--lift\)!important/, f);
   }
 });
+
+test('"Can I afford it?" never goes blank for a day past the calendar', () => {
+  assert.match(PAGE, /id="caD" type="date" min="\$\{TODAY\}" max="\$\{B\.addDays\(TODAY, 166\)\}"/);
+  assert.match(PAGE, /if \(!r\.low\) \{ out\.textContent = 'That day is too far ahead to tell\. Pick a closer one\.'; return r; \}/);
+  assert.match(PAGE, /r\.far \? `That is further than the calendar can see/);
+});

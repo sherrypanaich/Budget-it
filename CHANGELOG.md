@@ -16,6 +16,7 @@
 - **The sign-in and join pages have the new look.** Since v1.3.0 they showed the old purple page with a very large picture on any screen taller than a small phone. They now match the app and the sign-in pages of Split it and Drive it.
 - **A long budget name wraps.** On a small phone a long name was cut off beside its amount.
 - **Pay that is due today reads right.** When your pay is due today and has not landed yet, Home and Safe to spend say so, instead of "for the 0 days until your next pay".
+- **"Can I afford it?" answers for a day far ahead.** Picking a day more than six weeks away used to show nothing. It now says the day is too far ahead to tell, and the day picker stops at about five and a half months.
 - **The subscriptions tile on Year** says how many there are, what they cost and "a year" on three clean lines. The word Subscriptions used to break in two.
 
 ## v1.10.0 · December 6, 2026
