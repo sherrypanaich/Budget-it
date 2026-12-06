@@ -1227,7 +1227,7 @@
     return out;
   }
 
-  const api = { dollars, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { dollars, niceDay, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, nice, niceAcct, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };

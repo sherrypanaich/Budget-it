@@ -470,7 +470,7 @@
         s.planned = (s.planned || []).filter(x => x.date >= today());
         if (s.planned.length >= 50) bad('That’s 50 planned purchases. Remove some first.');
         s.planned.push({ id: rid('pl'), n: text(a.n || a.m, 60) || 'Planned purchase', a: amt, date });
-        return `Planned: ${text(a.n || a.m, 60) || 'a purchase'}, ${B.dollars(amt)} on ${date}`;
+        return `Planned: ${text(a.n || a.m, 60) || 'a purchase'}, ${B.dollars(amt)} on ${B.niceDay(date)}`;
       },
       'plan.delete'(s, a) { const n = (s.planned || []).length; s.planned = (s.planned || []).filter(x => x.id !== a.id); return s.planned.length < n ? 'Removed from the calendar' : bad('That plan isn’t there any more.'); },
       // ---------- card statement dates ----------

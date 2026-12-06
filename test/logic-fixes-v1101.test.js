@@ -167,6 +167,9 @@ test('amounts in answers and notices carry the thousands comma, like the screens
   const ops = require('../ops')(B, { today: () => '2026-12-06', rid: p => p + '1', sample: () => blank() }).OPS;
   s.goals = [{ id: 'g1', n: 'Trip', target: 5000, saved: 0 }];
   assert.equal(ops['goal.fund'](s, { id: 'g1', amount: 1500 }), 'Added $1,500.00 to Trip');
+  // and a day is said as a day, not as 2026-12-20
+  assert.equal(ops['plan.add'](s, { n: 'TV', amount: 1200, date: '2026-12-20' }), 'Planned: TV, $1,200.00 on Sunday, December 20');
+  assert.equal(B.niceDay('2026-12-15'), 'Tuesday, December 15');
 });
 
 test('a bill whose price went up and stayed shows the new price, not the average of old and new', () => {

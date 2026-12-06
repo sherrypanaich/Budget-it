@@ -1367,7 +1367,7 @@ async function moneyReminders(uid, s, t) {
   const ahead = B.remindDays(s), sent = new Set(s.alerted || []), fresh = [];
   const when = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
   for (const c of B.cardCycles(s, t)) if (c.left >= 0.5 && !c.late && (c.payNext.days === ahead || c.payNext.days === 1))
-    fresh.push({ key: `card:${c.id}:${c.lastDue}:${c.payNext.days}`, title: `Pay ${c.name} ${when(c.payNext.days)}`, body: `${B.dollars(c.left)} left on the statement, due ${c.lastDue}. Pay it in full to skip the interest.`, tag: 'card-' + c.id });
+    fresh.push({ key: `card:${c.id}:${c.lastDue}:${c.payNext.days}`, title: `Pay ${c.name} ${when(c.payNext.days)}`, body: `${B.dollars(c.left)} left on the statement, due ${B.niceDay(c.lastDue)}. Pay it in full to skip the interest.`, tag: 'card-' + c.id });
   for (const r of B.returnsDue(s, t)) if (r.days === B.RETURN_WARN || r.days === 0)
     fresh.push({ key: `return:${r.id}:${r.days}`, title: r.days ? `Last day to return ${r.m} is ${new Date(r.by + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' })}` : `Last day to return ${r.m}`, body: `${B.dollars(r.a)}${r.receipt ? ', receipt in Budget it' : ''}.`, tag: 'return-' + r.id });
   for (const r of B.refundsWaiting(s, t)) if (r.late)
