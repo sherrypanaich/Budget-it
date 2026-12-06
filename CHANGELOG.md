@@ -1,5 +1,23 @@
 # What's new in Budget it
 
+## v1.10.0 · December 6, 2026
+
+**Settings that match your other apps.** Small things that make Budget it look and read the same as Split it, Drive it and Home it.
+
+### New
+- **Choose how often each bank updates.** Under Accounts, each bank has an Updates picker: 3 times a day, twice a day, once a day or every 2 days. It also says when the next update is due, and a line under the banks shows how many times Budget it asked Plaid today and this month. Update at the top still asks right away. (Needs the laptop side from v1.9.4; without it the picker stays hidden.)
+
+### Improved
+- **Look is one switch.** In Settings, Auto, Day and Night are one switch with three parts, the same as in your other apps, instead of three loose buttons.
+- **Plans starts with the number.** The month picker sits beside the title, the same place as on Budgets and Activity, so what is still to pay is the first thing on the page. Add a bill moved to the end of the bills list.
+- **Save purchase stays in reach.** On the Add a purchase sheet, the Save button stays at the bottom of the sheet while the categories and the date scroll behind it, so adding a cash purchase never needs a scroll. What the purchase does to its budget ("$614 left for groceries after this") sits right above the button. The same goes for every long sheet: open a charge or Add a bill and Save and Cancel are there without scrolling two screens down.
+
+### Fixed
+- The small headings in Settings ("Look", "Reminders", "Saving") and the bills summary on Plans were drawn in the wrong lettering and size. They now match the rest of the app.
+- On a laptop, a setting that sits alone in its group (Monthly recap, Before you shop) fills the card instead of leaving an empty half beside it.
+- On Plans, the Still to pay card and the calendar under it touched. They now have the same space between them as every other pair of cards.
+- On a laptop, a goal on Plans no longer squeezes its words into four short lines: Add to goal sits under them, as on a phone.
+
 ## v1.9.4 · December 6, 2026
 
 **Far fewer requests to Plaid, and a late bill still comes again.** Each bank now updates at its own pace, Budget it stops asking banks that have nothing new, and four places where a number could be off are fixed.
