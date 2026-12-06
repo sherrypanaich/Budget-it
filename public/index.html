@@ -357,6 +357,7 @@ nav.tabs .brand,.addlbl,nav.tabs .railonly{display:none}
   .toast,.selbar{left:calc(50% + 136px)}
   .dash{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:32px;align-items:start}
   .dash .col-side{position:sticky;top:24px}
+  .dash .col-side.long{position:static}   /* Home: Recent sits in the side column, which is then taller than the window and must scroll with the page */
   .dash .col-side .goal{grid-template-columns:64px minmax(0,1fr)}.dash .col-side .goal>.btn,.dash .col-side .goal>.pill{grid-column:2;justify-self:start}   /* the side column is as narrow as a phone: the button goes under the words */
   .dash .col-side>.sec-h:first-child{margin-top:64px}
   .dash.page .col-side>.sec-h:first-child{margin-top:0}
@@ -937,7 +938,7 @@ function home() {
     const debtH = debts.slice(0, 2).map(d => `<button class="row" type="button" data-acct="${esc(d.id)}">${ticK('target', '--c7')}<span class="rt"><b>${esc(d.name)}: debt-free ${(ym => monName(ym, 1) + ' ' + ym.slice(0, 4))(Array.from({ length: d.months }).reduce(y => B.nextYm(y), CUR))}</b><small style="white-space:normal">${money(d.owe, { round: true })} left at ${d.apr}% · ${money(d.pay, { round: true })} a month · ${money(d.interest, { round: true })} interest to go</small></span>${chev}</button>`).join('');
     rows = mv + debtH + rows;
     return rows ? sec('Save more') + `<div class="card savemore">${rows}</div>` : ''; })();
-  if (WIDE()) return head + cols(hero + quick + upH + needsH + recentH + foot, saveH + tiles, true);   // the heading runs across both columns, so Settings sits at the page's right edge as in Split it and Drive it
+  if (WIDE()) return head + cols(hero + quick + upH + needsH + foot, saveH + tiles + recentH, true).replace('class="col-side"', 'class="col-side long"');   // the heading runs across both columns, so Settings sits at the page's right edge as in Split it and Drive it
   return head + hero + quick + upH + saveH + needsH + tiles + recentH + foot;
 }
 
@@ -1081,12 +1082,13 @@ function trends() {
     .filter(r => r.vals.some(v => v > 0)).sort((a, b) => b.usual - a.usual);
   const spark = vals => { const mx = Math.max(1, ...vals); return `<svg viewBox="0 0 ${vals.length * 8} 24" width="${vals.length * 8}" height="24" aria-hidden="true">${vals.map((v, i) => { const h = Math.max(1.5, v / mx * 22); return `<rect x="${i * 8 + 1}" y="${24 - h}" width="5.5" height="${h}" rx="1.5" fill="var(--ink)" opacity="${i === vals.length - 1 ? .4 : 1}"/>`; }).join('')}</svg>`; };
   const big = rows.filter(r => r.ch !== null && Math.abs(r.ch) >= .2 && Math.abs(r.lastV - r.prior) > 25).sort((a, b) => Math.abs(b.ch) - Math.abs(a.ch)).slice(0, 3);
-  return head + `<section class="hero plain"><div class="htext"><p class="lbl">A usual month</p>${bigC(avgAll)}<p class="hline">Average spending over the last ${full.length} full months, home &amp; bills included. ${monName(last, 1)} was ${money(every(last) + homeOf(last), { round: true })}.</p></div></section>
+  const top = `<section class="hero plain"><div class="htext"><p class="lbl">A usual month</p>${bigC(avgAll)}<p class="hline">Average spending over the last ${full.length} full months, home &amp; bills included. ${monName(last, 1)} was ${money(every(last) + homeOf(last), { round: true })}.</p></div></section>
   <button class="btn block" type="button" data-sub="year" style="margin-top:16px">${svg('star')} Your ${TODAY.slice(0, 4)} so far</button>
   ${sec('Each month')}<div class="card"><div class="chartbox">${chart}</div><div class="legend"><span><i style="border-color:var(--ink-muted);border-top-width:8px"></i>Everyday</span><span><i style="border-color:var(--line-strong);opacity:.45;border-top-width:8px"></i>Home &amp; bills</span><span><i style="border-color:var(--ink);border-top-style:dashed"></i>Usual</span></div></div>
-  ${big.length ? sec(`${monName(last, 1)} stood out`) + `<div class="card">${big.map(r => `<button class="needs" type="button" data-trend="${r.c.id}"><span class="n" style="background:var(${r.ch > 0 ? '--alert-soft' : '--cool-soft'});color:var(${r.ch > 0 ? '--alert-ink' : '--cool-ink'})">${r.ch > 0 ? '↑' : '↓'}</span><span><b>${esc(r.c.name)} ${r.ch > 0 ? 'up' : 'down'} ${Math.round(Math.abs(r.ch) * 100)}%</b><small>${money(r.lastV, { round: true })} in ${monName(last, 1)}, usually ${money(r.prior, { round: true })}</small></span>${svg('back', 'ico chev')}</button>`).join('')}</div>` : ''}
-  ${sec('By category')}<div class="card">${rows.map(r => `<button class="row" type="button" data-trend="${r.c.id}">${tic(r.c.id)}<span class="rt"><b>${esc(r.c.name)}</b><small>Usually ${money(r.usual, { round: true })} a month${r.ch !== null ? ` · ${monName(last)} ${r.ch >= 0 ? '+' : '−'}${Math.round(Math.abs(r.ch) * 100)}%` : ''}</small></span>${spark(r.vals)}</button>`).join('')}</div>
-  <p class="small muted" style="margin:10px 4px 0">The faded bar is ${monName(CUR, 1)} so far. Income and transfers are left out.</p>`;
+  ${big.length ? sec(`${monName(last, 1)} stood out`) + `<div class="card">${big.map(r => `<button class="needs" type="button" data-trend="${r.c.id}"><span class="n" style="background:var(${r.ch > 0 ? '--alert-soft' : '--cool-soft'});color:var(${r.ch > 0 ? '--alert-ink' : '--cool-ink'})">${r.ch > 0 ? '↑' : '↓'}</span><span><b>${esc(r.c.name)} ${r.ch > 0 ? 'up' : 'down'} ${Math.round(Math.abs(r.ch) * 100)}%</b><small>${money(r.lastV, { round: true })} in ${monName(last, 1)}, usually ${money(r.prior, { round: true })}</small></span>${svg('back', 'ico chev')}</button>`).join('')}</div>` : ''}`;
+  const cat = `${sec('By category')}<div class="card">${rows.map(r => `<button class="row" type="button" data-trend="${r.c.id}">${tic(r.c.id)}<span class="rt"><b>${esc(r.c.name)}</b><small>Usually ${money(r.usual, { round: true })} a month${r.ch !== null ? ` · ${monName(last)} ${r.ch >= 0 ? '+' : '−'}${Math.round(Math.abs(r.ch) * 100)}%` : ''}</small></span>${spark(r.vals)}</button>`).join('')}</div>`;
+  const note = `<p class="small muted" style="margin:10px 4px 0">The faded bar is ${monName(CUR, 1)} so far. Income and transfers are left out.</p>`;
+  return head + (WIDE() ? cols(top + note, cat, true) : top + cat + note);   // on a laptop the categories sit beside the chart, so the whole page shows without scrolling
 }
 /* ---------- Year in review ---------- */
 let yr = null;

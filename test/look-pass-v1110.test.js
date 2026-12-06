@@ -16,7 +16,7 @@ test('every pop-up has a Close in its corner and its main button on the right, a
 });
 
 test('on a laptop Home\'s heading runs across both columns and the two columns start level', () => {
-  assert.match(PAGE, /if \(WIDE\(\)\) return head \+ cols\(hero \+ quick \+ upH \+ needsH \+ recentH \+ foot, saveH \+ tiles, true\);/);
+  assert.match(PAGE, /if \(WIDE\(\)\) return head \+ cols\(hero \+ quick \+ upH \+ needsH \+ foot, saveH \+ tiles \+ recentH, true\)/);
 });
 
 test('Budgets, Plans and Activity run their heading across the page too', () => {
@@ -120,4 +120,11 @@ test('the join page carries the same tab icon as the sign-in page', () => {
 test('the card under the quick-add box and the year button on Trends keep the page\'s usual 16px gap', () => {
   assert.match(PAGE, /<div class="card" style="margin-top:16px"><button class="needs" type="button" data-go="plans">/);
   assert.match(PAGE, /data-sub="year" style="margin-top:16px"/);
+});
+
+test('on a laptop Recent sits in the side column of Home and the categories sit beside the Trends chart; the phone order is unchanged', () => {
+  assert.ok(PAGE.includes("cols(hero + quick + upH + needsH + foot, saveH + tiles + recentH, true)"));
+  assert.ok(PAGE.includes("return head + hero + quick + upH + saveH + needsH + tiles + recentH + foot;"));
+  assert.ok(PAGE.includes("return head + (WIDE() ? cols(top + note, cat, true) : top + cat + note);"));
+  assert.ok(css.includes('.dash .col-side.long{position:static}'), 'a side column taller than the window scrolls with the page');
 });
