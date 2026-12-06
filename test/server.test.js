@@ -72,7 +72,7 @@ const fx = http.createServer((req, res) => {
 // GitHub's "latest release" answer
 const gh = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ tag_name: 'v9.0.0', name: 'Later', html_url: 'https://github.com/sherrypanaich/budget-it/releases/tag/v9.0.0' })); });
 let srv, base, cookie = '', other = '';
-const env = { ...process.env, DATA_DIR: DATA, PLAID_CLIENT_ID: 'test-client', PLAID_SECRET: 'test-secret', PLAID_ENV: 'sandbox', HOST: '127.0.0.1',
+const env = { ...process.env, DATA_DIR: DATA, PLAID_CLIENT_ID: 'test-client', PLAID_SECRET: 'test-secret', PLAID_ENV: 'sandbox', PLAID_EXTRAS: 'on', HOST: '127.0.0.1',
   BACKUP_COPY_DIR: COPIES, BACKUP_PASSPHRASE: 'copy-passphrase-1', PLAID_REDIRECT_URI: 'https://budget.example.test/plaid/return', UPDATE_CHECK: '', RESEND_API_KEY: '', GOOGLE_CLIENT_ID: '', PUBLIC_URL: '' };
 const cli = (args, input, extra) => execFileSync(process.execPath, [SERVER, ...args], { env: { ...env, ...extra }, input, encoding: 'utf8' });
 async function req(method, p, body, c = cookie, headers = {}) {

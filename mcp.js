@@ -449,14 +449,17 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return s.accounts.map(a => `${said(a.name)} (${said(a.inst)}${a.mask ? ' ···' + a.mask : ''}, ${a.type}): ${a.bal < 0 ? cur$(-a.bal, a.cur) + inCur(a) + ' owing' : cur$(a.bal, a.cur) + inCur(a)}${held(a)}`).join('\n') + `\n\nNet worth: ${$home(nw)}${miss.length ? ` (no rate set for ${miss.join(', ')}, counted 1 to 1)` : ''}` + (() => { const w = B.worthSeries(s); return w.length > 1 ? `\nNet worth by month: ${w.slice(-6).map(x => `${x.ym} ${$(x.v)}`).join(', ')}` : ''; })();
       } },
     { name: 'list_transactions', title: 'Find transactions', annotations: { readOnlyHint: true },
-      description: 'Lists the person’s transactions newest first, in the home currency (one from a foreign account also shows what it was in that currency). Filter by month, category (id or name), or text in the name or note, or an amount like 64.20; search "#japan" finds a tag in every month. Each line starts with an id you can pass to set_category. Hidden ones say so and do not count in totals.',
+      description: 'Lists the person’s transactions newest first, in the home currency (one from a foreign account also shows what it was in that currency). Filter by month, category (id or name; a main category includes the smaller ones inside it), or text in the name or note, or an amount like 64.20; search "#japan" finds a tag in every month. Each line starts with an id you can pass to set_category. Hidden ones say so and do not count in totals.',
       inputSchema: { type: 'object', properties: { month: { type: 'string', description: MONTH_HELP + ' Leave out for the last 60 days.' }, category: { type: 'string', description: CAT_HELP }, search: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 200, default: 40 } } },
       run(uid, a) {
         const s = h.stateOf(uid), t = h.today(), c = a.category ? findCat(a.category) : null, ym = monthArg(a.month, null);
         if (a.category && !c) throw new Error('Unknown category. ' + catList());
         const since = shiftDay(t, -60), q = String(a.search || '').toLowerCase().trim();
+        // a main category brings the smaller ones inside it: Transport lists Gas, Parking and Car care too, the way its
+        // budget and its total count them. (It used to list only charges filed under the main category itself.)
+        const group = c ? B.groupOf(c) : null, inCat = id => group.includes(id);
         const tag = q.startsWith('#') ? q.slice(1) : null;
-        let list = s.txns.filter(x => (ym ? B.ymOf(x.date) === ym : tag || x.date >= since) && (!c || x.c === c) && (!q || (tag ? (x.tags || []).includes(tag) : x.m.toLowerCase().includes(q) || (x.note || '').toLowerCase().includes(q) || (/^\$?\d+(\.\d+)?$/.test(q) && Math.abs(x.a).toFixed(2).includes(q.replace('$', ''))))));
+        let list = s.txns.filter(x => (ym ? B.ymOf(x.date) === ym : tag || x.date >= since) && (!c || inCat(x.c)) && (!q || (tag ? (x.tags || []).includes(tag) : x.m.toLowerCase().includes(q) || (x.note || '').toLowerCase().includes(q) || (/^\$?\d+(\.\d+)?$/.test(q) && Math.abs(x.a).toFixed(2).includes(q.replace('$', ''))))));
         list.sort((x, y) => y.date.localeCompare(x.date));
         const n = list.length; list = list.slice(0, Math.min(200, Math.max(1, Math.round(+a.limit) || 40)));
         if (!n) return `No transactions match${ym ? ' in ' + ym : tag ? '' : ' in the last 60 days'}.${!ym && !tag ? ' Give a month to look further back.' : ''}`;
@@ -678,6 +681,26 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const r = await h.plaidSync(uid);
         if (r.banks === 0) return 'No banks are connected to Budget it, so there’s nothing to update. Connect one in the app (Accounts, Connect a bank).';
         return (r.added ? `${r.added} new transaction${r.added === 1 ? '' : 's'} came in.` : 'Already up to date.') + (r.errors.length ? ' Problems: ' + r.errors.join(' ') : '');
+      } },
+    { name: 'bank_updates', title: 'How often banks update', annotations: { readOnlyHint: true },
+      description: 'Each connected bank, how often Budget it asks Plaid for its news (every 2 days, once, twice or 3 times a day), when it last updated, and how many requests Budget it made to Plaid today and this month. Plaid charges by the month for each connected bank, not by the request, and more for a bank that has a paid extra (the bills Plaid finds, or investment holdings), which this lists.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) {
+        const r = h.bankUpdates(uid), at = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'never';
+        if (!r.banks.length) return { text: 'No banks are connected to Budget it.', data: r };
+        return { text: r.banks.map(b => `${said(b.name)}: updates ${b.how}, last updated ${at(b.lastUpdate)}${b.needsSignIn ? ', waiting for a sign-in in the app' : ''}${b.extras && b.extras.length ? `. Paid extras at Plaid: ${b.extras.join(' and ')}` : ''}`).join('\n')
+          + (r.requests ? `\nRequests to Plaid: ${r.requests.today} today, ${r.requests.month} this month.` : '')
+          + (r.banks.some(b => b.extras && b.extras.length) ? '\nEach paid extra has its own monthly fee at Plaid for as long as that bank stays connected. To drop it, disconnect that bank in Budget it and connect it again: a bank connected now gets transactions only. Budget it finds repeating bills by itself either way.' : ''), data: r };
+      } },
+    { name: 'set_bank_updates', title: 'Set how often a bank updates', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Sets how often one connected bank is asked for news: every 48 hours (every 2 days), 24 (once a day), 12 (twice a day) or 8 (3 times a day). Bank names come from bank_updates. Confirm with the user first.',
+      inputSchema: { type: 'object', required: ['bank', 'hours'], properties: { bank: { type: 'string', description: 'The bank\'s name, as bank_updates lists it' }, hours: { type: 'number', enum: [8, 12, 24, 48] } } },
+      run(uid, a) {
+        const banks = h.bankUpdates(uid).banks, q = String(a.bank ?? '').trim().toLowerCase();
+        if (!banks.length) throw new Error('No banks are connected to Budget it.');
+        const hit = banks.filter(b => b.name.toLowerCase() === q), near = hit.length ? hit : q ? banks.filter(b => b.name.toLowerCase().includes(q)) : [];
+        if (near.length !== 1) throw new Error((near.length ? 'More than one bank matches' : 'No bank is called') + ` ${said(a.bank)}. Your banks: ${banks.map(b => said(b.name)).join(', ')}.`);
+        return h.setBankEvery(uid, near[0].id, a.hours) + '.';
       } },
     // ---------- v1.3.0: the rest of what the app does, so an assistant like Muse can do it too ----------
     { name: 'what_needs_me', title: 'What needs me', annotations: { readOnlyHint: true },
@@ -1120,6 +1143,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       try { const s = h.stateOf(uid);   // switches to this person's own categories
         const home = HOME = B.homeCur(s);
         const args = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
+        // What a tool says is text has to be text before the tool sees it: a list, an object or true where a name belongs
+        // was saved as "[object Object]" or "true". The same for a number.
+        for (const [k, def] of Object.entries(t.inputSchema?.properties || {})) {
+          const v = args[k], types = [].concat(def.type || []); if (v == null) continue;
+          if (types.includes('string') && !types.includes('object') && !types.includes('array') && !types.includes('boolean') && (typeof v === 'object' || typeof v === 'boolean')) throw new Error(`${k} has to be text.`);
+          if ((types.includes('number') || types.includes('integer')) && types.length === 1 && (typeof v === 'object' || typeof v === 'boolean')) throw new Error(`${k} has to be a number.`);
+        }
         const same = SAME[t.name] && SAME[t.name](args, s), k = same && sha(JSON.stringify([uid, t.name, same.key])), was = k && added.get(k);
         if (was && Date.now() - was.at < SAME_MS && args.again !== true) return ok({ content: [{ type: 'text', text: `Already added a moment ago: ${same.what}. Nothing new was added. If the person really means a second one, call it again with again: true.` }] });
         const out = t.run(uid, args);   // noted before waiting, so the same call twice in one batch adds once

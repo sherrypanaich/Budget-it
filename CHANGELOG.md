@@ -18,6 +18,29 @@
 - On Plans, the Still to pay card and the calendar under it touched. They now have the same space between them as every other pair of cards.
 - On a laptop, a goal on Plans no longer squeezes its words into four short lines: Add to goal sits under them, as on a phone.
 
+## v1.9.4 · December 6, 2026
+
+**Far fewer requests to Plaid, and a late bill still comes again.** Each bank now updates at its own pace, Budget it stops asking banks that have nothing new, and four places where a number could be off are fixed.
+
+### New
+- **Each bank updates at its own pace.** Pick every 2 days, once a day, twice a day or 3 times a day for each bank (Accounts, Banks). A bank starts at once a day, and American Express at 3 times a day. **Update** on the Accounts page still asks every bank right away.
+- **A count of the requests.** Budget it counts every request it makes to Plaid and shows today’s and this month’s number. Your assistant can see it and change a bank’s pace too (bank_updates, set_bank_updates).
+
+### Improved
+- **Most of the requests are gone, roughly 8 in 10.** Before, every bank was asked 4 times a day and again each time Plaid had news, with 3 or 4 requests each time. Now a bank is asked when its turn comes, a bank with nothing new isn’t asked at all while Plaid’s messages arrive, the list of bills Plaid finds is fetched once a week instead of every time, and holdings once a day.
+- **No paid extras start by themselves.** Plaid charges a monthly fee per connected bank, however many requests are made, and two of its products cost extra per bank: the bills it finds and what investment accounts hold. A newly connected bank now gets transactions only. Banks that already use an extra keep it. `PLAID_EXTRAS=on` in `budget-it.env` brings the old behaviour back; Budget it finds bills from your charges by itself either way, and holdings can be typed in.
+- **You can see which banks carry a paid extra.** Plaid keeps charging for an extra for as long as that bank stays connected, asked or not, so the only way to drop one is to disconnect the bank and connect it again. Your assistant’s bank_updates now says which banks have one and how to drop it, and the app’s data carries it for each bank.
+- `SYNC_HOURS` is no longer used. `BANK_HOURS` sets the starting pace for banks that have none of their own.
+
+### Fixed
+- **A bill that is late stays on the money calendar.** While a bill was a few days late, its next payments dropped off the money calendar, and a weekly or every-2-weeks bill was no longer held back in **Safe to spend**. Now the late one counts today and the next ones stay on their days.
+- **A card’s payment lands in the right month.** A card whose statement day and due day are only a few days apart (statement on the 20th, due on the 25th) showed its payment five days after the statement. It is now due on the 25th of the month after, the way the bank does it. Cards with the usual three weeks between the two days are unchanged.
+- **A returned purchase comes off what you spent.** Buy something for $900, send it back, and “Spent so far” for the month still said $900 while Shopping said $0. The month, the year in review (with its “kept” amount and top places) and a tag’s total now take money that came back off, so they add up to what the categories show.
+- **Pay that is taken back is not spending.** In the year in review it counted twice, once as less earned and once as spent, and “Income” showed up as something you spent on.
+- **Assistants can’t make a category called “[object Object]”.** A list, an object or “true” where a name belongs is now refused with what is wrong (“name has to be text”), and nothing is saved.
+- **A charge divided in Split it keeps following it.** When you divide a charge in Split it and later delete that expense or change its split there, Budget it now picks that up: your share is worked out again, or the whole charge counts again and waits in Split it to be divided. It used to stay the way it was first divided.
+- **Your assistant sees the whole category.** Asking your assistant for the charges in a main category such as Transport now includes the smaller ones inside it (Gas, Parking, Car care), the same as the budget and the total do. This also lets Drive it find car costs.
+
 ## v1.9.3 · December 5, 2026
 
 **Plain names, nothing cut off.** Stores, bills and accounts read the way you’d say them instead of the way your bank prints them, and nothing on a screen is cut short.

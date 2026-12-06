@@ -52,7 +52,10 @@ const PUSH_KEYS_FILE = path.join(DATA_DIR, 'push-keys.json');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const RECEIPT_DIR = path.join(DATA_DIR, 'receipts');
 const PUSH_CONTACT = process.env.PUSH_CONTACT || 'mailto:budget-it@example.com';
-const SYNC_HOURS = Math.max(1, +process.env.SYNC_HOURS || 6);
+// How often a bank is asked for news when it has no setting of its own (Accounts, Banks): 8, 12, 24 or 48 hours.
+// Left unset: once a day, and American Express three times a day. (SYNC_HOURS, which older versions read, is no
+// longer used: every install had it set to 6 by the example file.)
+const BANK_HOURS = [8, 12, 24, 48].includes(+process.env.BANK_HOURS) ? +process.env.BANK_HOURS : 0;
 const KEEP_BACKUPS = 30, KEEP_WEEKLY = 52, SESSION_DAYS = 90, UNDO_STEPS = 20;
 // A second place for backups that isn't this laptop's data folder: a USB drive, or a folder a sync app
 // (Dropbox, Syncthing, Nextcloud...) sends elsewhere. One full backup a day goes there, 14 kept.
@@ -69,7 +72,16 @@ const SPLIT_IT_URL = (() => { const v = (process.env.SPLIT_IT_URL || '').trim();
   try { return new URL(v).origin; } catch { console.error('SPLIT_IT_URL isn’t a web address, so it’s ignored.'); return ''; } })();
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
 // mayMake: a new key is made only while nothing is sealed yet (a missing secret.key must never be quietly replaced)
-const plaid = require('./plaid')({ keyFile: path.join(DATA_DIR, 'secret.key'), mayMake: () => !sealedCount() });
+// Every request to Plaid is counted by day (kept for two months), so Settings can show how many Budget it makes.
+let callsDirty = false;
+function countPlaidCall() {
+  const d = today(), c = db.plaidCalls = db.plaidCalls || {};
+  c[d] = (c[d] || 0) + 1; callsDirty = true;
+  const days = Object.keys(c); if (days.length > 70) for (const k of days.sort().slice(0, days.length - 62)) delete c[k];
+}
+const plaidCalls = () => { const c = db.plaidCalls || {}, d = today(), ym = d.slice(0, 7);
+  return { today: c[d] || 0, month: Object.entries(c).reduce((n, [k, v]) => n + (k.slice(0, 7) === ym ? v : 0), 0) }; };
+const plaid = require('./plaid')({ keyFile: path.join(DATA_DIR, 'secret.key'), mayMake: () => !sealedCount(), onCall: countPlaidCall });
 
 // ---------- storage: plain JSON files, written atomically ----------
 // A missing file means a fresh start. A damaged one never does: we fall back to the newest good copy,
@@ -177,7 +189,7 @@ function viewFor(uid) {
         otherTx.push({ ...pick(x, ['date', 'm', 'a', 'c', 'pending', 'orig']), id: id + ':' + x.id, acct: id + ':' + a.id, other: true, fresh: false });
     }
   }
-  const items = Object.entries(db.items).filter(([, i]) => i.uid === uid).map(([id, i]) => ({ id, inst: i.inst, error: i.error || null, syncedAt: i.syncedAt || null }));
+  const items = Object.entries(db.items).filter(([, i]) => i.uid === uid).map(([id, i]) => ({ id, inst: i.inst, error: i.error || null, syncedAt: i.syncedAt || null, every: everyOf(i), nextAt: nextAt(i), extras: paidExtras(i, stateOf(uid), id) }));
   // The other people here, so an account can be shared with some of them by name
   // (everyone on this install, your friends first)
   const fr = friendsOf(uid);
@@ -187,7 +199,7 @@ function viewFor(uid) {
   if (B.noteWorth(s, t)) saveDb();   // one net worth number a month, for the chart on Accounts
   const ownerNotes = users.users[uid]?.owner ? { recovered: recoveryNote(), disk: diskWarning() } : undefined;
   return { me: { id: uid, name: nameFor(uid), owner: !!users.users[uid]?.owner }, today: t, version: VERSION, ownerNotes,
-    plaid: { configured: plaid.configured, env: plaid.env, used: plaid.env === 'production' ? (db.plaidUsed || 0) : null, limit: plaid.env === 'production' && PLAID_LIMIT ? PLAID_LIMIT : null, back: !!plaid.redirect }, items, people, splitit: !!db.splitit?.[uid], splititUrl: SPLIT_IT_URL || undefined,
+    plaid: { configured: plaid.configured, env: plaid.env, used: plaid.env === 'production' ? (db.plaidUsed || 0) : null, limit: plaid.env === 'production' && PLAID_LIMIT ? PLAID_LIMIT : null, back: !!plaid.redirect, ...(plaid.configured ? { calls: plaidCalls() } : {}) }, items, people, splitit: !!db.splitit?.[uid], splititUrl: SPLIT_IT_URL || undefined,
     state: { ...s, accounts: [...s.accounts, ...others], txns: [...s.txns, ...otherTx] } };
 }
 
@@ -196,7 +208,7 @@ function viewFor(uid) {
 const ownSample = d => { const x = sample(d); for (const a of x.accounts) a.shared = []; return x; };
 const { OPS, num, text, bad, mergeTap } = require('./ops')(B, { today: () => today(), rid, sample: ownSample });
 function applyOp(uid, op, args = {}, inside) {
-  if ((op === 'txn.receipt' || op === 'txn.sent' || op === 'txn.share' || op === 'txn.inbox' || op === 'txn.inboxDone' || op === 'tap.add' || op === 'txn.splitMatch' || op === 'txn.splitNo') && !inside) bad('Unknown change: ' + op);
+  if ((op === 'txn.receipt' || op === 'txn.sent' || op === 'txn.share' || op === 'txn.inbox' || op === 'txn.inboxDone' || op === 'txn.inboxBack' || op === 'tap.add' || op === 'txn.splitMatch' || op === 'txn.splitNo') && !inside) bad('Unknown change: ' + op);
   if (op === 'undo') {
     const st = undo.get(uid) || []; const prev = st.pop();
     if (!prev) bad('Nothing to undo.');
@@ -278,15 +290,57 @@ function settleOldHistory() {
 // before it and then asks Plaid from where that one left off, so the same charges never come in twice side by side.
 // (Every charge is kept by Plaid's own id too, so even a repeated answer only updates what is already there.)
 const syncing = new Map();
-function syncItem(itemId) {
-  const run = (syncing.get(itemId) || Promise.resolve()).catch(() => {}).then(() => syncOnce(itemId));
+function syncItem(itemId, opts) {
+  const run = (syncing.get(itemId) || Promise.resolve()).catch(() => {}).then(() => syncOnce(itemId, opts));
   syncing.set(itemId, run);
   run.finally(() => { if (syncing.get(itemId) === run) syncing.delete(itemId); }).catch(() => {});
   return run;
 }
-async function syncOnce(itemId) {
+// ---------- how often each bank is asked ----------
+// Plaid looks at a bank one to four times a day by itself and keeps what it found; an update here only collects that.
+// So asking more often brings nothing new, and each bank has its own pace: every 2 days, once, twice or three times a
+// day (Settings, Banks). Update on the Accounts page still asks every bank right away.
+const EVERY = [8, 12, 24, 48], EVERY_TEXT = { 8: '3 times a day', 12: 'twice a day', 24: 'once a day', 48: 'every 2 days' };
+const everyText = h => EVERY_TEXT[h] || `every ${h} hours`;
+const everyOf = it => EVERY.includes(it.every) ? it.every : BANK_HOURS || (/\b(amex|american express)\b/i.test(it.inst || '') ? 8 : 24);
+const DUE_MS = process.env.PLAID_DUE_MS != null && process.env.PLAID_DUE_MS !== '' && +process.env.PLAID_DUE_MS >= 0 ? +process.env.PLAID_DUE_MS : null;   // only the tests change it
+const HOUR = 3600e3, DAY = 24 * HOUR, DUE_SLACK = 10 * 60e3, RETRY_MS = 6 * HOUR;
+// A bank connected in the last day is asked every hour: its history arrives in pieces over the first hours.
+const isYoung = (it, now = Date.now()) => now - (it.at || 0) < DAY;
+const dueMs = (it, now) => DUE_MS != null ? DUE_MS : isYoung(it, now) ? Math.min(everyOf(it), 1) * HOUR : everyOf(it) * HOUR;
+// Plaid's "there is news" messages reach this app for this bank (one came in the last week): then a bank with no news
+// isn't asked at all, only once in a long while in case a message was lost.
+const hooked = (it, now = Date.now()) => !!plaid.webhook && it.hook === plaid.webhook && now - (it.hookAt || 0) < 7 * DAY;
+function isDue(it, now = Date.now()) {
+  if (it.error === 'login') return false;
+  const every = dueMs(it, now), since = now - (it.syncedAt || 0);
+  if (since < every - (DUE_MS != null ? 0 : DUE_SLACK)) return false;
+  // one that failed is tried again after a while, not at every look
+  if (it.triedAt && it.triedAt > (it.syncedAt || 0) && now - it.triedAt < Math.min(every, RETRY_MS)) return false;
+  if (hooked(it, now) && !it.news && !isYoung(it, now) && since < Math.max(2 * every, 2 * DAY)) return false;
+  return true;
+}
+// When this bank's turn comes at the earliest (null while it waits for a sign-in)
+const nextAt = it => { if (it.error === 'login') return null; const every = dueMs(it), failed = it.triedAt && it.triedAt > (it.syncedAt || 0);
+  return Math.max((it.syncedAt || 0) + every, failed ? it.triedAt + Math.min(every, RETRY_MS) : 0); };
+// Plaid's extras, each with its own monthly fee per bank (see PLAID_EXTRAS in plaid.js). With "keep", a bank is only
+// asked for one it already has: Budget it never starts a new paid product on a bank by itself.
+const hasExtra = (it, s, itemId, what) => (it.has && what in it.has) ? !!it.has[what]
+  : what === 'bills' ? Array.isArray(it.bills) : s.accounts.some(a => a.item === itemId && (a.holdings || []).some(h => String(h.id || '').startsWith('p_')));
+const wantsExtra = (it, s, itemId, what) => plaid.extras === 'on' || (plaid.extras === 'keep' && hasExtra(it, s, itemId, what));
+// The extras this bank has at Plaid, each with a monthly fee of its own: 'bills' (Recurring Transactions) and
+// 'investments' (Holdings). Plaid keeps charging for them while the connection exists, asked or not: the only way to
+// drop one is to disconnect the bank and connect it again (new banks get Transactions only unless PLAID_EXTRAS=on).
+const paidExtras = (it, s, itemId) => [hasExtra(it, s, itemId, 'bills') && 'bills', hasExtra(it, s, itemId, 'holdings') && 'investments'].filter(Boolean);
+const HOLD_EVERY = 20 * HOUR, BILLS_EVERY = 7 * DAY;   // holdings once a day at most, Plaid's bill list once a week (unless Update is tapped or Plaid says they changed)
+
+async function syncOnce(itemId, opts = {}) {
   const it = db.items[itemId]; if (!it) return { added: 0 };
-  const s = stateOf(it.uid);
+  // An update that waited its turn behind another one of the same bank (Plaid's message and the regular look can
+  // arrive together) is dropped when that one already brought the bank up to date.
+  if (opts.ifDue && !(isDue(it) || (isYoung(it) && it.news))) return { added: 0 };
+  const s = stateOf(it.uid), news = it.news, started = Date.now();
+  it.triedAt = started;
   // the key to the bank connections doesn't open this one (secret.key replaced): say so on the bank, don't stop the rest
   let token; try { token = plaid.open(it.token); } catch { it.error = 'The key to the bank connections (secret.key) doesn’t open this one. Put back the right secret.key.'; saveDb(); return { added: 0 }; }
   // Disconnected (or a backup restored) while Plaid was answering: what it said is about a connection that's gone
@@ -312,10 +366,11 @@ async function syncOnce(itemId) {
       if (c && c !== B.homeCur(s)) x.cur = c; else delete x.cur;
     }
     // Investment accounts: what they hold. Not every bank shares this, so a "no" from Plaid just means no holdings.
-    if ((ac.accounts || []).some(a => a.type === 'investment')) {
+    if ((ac.accounts || []).some(a => a.type === 'investment') && wantsExtra(it, s, itemId, 'holdings') && (opts.manual || it.holdNews || started - (it.holdAt || 0) >= HOLD_EVERY)) {
       try {
         const hr = await plaid.holdings(token);
         for (const a of ac.accounts) if (a.type === 'investment') { const x = s.accounts.find(y => y.id === 'p_' + a.account_id); if (x) x.holdings = B.plaidHoldings(hr, a.account_id); }
+        it.has = { ...it.has, holdings: true }; it.holdAt = started; delete it.holdNews;
       } catch (e) { if (e.code === 'NETWORK' || plaid.needsLogin(e.code)) throw e; }
     }
     if (gone()) return { added: 0 };
@@ -387,11 +442,14 @@ async function syncOnce(itemId) {
     // Bills Plaid found, kept per bank and put together for the person
     // (Never fails the update: the charges above are already in, and stopping here would bring them in again next time
     // without matching transfers or telling anyone. The bills are asked for again on the next update.)
-    try { it.bills = B.plaidBills(await plaid.recurring(token)); } catch {}
+    if (wantsExtra(it, s, itemId, 'bills') && (it.billsNews || started - (it.billsAt || 0) >= BILLS_EVERY)) {
+      try { it.bills = B.plaidBills(await plaid.recurring(token)); it.has = { ...it.has, bills: true }; it.billsAt = started; delete it.billsNews; } catch {}
+    }
     if (gone()) return { added };
     B.useCats(s);
     s.plaidBills = Object.values(db.items).filter(x => x.uid === it.uid).flatMap(x => x.bills || []);
     it.cursor = r.cursor; it.syncedAt = Date.now();
+    if (it.news === news) delete it.news;   // news that came while this update ran is for the next one
     // a bank that warned its sign-in runs out soon (webhook) still updates until then, but keeps asking for Reconnect
     if (!it.expiring) { it.error = null; delete it.loginTold; }
     for (const x of s.accounts) if (carried.has(x.id)) delete x.carry;
@@ -417,19 +475,19 @@ async function syncOnce(itemId) {
 // same bank close together become one update.
 const hookTimers = new Map();
 const HOOK_WAIT = Math.max(0, +process.env.PLAID_HOOK_WAIT_MS || 60e3);   // only the tests change it
-function syncSoon(itemId, ms = HOOK_WAIT) {
+function syncSoon(itemId, ms = HOOK_WAIT, opts) {
   if (hookTimers.has(itemId)) return;
   const t = setTimeout(() => {
     hookTimers.delete(itemId);
     const it = db.items[itemId]; if (!it) return;
-    syncItem(itemId).then(() => changed(householdOf(it.uid))).catch(e => { console.error(`Bank sync (${it.inst}):`, e.message); changed([it.uid]); });
+    syncItem(itemId, opts).then(() => changed(householdOf(it.uid))).catch(e => { console.error(`Bank sync (${it.inst}):`, e.message); changed([it.uid]); });
   }, ms);
   t.unref?.(); hookTimers.set(itemId, t);
 }
 function plaidHook(msg) {
   const itemId = typeof msg.item_id === 'string' ? msg.item_id : '', it = db.items[itemId];
   if (!it) return;   // a bank that was disconnected here, or another app's: nothing to do
-  db.hookAt = Date.now();
+  db.hookAt = it.hookAt = Date.now();
   const type = String(msg.webhook_type || ''), code = String(msg.webhook_code || '');
   const errCode = msg.error && typeof msg.error.error_code === 'string' ? msg.error.error_code : '';
   if (type === 'ITEM' && (code === 'PENDING_EXPIRATION' || code === 'PENDING_DISCONNECT' || (code === 'ERROR' && plaid.needsLogin(errCode)))) {
@@ -439,7 +497,16 @@ function plaidHook(msg) {
   }
   if (type === 'ITEM' && code === 'LOGIN_REPAIRED') { it.error = null; delete it.loginTold; delete it.expiring; saveDb(); return syncSoon(itemId, Math.min(HOOK_WAIT, 5e3)); }
   if (type === 'ITEM' && code === 'USER_PERMISSION_REVOKED') { it.error = 'login'; saveDb(); changed([it.uid]); return; }
-  if ((type === 'TRANSACTIONS' && code === 'SYNC_UPDATES_AVAILABLE') || type === 'HOLDINGS' || (type === 'TRANSACTIONS' && code === 'RECURRING_TRANSACTIONS_UPDATE')) return syncSoon(itemId);
+  if ((type === 'TRANSACTIONS' && code === 'SYNC_UPDATES_AVAILABLE') || type === 'HOLDINGS' || (type === 'TRANSACTIONS' && code === 'RECURRING_TRANSACTIONS_UPDATE')) {
+    // The bank has news. It is collected right away when the bank's turn has come (or it was only just connected);
+    // otherwise it waits for its turn, so a bank set to once a day is asked once a day however often Plaid writes.
+    it.news = Date.now();
+    if (type === 'HOLDINGS') it.holdNews = true;
+    if (code === 'RECURRING_TRANSACTIONS_UPDATE') it.billsNews = true;
+    saveDb();
+    if (isYoung(it) || isDue(it)) syncSoon(itemId, HOOK_WAIT, { ifDue: true });
+    return;
+  }
   saveDb();
 }
 // Banks connected before the webhook was set (or when its address changed) are pointed at it once.
@@ -450,25 +517,42 @@ async function pointBanksAtWebhook() {
     catch (e) { console.error(`Couldn’t set the bank webhook for ${it.inst}:`, e.message); if (e.code === 'NETWORK') return; }
   }
 }
+function setBankEvery(uid, itemId, hours) {
+  const it = Object.hasOwn(db.items, itemId) ? db.items[itemId] : null;
+  if (!it || it.uid !== uid) bad('That bank isn’t connected.');
+  const h = Math.round(+hours); if (!EVERY.includes(h)) bad('Pick every 2 days, once a day, twice a day or 3 times a day.');
+  it.every = h; saveDb(); changed([uid]);
+  return `${it.inst} updates ${everyText(h)}`;
+}
+// For the assistant: each bank, how often it updates, and the requests made to Plaid
+const bankUpdates = uid => ({ banks: Object.entries(db.items).filter(([, i]) => i.uid === uid).map(([id, i]) => ({ id, name: i.inst, hours: everyOf(i), how: everyText(everyOf(i)), lastUpdate: i.syncedAt || null, next: nextAt(i), needsSignIn: i.error === 'login', extras: paidExtras(i, stateOf(uid), id) })),
+  requests: plaid.configured ? plaidCalls() : null });
 async function syncAll(uid) {
   let added = 0, banks = 0; const errors = [];
   for (const [id, it] of Object.entries(db.items)) {
     if (uid && it.uid !== uid) continue;
     banks++;
-    try { added += (await syncItem(id)).added; } catch (e) { errors.push(`${it.inst}: ${e.message}`); }
+    try { added += (await syncItem(id, { manual: true })).added; } catch (e) { errors.push(`${it.inst}: ${e.message}`); }
   }
   return { added, errors, banks };
 }
-// Banks whose last update is older than SYNC_HOURS (the app was off, or restarted before their turn). Ones waiting
-// for a sign-in are left for Reconnect.
+// Every few minutes: the banks whose turn has come (see isDue) are updated, one after another. After a restart or a
+// night with the laptop off, the ones that are overdue catch up on the first look. Ones waiting for a sign-in are left
+// for Reconnect.
 const START_SYNC = Math.max(0, +process.env.PLAID_START_SYNC_MS || 30e3);   // only the tests change it
+const SYNC_LOOK = Math.max(50, +process.env.PLAID_LOOK_MS || 10 * 60e3);    // only the tests change it
+let looking = false;
 async function syncOverdue() {
-  const due = Object.entries(db.items).filter(([, it]) => it.error !== 'login' && Date.now() - (it.syncedAt || 0) > SYNC_HOURS * 3600e3);
-  for (const [id, it] of due) {
-    if (db.items[id] !== it) continue;
-    try { await syncItem(id); changed(householdOf(it.uid)); } catch (e) { console.error(`Bank sync (${it.inst}):`, e.message); changed([it.uid]); }
-  }
-  return due.length;
+  if (looking) return; looking = true;
+  try {
+    const due = Object.entries(db.items).filter(([, it]) => isDue(it));
+    for (const [id, it] of due) {
+      if (db.items[id] !== it) continue;
+      try { await syncItem(id, { ifDue: true }); changed(householdOf(it.uid)); } catch (e) { console.error(`Bank sync (${it.inst}):`, e.message); changed([it.uid]); }
+    }
+    if (callsDirty) { callsDirty = false; saveDb(); }
+    return due.length;
+  } finally { looking = false; }
 }
 async function removeItem(uid, itemId) {
   const it = db.items[itemId]; if (!it || it.uid !== uid) bad('That bank isn’t connected.');
@@ -569,24 +653,44 @@ async function moveToSplitIt(uid, id) {
   return { msg: `Moved to Split it. Divide it there under To split, and only your share will count here` };
 }
 // What happened to charges waiting in Split it: once split, only my share counts; once removed there, it's mine again
+const SPLIT_RECHECK = 100;   // how many already-divided charges are looked at again
 const inboxChecked = new Map();   // uid -> last check, so opening the app often doesn't call Split it every time
 async function checkSplitInbox(uid, force) {
   if (!db.splitit?.[uid]) return 0;
-  const waiting = stateOf(uid).txns.filter(x => x.inbox && !x.other); if (!waiting.length) return 0;
+  // Charges still waiting there, and the newest ones already divided there: an expense deleted in Split it, or its
+  // split edited, changes what counts here (it used to stay as first divided).
+  const waiting = stateOf(uid).txns.filter(x => x.inbox && !x.other);
+  const shared = stateOf(uid).txns.filter(x => x.wasInbox && !x.inbox && !x.other && !x.splitOf).sort((a, b) => b.date.localeCompare(a.date)).slice(0, SPLIT_RECHECK);
+  if (!waiting.length && !shared.length) return 0;
   if (!force && Date.now() - (inboxChecked.get(uid) || 0) < 60e3) return 0;
   inboxChecked.set(uid, Date.now());
-  const { result } = await splitItCall(uid, 'inbox_status', { refs: waiting.map(x => x.inbox) });
+  const { result } = await splitItCall(uid, 'inbox_status', { refs: [...waiting.map(x => x.inbox), ...shared.map(x => x.wasInbox)].slice(0, 200) });
   const items = Array.isArray(result?.structuredContent?.items) ? result.structuredContent.items : [];
+  const shareOf = (it, amt) => { const tot = it.totalCents, mine = it.yourShareCents;
+    return Number.isInteger(mine) && mine >= 0 ? (Number.isInteger(tot) && tot > 0 && tot !== Math.round(amt * 100) ? B.round2(amt * mine / tot) : B.round2(mine / 100)) : null; };
   let n = 0;
   for (const it of items) {
-    const t = stateOf(uid).txns.find(x => x.inbox && x.inbox === it?.ref); if (!t) continue;
+    const txns = stateOf(uid).txns, t = txns.find(x => x.inbox && x.inbox === it?.ref);
+    if (!t) {
+      // divided earlier: is it still divided the same way?
+      const u = txns.find(x => x.wasInbox && !x.inbox && x.wasInbox === it?.ref && !x.other && !x.splitOf); if (!u) continue;
+      const part = txns.find(x => x.splitOf === u.id && x.owed), amt = B.round2(-(u.a + (part ? part.a : 0)));
+      if (it.state === 'waiting' || it.state === 'removed') {
+        if (u.c === 'transfer' && !part) continue;   // none of it was mine: its category was changed, which can't be told apart from my own change
+        applyOp(uid, 'txn.inboxBack', { id: u.id, waiting: it.state === 'waiting' }, true); n++; continue;
+      }
+      if (it.state !== 'split' || (!part && u.split)) continue;
+      const share = shareOf(it, amt); if (share == null || Math.abs(share - -u.a) < 0.005 || (u.c === 'transfer' && !part)) continue;
+      const to = text(it.group || it.friend || u.sentTo || 'Split it', 60);
+      applyOp(uid, 'txn.inboxBack', { id: u.id, keep: true }, true);
+      applyOp(uid, 'txn.sent', { id: u.id, to }, true);
+      countMyShare(uid, u.id, amt, share, to); n++; continue;
+    }
     if (it.state === 'removed') { applyOp(uid, 'txn.inboxDone', { id: t.id }, true); n++; continue; }
     if (it.state !== 'split') continue;
     const amt = B.round2(-t.a), to = text(it.group || it.friend || 'Split it', 60);
-    const tot = it.totalCents, mine = it.yourShareCents;
-    const share = Number.isInteger(mine) && mine >= 0 ? (Number.isInteger(tot) && tot > 0 && tot !== Math.round(amt * 100) ? B.round2(amt * mine / tot) : B.round2(mine / 100)) : null;
     applyOp(uid, 'txn.inboxDone', { id: t.id, to }, true);
-    countMyShare(uid, t.id, amt, share, to); n++;
+    countMyShare(uid, t.id, amt, shareOf(it, amt), to); n++;
   }
   if (n) { undo.delete(uid); changed([uid]); }   // Split it has divided or dropped them: Undo can't take that back
   return n;
@@ -1164,7 +1268,7 @@ const PUBLIC_FILES = new Set(['/manifest.webmanifest', '/sw.js', '/qr.js', '/ico
 // ---------- the assistant connector and accounts ----------
 // (a handed-over sign-in can't approve an assistant with one tap: the page asks for the name and password instead)
 const mcp = require('./mcp')({ DATA_DIR, users: () => users, findUser, checkLogin, tooManyTries, noteMiss, slowDown, signedIn, codeMiss: TRIES.codeMiss, codesBlocked: TRIES.codesBlocked, secure, B, sessionUid: req => (accounts.handedOver(req) ? null : sessionUid(req)), clientIp, clientKey, internalIp,
-  stateOf, applyOp, today, nameFor, plaidSync: uid => syncAll(uid), version: VERSION, moveToSplitIt, checkSplitInbox, splitItLinked: uid => !!db.splitit?.[uid],
+  stateOf, applyOp, today, nameFor, plaidSync: uid => syncAll(uid), bankUpdates, setBankEvery, version: VERSION, moveToSplitIt, checkSplitInbox, splitItLinked: uid => !!db.splitit?.[uid],
   checkSplitLinks, splitMatches, acceptSplitMatch, dismissSplitMatch,
   needsCode: uid => accounts.needsCode(uid), checkCode: (uid, code) => accounts.checkCode(uid, code),
   afterWrite: uid => { durable(); changed(householdOf(uid)); } });   // an assistant's change is on disk and on open phones before it answers
@@ -1560,7 +1664,7 @@ async function handle(req, res) {
         health: { version: VERSION, node: process.version, timeZone: TIME_ZONE, uptime: Date.now() - STARTED, dbBytes: fs.existsSync(DB_FILE) ? fs.statSync(DB_FILE).size : 0, receipts, receiptBytes, disk, lastBackupAt,
           copyDir: BACKUP_COPY_DIR, copyAt: copyState.at, copyError: copyState.error, copyNote: copyState.note, copyLocked: !!BACKUP_PASSPHRASE, diskWarning: diskWarning(), recovered: recoveryNote(), publicUrl: process.env.PUBLIC_URL || null, email: !!process.env.RESEND_API_KEY, google: !!process.env.GOOGLE_CLIENT_ID,
           plaid: { configured: plaid.configured, env: plaid.env, banks: Object.keys(db.items).length, used: db.plaidUsed || 0, limit: plaid.env === 'production' ? PLAID_LIMIT : null, back: plaid.redirect || null,
-            webhook: plaid.webhook || null, lastWebhookAt: db.hookAt || null, errors: Object.values(db.items).filter(i => i.error).length }, syncHours: SYNC_HOURS, listeners: listeners.size, dataDir: DATA_DIR } });
+            webhook: plaid.webhook || null, lastWebhookAt: db.hookAt || null, errors: Object.values(db.items).filter(i => i.error).length }, syncHours: BANK_HOURS || 24, listeners: listeners.size, dataDir: DATA_DIR } });
     }
     if (p === '/api/admin/update' && m === 'GET') return send(res, 200, await latestRelease());
     if (p === '/api/admin/recovery-seen' && m === 'POST') {
@@ -1777,6 +1881,10 @@ async function handle(req, res) {
     const r = await syncAll(uid); changed(householdOf(uid));
     return send(res, 200, { ok: true, msg: r.errors.length ? r.errors.join(' ') : r.added ? `${r.added} new transaction${r.added === 1 ? '' : 's'}` : 'Up to date', ...viewFor(uid) });
   }
+  if (p === '/api/plaid/every' && m === 'POST') {   // how often this bank is asked for news
+    const { item, hours } = await readBody(req);
+    return send(res, 200, { ok: true, msg: setBankEvery(uid, String(item || ''), hours), ...viewFor(uid) });
+  }
   if (p === '/api/plaid/fixed' && m === 'POST') {   // after a "Reconnect" in Plaid Link (update mode)
     const { item } = await readBody(req); const it = db.items[item];
     if (!it || it.uid !== uid) return send(res, 404, { error: 'That bank isn’t connected.' });
@@ -1990,9 +2098,9 @@ if (require.main === module) {
     setInterval(() => dailyRates().catch(e => console.error('Daily rates:', e.message)), 15 * 60e3);
     setTimeout(() => dailyRates().catch(e => console.error('Daily rates:', e.message)), 60e3).unref?.();
     if (plaid.configured && plaid.webhook) pointBanksAtWebhook().catch(e => console.error('Bank webhook:', e.message));
-    if (plaid.configured) setInterval(() => syncAll().then(r => r.errors.length && console.error('Bank sync:', r.errors.join(' '))).catch(e => console.error('Bank sync:', e.message)), SYNC_HOURS * 3600e3);
-    // The timer above starts over with every restart, so an update or a laptop that was off could push the next bank
-    // update a whole SYNC_HOURS out, again and again. Banks that are already overdue are updated shortly after the start.
+    // Each bank is updated at its own pace (Settings, Banks): a look every few minutes updates the ones whose turn has
+    // come. The first look is shortly after the start, so a laptop that was off catches up.
+    if (plaid.configured) setInterval(() => syncOverdue().catch(e => console.error('Bank sync:', e.message)), SYNC_LOOK).unref?.();
     if (plaid.configured) setTimeout(() => syncOverdue().catch(e => console.error('Bank sync:', e.message)), START_SYNC).unref?.();
     http.createServer((req, res) => handle(req, res).catch(e => {   // the log gets the path only, never a ?key=
       if (!e.status) console.error(e);

@@ -77,6 +77,35 @@ test('a charge moved to Split it waits there; once divided, only my share counts
   assert.ok((await me.state()).txns.some(x => x.splitOf === t.id && x.owed));
 });
 
+test('a divided charge follows Split it afterwards: split edited, expense deleted, divided again, kept as mine', async () => {
+  const t0 = (await me.state()).txns.find(x => x.wasInbox && x.split), ref = t0.wasInbox;
+  const part = async () => (await me.state()).txns.find(x => x.splitOf === t0.id && x.owed), now = async () => (await me.state()).txns.find(x => x.id === t0.id);
+  const total = Math.round(-(t0.a + (await part()).a) * 100), third = Math.round(total / 3), half = Math.round(total / 2);
+  assert.equal(Math.round(-t0.a * 100), third);
+  // nothing changed there: nothing changes here
+  assert.equal((await me.call('POST', '/api/splitit/inbox/check', {})).data.n, 0);
+  // the split was edited in Split it: my share is half now
+  Object.assign(inbox.get(ref), { yourShareCents: half });
+  assert.equal((await me.call('POST', '/api/splitit/inbox/check', {})).data.n, 1);
+  assert.equal(Math.round(-(await now()).a * 100), half); assert.equal(Math.round(-(await part()).a * 100), total - half);
+  assert.equal((await me.state()).txns.filter(x => x.splitOf === t0.id).length, 1, 'one owed part, not two');
+  // the expense was deleted in Split it: the charge waits there again, and all of it counts here
+  Object.assign(inbox.get(ref), { state: 'waiting' });
+  assert.equal((await me.call('POST', '/api/splitit/inbox/check', {})).data.n, 1);
+  let t = await now();
+  assert.equal(Math.round(-t.a * 100), total); assert.equal(t.split, undefined); assert.equal(await part(), undefined);
+  assert.equal(t.inbox, ref); assert.equal(t.sentTo, 'Split it, to split');
+  // divided again there
+  Object.assign(inbox.get(ref), { state: 'split', group: 'House', totalCents: total, yourShareCents: third });
+  assert.equal((await me.call('POST', '/api/splitit/inbox/check', {})).data.n, 1);
+  t = await now(); assert.equal(Math.round(-t.a * 100), third); assert.equal(t.sentTo, 'House'); assert.equal(t.inbox, undefined);
+  // and then kept as only mine there: all of it counts here and it no longer says Split it
+  Object.assign(inbox.get(ref), { state: 'removed' });
+  assert.equal((await me.call('POST', '/api/splitit/inbox/check', {})).data.n, 1);
+  t = await now(); assert.equal(Math.round(-t.a * 100), total); assert.equal(t.sentTo, undefined); assert.equal(t.wasInbox, undefined); assert.equal(await part(), undefined);
+  assert.equal((await me.call('POST', '/api/splitit/inbox/check', {})).data.n, 0);
+});
+
 test('the assistant can move a charge, and one removed in Split it is all mine again', async () => {
   const t = (await me.state()).txns.find(x => x.a < 0 && !x.other && !x.split && !x.inbox && !x.sentTo && x.c === 'dining');
   assert.match((await tool('move_to_split_it', { id: t.id })).text, /Moved to Split it/);

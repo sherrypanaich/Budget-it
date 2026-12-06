@@ -68,7 +68,18 @@
       'txn.receipt'(s, a) { const t = find(s, a.id); if (a.receipt) t.receipt = text(a.receipt, 2e6); else delete t.receipt; return a.receipt ? 'Receipt added' : 'Receipt removed'; },
       // Moved to Split it to divide later: waiting there in "To split" until someone splits it
       'txn.inbox'(s, a) { const t = find(s, a.id); t.sentTo = 'Split it, to split'; t.inbox = text(a.ref || t.id, 60); return ''; },
-      'txn.inboxDone'(s, a) { const t = find(s, a.id); delete t.inbox; if (a.to) t.sentTo = text(a.to, 60); else delete t.sentTo; return ''; },
+      // Divided in Split it (a.to says with whom): the charge keeps where it waited (wasInbox), so a later change there,
+      // like the expense being deleted or its split edited, can be picked up here too.
+      'txn.inboxDone'(s, a) { const t = find(s, a.id); if (a.to && t.inbox) t.wasInbox = t.inbox; else delete t.wasInbox; delete t.inbox; if (a.to) t.sentTo = text(a.to, 60); else delete t.sentTo; return ''; },
+      // What was divided in Split it isn't any more (the expense was deleted there, or its split changed): the part
+      // housemates owed back joins the charge again, so all of it counts. With a.waiting it waits in Split it once more.
+      'txn.inboxBack'(s, a) {
+        const t = find(s, a.id), part = s.txns.find(x => x.splitOf === t.id && x.owed);
+        if (part) { t.a = B.round2(t.a + part.a); delete t.split; s.txns = s.txns.filter(x => x !== part); }
+        if (a.waiting && t.wasInbox) { t.inbox = t.wasInbox; t.sentTo = 'Split it, to split'; delete t.wasInbox; }
+        else if (!a.keep) { delete t.sentTo; delete t.wasInbox; }
+        return '';
+      },
       'txn.sent'(s, a) { const t = find(s, a.id); t.sentTo = text(a.to, 60); if (a.ref) t.sentRef = text(a.ref, 60); return ''; },
       // Sent to Split it with "count only my share": the part housemates owe back becomes its own line that isn't spending.
       'txn.share'(s, a) {
@@ -76,7 +87,7 @@
         if (t.a >= 0 || t.split || !(amt > 0 && amt < -t.a)) return '';
         t.a = B.round2(t.a + amt); t.split = true; t.fresh = false;
         delete t.orig; delete t.norate;
-        const { receipt, pair, sentTo, sentRef, inbox, changed, plaidId, ...rest } = t;
+        const { receipt, pair, sentTo, sentRef, inbox, wasInbox, changed, plaidId, ...rest } = t;
         s.txns.push({ ...rest, id: t.id + '-2', a: -amt, c: 'transfer', splitOf: t.id, set: true, owed: text(a.to, 60) || true, note: 'Owed back by housemates' + (a.to ? ' (' + text(a.to, 60) + ')' : '') });
         return `Only your share ($${(-t.a).toFixed(2)}) counts in your budget`;
       },
@@ -120,7 +131,7 @@
         delete t.orig; delete t.norate;   // split parts are in home money from here on
         // The second part is its own line: it doesn't take the receipt, the transfer match, the Split it marks or a
         // "the bank changed this" note with it.
-        const { receipt, pair, sentTo, sentRef, inbox, changed, plaidId, ...rest } = t;
+        const { receipt, pair, sentTo, sentRef, inbox, wasInbox, changed, plaidId, ...rest } = t;
         s.txns.push({ ...rest, id: t.id + '-2', a: -amt, c: a.c, splitOf: t.id, set: true });
         return `Moved $${amt.toFixed(2)} to ${B.catName(a.c)}`;
       },
