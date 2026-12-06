@@ -3,7 +3,7 @@
   "name": "io.github.sherrypanaich/budget-it",
   "title": "Budget it",
   "description": "Self-hosted household budget: spending, budgets, bills and accounts, synced with Plaid",
-  "version": "1.9.2",
+  "version": "1.9.3",
   "websiteUrl": "https://github.com/sherrypanaich/budget-it",
   "repository": {
     "url": "https://github.com/sherrypanaich/Budget-it",
