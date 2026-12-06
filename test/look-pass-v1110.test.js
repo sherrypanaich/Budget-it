@@ -78,3 +78,11 @@ test('with amounts hidden, an amount inside a sentence, a pill or a chart scale 
   // every page and every pop-up passes through it
   assert.match(PAGE, /for \(const x of parts\) if \(x\.childNodes\.length\) el\.append\(x\);\n  \}\n  maskAmounts\(root\);\n\}/);
 });
+
+test('chart scales stay short, and a goal name on Home takes two lines', () => {
+  const line = PAGE.split('\n').find(l => l.startsWith('const kscale = '));
+  const kscale = eval(line.replace('const kscale = ', '(').replace(/;\s*$/, ')'));
+  assert.deepEqual([0, 850, 1500, 20000, 203000, 999999, 1200000, 19632000, -4200].map(kscale), ['$0', '$850', '$1.5k', '$20k', '$203k', '$1M', '$1.2M', '$20M', '−$4.2k']);
+  assert.equal((PAGE.match(/\$\{kscale\(v\)\}<\/text>/g) || []).length, 3);
+  assert.match(css, /\.hero \.split small:first-child\{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;/);
+});

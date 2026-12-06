@@ -16,6 +16,8 @@
 ### Fixed
 - **The sign-in and join pages have the new look.** Since v1.3.0 they showed the old purple page with a very large picture on any screen taller than a small phone. They now match the app and the sign-in pages of Split it and Drive it.
 - **Hidden amounts are all hidden.** With the eye turned off, the big figures were blurred but amounts inside sentences, on pills and on chart scales still showed ("Next: Car loan $232.66 tomorrow", "Over by $585", "Up $4,200 since July"). Each of those now reads "$•••" until you tap the eye again.
+- **A long goal name fits on Home.** On the main card a goal's name takes up to two lines instead of being cut after a few words.
+- **Chart scales stay short.** A scale reads "$1.5k", "$20k" or "$1.2M", never a long row of digits.
 - **A long budget name wraps.** On a small phone a long name was cut off beside its amount.
 - **Pay that is due today reads right.** When your pay is due today and has not landed yet, Home and Safe to spend say so, instead of "for the 0 days until your next pay".
 - **"Can I afford it?" answers for a day far ahead.** Picking a day more than six weeks away used to show nothing. It now says the day is too far ahead to tell, and the day picker stops at about five and a half months.
