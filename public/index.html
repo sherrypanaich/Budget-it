@@ -406,7 +406,7 @@ nav.tabs .brand,.addlbl,nav.tabs .railonly{display:none}
 @media (min-width:760px){.hero.glow,.hero.owing{border-radius:32px}.hero.glow .split b{font-size:22px;line-height:28px}.qtiles button{min-height:76px}}
 
 /* Plans: pick a month, see every bill in it. Settings: named groups, the same in every app. */
-.planh .mpick{margin:0}
+.addrow{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin:0;padding:16px;border-top:1px solid var(--line);min-height:56px}.addrow svg{width:20px;height:20px}   /* the month sits beside the title, as on Budgets and Activity; adding a bill ends the list */
 .billsum{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0;padding:14px 16px;border-bottom:1px solid var(--line);font:400 14px/20px var(--font-sans);color:var(--ink-muted)}
 .billsum b{font:600 15px/20px var(--font-sans);color:var(--ink)}
 .setg{display:block;margin:20px 4px 8px;font:600 12px/16px var(--font-sans);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-muted)}
@@ -963,9 +963,9 @@ function plans() {
     ${p >= 1 && !g.acct && !g.debt ? '<span class="pill good">Done</span>' : `<button class="btn sm${g.acct || g.debt ? '' : ' primary'}" type="button" data-goal="${g.id}">${g.acct || g.debt ? 'Edit' : 'Add to goal'}</button>`}</div>`; }).join('')}</div>`
     : emptyCard('No goals yet', 'Saving for a trip, a laptop or a rainy day? Budget it tells you how much to put away each month.', '<button class="btn primary" type="button" data-act="newgoal">New goal</button>');
   const tags = B.tagTotals(S);
-  return cols(`<header class="top"><h1>Plans</h1></header>
-  ${up.length ? `<div class="sec-h planh">${pmPick}<button class="link" type="button" data-act="addbill">Add a bill</button></div>${billHero}<div class="card"><div class="cal">${cal}</div></div>
-  <div class="card">${occ.length ? billSum + occ.map(b => payRow(b, PM === CUR)).join('') : `<p class="billsum"><span>No bills in ${mName}.</span></p>`}</div>
+  return cols(`<header class="top"><h1>Plans</h1>${up.length ? pmPick : ''}</header>
+  ${up.length ? `${billHero}<div class="card"><div class="cal">${cal}</div></div>
+  <div class="card">${occ.length ? billSum + occ.map(b => payRow(b, PM === CUR)).join('') : `<p class="billsum"><span>No bills in ${mName}.</span></p>`}<button class="link addrow" type="button" data-act="addbill">${svg('plus', '')}Add a bill</button></div>
   ${yearly.length ? sec('Once a year') + `<div class="card">${yearly.map(b => payRow({ ...b, of: 1 }, false)).join('')}</div>` : ''}
   <p class="small muted" style="margin:8px 4px 0">About ${money(billM, { round: true })} a month across the year${yearly.length ? ', yearly bills included' : ''}. Found from charges that repeat${up.some(b => b.bank) ? ' and by your bank' : ''}${(S.myBills || []).length ? ', plus ones you added' : ''}. Reminders come ${B.remindDays(S) === 1 ? 'the evening before' : B.remindDays(S) + ' days before'} each bill. <button class="link" type="button" data-act="settings">Change in Settings</button></p>`
   : emptyCard('No bills found yet', 'Budget it spots bills from charges that repeat each month, like rent, your phone or Netflix. They show up here after a second month. You can add ones it can’t spot.', '<button class="btn" type="button" data-act="addbill">Add a bill</button>')}
@@ -2312,7 +2312,7 @@ function whatsnew() {
   sheet(`<span><span class="ver">v1.10.0</span> <span class="muted small" style="font-weight:700">December 6, 2026</span></span><h3>Settings that match your other apps</h3>
   <p style="margin:-4px 0 0">Small things that make Budget it look and read the same as Split it, Drive it and Home it.</p>
   <div class="rel"><h4>New</h4><ul><li>Each bank has an Updates picker under Accounts: 3 times a day, twice a day, once a day or every 2 days. Update at the top still asks right away.</li></ul>
-  <h4>Improved</h4><ul><li>Look in Settings is one switch with three parts, Auto, Day and Night, the same as in your other apps.</li></ul>
+  <h4>Improved</h4><ul><li>Look in Settings is one switch with three parts, Auto, Day and Night, the same as in your other apps.</li><li>On Plans, the month sits beside the title, as on Budgets and Activity, so the bills total is the first thing you see. Add a bill is at the end of the list.</li></ul>
   <h4>Fixed</h4><ul><li>The small headings in Settings and the bills summary on Plans use the right lettering and size.</li><li>On a laptop, a setting alone in its group fills the card, with no empty half beside it.</li></ul></div>
   <details class="rel"><summary><b>v1.9.3 · Plain names, nothing cut off</b></summary><div>
   <p style="margin:-4px 0 0">Stores, bills and accounts read the way you’d say them instead of the way your bank prints them, and nothing on a screen is cut short.</p>

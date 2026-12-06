@@ -126,7 +126,9 @@ test('Plans shows every bill of the month you pick, Settings is in named groups,
       const now = await list(), m0 = await month();
       const n = +/^(\d+) (bills?|payments?)/.exec(now.sum)[1];
       assert.equal(now.rows, n, 'the total line counts every payment listed: ' + now.sum);
-      assert.match(await page.$eval('.planh + .hero', e => e.innerText), /\$[\d,]+/, 'the month\'s hero shows its amount');
+      assert.match(await page.$eval('header.top + .hero', e => e.innerText), /\$[\d,]+/, 'the month\'s hero shows its amount, right under the title');
+      assert.ok(await page.$('header.top .mpick'), 'the month picker sits beside the title, as on Budgets and Activity');
+      assert.equal(await page.$eval('.billsum', e => e.parentElement.lastElementChild.innerText.trim()), 'Add a bill', 'the list of bills ends with Add a bill');
       // next month: a different month, every bill still listed (none drop off once paid)
       await page.click('.mpick [data-planm]:last-of-type'); await page.waitForTimeout(150);
       assert.notEqual(await month(), m0, 'the month changed');
