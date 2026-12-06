@@ -1,5 +1,21 @@
 # What's new in Budget it
 
+## v1.11.0 · December 6, 2026
+
+**Accounts that add up at a glance.** Totals on Accounts, pop-ups that end like your other apps, and a sign-in page with the new look.
+
+### New
+- **A total for each kind of account.** On Accounts, a heading with more than one account under it (Savings, Credit card) shows what they add up to. On a laptop, a card beside the chart shows what your net worth is made of, one bar per kind.
+
+### Improved
+- **Pop-ups end the same way in every app.** Each pop-up has a Close in its top corner, and its main button (Save, Add) is on the right with Cancel on the left, the same as Split it and Drive it.
+- **Assistants live in Settings.** The block about connecting Claude, Muse or ChatGPT left the Accounts page. It is in Settings, under Your other apps and assistants, with the list of what an assistant can do.
+- **Home on a laptop.** The greeting runs across the page and the two columns start level, with the main card leading the left one.
+
+### Fixed
+- **The sign-in and join pages have the new look.** Since v1.3.0 they showed the old purple page with a very large picture on any screen taller than a small phone. They now match the app and the sign-in pages of Split it and Drive it.
+- **A long budget name wraps.** On a small phone a long name was cut off beside its amount.
+
 ## v1.10.0 · December 6, 2026
 
 **Settings that match your other apps.** Small things that make Budget it look and read the same as Split it, Drive it and Home it.

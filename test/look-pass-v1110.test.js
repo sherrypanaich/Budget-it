@@ -1,0 +1,35 @@
+// v1.11.0 look pass: pop-ups that end like the other apps, Home's heading on a laptop, and a sign-in page with the new look.
+// These read the pages' source, so they run anywhere. Run with: node --test test/look-pass-v1110.test.js
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const pub = f => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+const PAGE = pub('index.html');
+const css = PAGE.slice(PAGE.indexOf('<style>'), PAGE.indexOf('</style>'));
+
+test('every pop-up has a Close in its corner and its main button on the right, as in Split it and Drive it', () => {
+  assert.match(PAGE, /<button class="icon-btn sheetx" type="button" data-close aria-label="Close">/);
+  assert.match(css, /\.sheet \.btns>\.btn\.primary:first-child:not\(:only-child\)\{order:2\}/);
+  assert.match(css, /\.sheet>\.in>\.grab\+h3\{padding-right:56px/);   // a long title never runs under the Close
+});
+
+test('on a laptop Home\'s heading runs across both columns and the two columns start level', () => {
+  assert.match(PAGE, /if \(WIDE\(\)\) return head \+ cols\(hero \+ quick \+ upH \+ needsH \+ recentH \+ foot, saveH \+ tiles, true\);/);
+});
+
+test('a long budget name wraps instead of being cut off', () => {
+  assert.match(css, /\.bud \.h b\{white-space:normal/);
+});
+
+test('the sign-in and join pages get the new look on a screen of any height', () => {
+  for (const f of ['login.html', 'join.html']) {
+    const page = pub(f), style = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
+    // v1.3.0 left a "max-height:640px" block open, which hid the whole new look on any taller screen
+    assert.doesNotMatch(style, /@media \(max-height:640px\)\{\s*(\/\*|:root|main|body|html)/, f);
+    let depth = 0; for (const ch of style) { if (ch === '{') depth++; if (ch === '}') depth--; assert.ok(depth >= 0, f + ': a } too many'); }
+    assert.equal(depth, 0, f + ': every { is closed');
+    assert.match(style, /main\{background:var\(--surface\)!important;box-shadow:var\(--lift\)!important/, f);
+  }
+});
