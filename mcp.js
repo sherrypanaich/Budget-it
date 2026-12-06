@@ -590,7 +590,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const y = !x || x === 'this year' ? t.slice(0, 4) : x === 'last year' ? String(+t.slice(0, 4) - 1) : /^\d{4}$/.test(x) ? x : null;
         if (!y) throw new Error(`year has to be like ${t.slice(0, 4)}, or “this year” or “last year”.`);
         const r = B.yearReview(s, y, t);
-        if (!r.count) return `No spending in ${y} in Budget it yet.`;
+        // early January, asked without a year: say that last year is there (the answer used to be a dead end)
+        if (!r.count) return `No spending in ${y} in Budget it yet.` + (!x && B.yearReview(s, String(+y - 1), t).count ? ` For last year, ask for ${+y - 1}.` : '');
         return [`${y}${y === t.slice(0, 4) ? ' so far' : ''}: earned ${$(r.earned)}, spent ${$(r.spent)}, kept ${$(r.kept)}${r.rate !== null ? ` (${r.rate}% of income)` : ''}.`,
           'By category: ' + r.cats.map(c => `${c.name} ${$(c.spent)}`).join(', ') + '.',
           r.places.length ? 'Top places: ' + r.places.map(p => `${said(p.name)} ${$(p.total)} (${p.count}x)`).join(', ') + '.' : '',

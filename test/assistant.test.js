@@ -100,6 +100,7 @@ test('dates, months and amounts the way people say them', async () => {
   assert.doesNotMatch(await ok('list_transactions', { category: 'Groceries' }), /Corner gas bar/);
   await fails('budget_status', { month: '2026-13' }, /month has to be a month like/);
   assert.match(await ok('year_review', { year: 'last year' }), /No spending in \d{4}/);
+  assert.doesNotMatch(await ok('year_review', { year: 'last year' }), /ask for/, 'the hint about last year is only for a question with no year');
   await fails('year_review', { year: 'twenty' }, /year has to be like/);
   assert.match(await ok('month_report', { month: '2020-01' }), /No transactions in 2020-01 in Budget it/);
   // goals and budgets
