@@ -10,6 +10,7 @@
 ### Improved
 - **Look is one switch.** In Settings, Auto, Day and Night are one switch with three parts, the same as in your other apps, instead of three loose buttons.
 - **Plans starts with the number.** The month picker sits beside the title, the same place as on Budgets and Activity, so what is still to pay is the first thing on the page. Add a bill moved to the end of the bills list.
+- **Save purchase stays in reach.** On the Add a purchase sheet, the Save button stays at the bottom of the sheet while the categories and the date scroll behind it, so adding a cash purchase never needs a scroll.
 
 ### Fixed
 - The small headings in Settings ("Look", "Reminders", "Saving") and the bills summary on Plans were drawn in the wrong lettering and size. They now match the rest of the app.

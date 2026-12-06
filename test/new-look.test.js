@@ -153,6 +153,25 @@ test('Plans shows every bill of the month you pick, Settings is in named groups,
 });
 
 // v1.10.0: each bank says how often it updates by itself, and you pick it in one tap. Made-up banks, no real ones.
+test('Add a purchase: Save stays in view at the bottom of the sheet on a 320px and a 390px phone', { skip: why, timeout: 120000 }, async () => {
+  assert.match(css, /\.sheet \.btn\.stick\{[^}]*position:sticky/);
+  const browser = await pw.chromium.launch();
+  try {
+    for (const width of [320, 390]) {
+      const page = await openPhone(browser, width);
+      await page.locator('#tabs button').nth(2).click(); await page.waitForSelector('.sheet #ok'); await page.waitForTimeout(500);
+      const at = () => page.evaluate(() => { const b = document.querySelector('.sheet #ok').getBoundingClientRect(), s = document.querySelector('.sheet'); return { top: b.top, bottom: b.bottom, vh: innerHeight, more: s.scrollHeight > s.clientHeight + 1, wide: document.documentElement.scrollWidth > innerWidth }; });
+      const open = await at();
+      assert.ok(open.more, 'the sheet is longer than the screen, which is why Save has to stay put');
+      assert.ok(open.top > 0 && open.bottom <= open.vh, `Save purchase is in view as the sheet opens at ${width}px ${JSON.stringify(open)}`);
+      await page.evaluate(() => { document.querySelector('.sheet').scrollTop = 99999; }); await page.waitForTimeout(200);
+      const end = await at();
+      assert.ok(end.bottom <= end.vh && !end.wide, `and still there at the end of the sheet ${JSON.stringify(end)}`);
+      await page.context().close();
+    }
+  } finally { await browser.close().catch(() => {}); }
+});
+
 test('Banks: each bank has an Updates picker and the page says how often Plaid was asked; a laptop that sends neither shows neither', { skip: why, timeout: 120000 }, async () => {
   const browser = await pw.chromium.launch();
   try {
