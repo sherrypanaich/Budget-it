@@ -2,13 +2,15 @@
 
 ## v1.10.1 · December 6, 2026
 
-**Bills paid a day early or a day late land in the right month.** Rent sent on the 30th for the 1st, or a bill your bank took on the 1st instead of the 28th, no longer confuses Plans, safe to spend or the money calendar.
+**Bills and paydays that move by a day or two land where they belong.** Rent sent on the 30th for the 1st, a bill your bank took on the 1st instead of the 28th, or pay that comes on the Friday before a weekend no longer confuses Plans, safe to spend or the money calendar.
 
 ### Fixed
 - **A bill paid just before or after the month turns counts for the month it was due.** Rent due on the 1st and sent on the 30th showed as late for the whole next month, and safe to spend held its money back a second time. A bill due on the 28th and taken on the 1st ticked off the next month’s bill instead of the late one. A payment within 6 days of a due day now counts for that due day.
 - **A bill you added that your bank charges also show is counted once.** When you added Rent or Netflix by hand and Budget it also spotted it in your charges, it was listed twice, held back twice in safe to spend and drawn twice on the money calendar, and the one you added never showed as paid. The two are now one bill: yours, with its payments and price changes.
 - **A bill no longer drops off the list on the 1st.** A spotted bill whose last payment went out a day or two early looked "stopped" on the first days of the next month, so it left Plans and its money came back into safe to spend for a few days.
 - **A bill due at the end of the month is still late on the 1st.** A bill due on the 30th and not paid was forgotten at midnight and showed as due next month. It now stays late for 6 days, the same as any other late bill. A bill you add today is never late for a day before you added it.
+- **Payday that moves for a weekend.** Pay for the 1st that came on Friday the 30th was expected again two days later, so safe to spend left out a whole month of bills for those days. Pay on the 15th that once came on the 14th was skipped on the 14th of later months ("next pay: the 30th"). Budget it now works out the day each payday is meant for, moves it to the Friday when it has seen that happen, and knows a payday that came early has come. The money calendar draws such a payday once.
+- **The morning of payday.** Until the bank showed the deposit, the next payday jumped a whole pay period ahead, so safe to spend held back two more weeks of bills and dropped, then bounced back when the deposit arrived. Pay that is due today, or was due in the last 2 days and hasn't shown yet, is now expected today.
 - **Safe to spend and the money calendar agree about bills on a card.** For a card with its statement dates, the calendar left a card-paid bill to the card payment, but safe to spend held the bill back and the card payment too. Safe to spend now does the same as the calendar.
 
 ## v1.10.0 · December 6, 2026

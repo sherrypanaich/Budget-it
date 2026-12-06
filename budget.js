@@ -346,19 +346,49 @@
     // Every 1 or 2 weeks can look like twice a month over a few months, so check the gaps first.
     const gaps0 = []; for (let i = 1; i < dates.length; i++) gaps0.push(Math.round((new Date(dates[i]) - new Date(dates[i - 1])) / 864e5));
     const weekly = dates.length >= 3 && gaps0.every(g => g === gaps0[0] && (g === 7 || g === 14));
-    let next, every;
+    let next, every, payDoms = null, coming = [];
+    const last = dates[dates.length - 1], GRACE = 2;   // a bank can take a day or two to show a deposit
     if (!weekly && clusters.length <= 2 && dates.length >= 2 && (clusters.length === 1 ? monthsBetween(ymOf(dates[0]), ymOf(dates[dates.length - 1])) >= 1 : true)) {
       every = clusters.length === 2 ? 'twice a month' : 'monthly';
-      for (let i = 1; i <= 62 && !next; i++) { const d = add(today, i); if (clusters.some(c => Math.min(c, daysIn(ymOf(d))) === dayOf(d))) next = d; }
+      // The day each payday is meant for. Pay due on the 15th comes on the 13th or 14th when the 15th is on a weekend,
+      // and pay for the 1st can come on the 30th: the day it is meant for is the one seen most often (the later one on
+      // a tie), not the earliest one seen. With the earliest, pay on the 15th was skipped on the 14th ("next: the 30th").
+      const kinds = clusters.map(c => {
+        const mem = dates.map(dayOf).filter(d => near(c, d)), wrap = mem.some(d => d >= 28) && mem.some(d => d <= 4), pos = d => wrap && d <= 4 ? d + 31 : d;
+        const n = {}; for (const d of mem) n[d] = (n[d] || 0) + 1;
+        // every one on the last day of its month (or the Friday before, when that is a weekend): the day is the month's end
+        const fri = d => { const w = new Date(d + 'T12:00:00').getDay(); return w === 6 ? add(d, -1) : w === 0 ? add(d, -2) : d; };
+        const ends = dates.filter(x => near(c, dayOf(x))), atEnd = ends.every(x => { const e = `${ymOf(x)}-${daysIn(ymOf(x))}`; return x === e || x === fri(e); });
+        const dom = atEnd ? 31 : +Object.keys(n).sort((a, b) => n[b] - n[a] || pos(+b) - pos(+a))[0];
+        return { dom, early: atEnd ? ends.some(x => dayOf(x) !== daysIn(ymOf(x))) : mem.some(d => pos(d) < pos(dom)) };   // early: it has come before its day, so a weekend moves it to the Friday
+      });
+      payDoms = kinds.map(k => k.dom).sort((a, b) => a - b);
+      const cands = [];
+      for (let ym = prevYm(ymOf(today)), i = 0; i < 9; i++, ym = nextYm(ym)) for (const k of kinds) {
+        let d = `${ym}-${String(Math.min(k.dom, daysIn(ym))).padStart(2, '0')}`;
+        if (k.early) { const w = new Date(d + 'T12:00:00').getDay(); if (w === 6) d = add(d, -1); else if (w === 0) d = add(d, -2); }
+        cands.push(d);
+      }
+      // The next one is the first that hasn't come yet. One that came a few days early has come (pay for the 1st that
+      // landed on the 30th used to be expected again two days later, so safe to spend left out a month of bills).
+      const came = c => dates.some(x => { const g = daysFrom(x, c); return g >= -GRACE && g <= 4; });
+      coming = cands.sort().filter(c => c >= add(today, -GRACE) && !came(c)); next = coming[0];
     } else {
       const gaps = []; for (let i = 1; i < dates.length; i++) gaps.push(Math.round((new Date(dates[i]) - new Date(dates[i - 1])) / 864e5));
       gaps.sort((a, b) => a - b); const g = Math.max(7, gaps[Math.floor(gaps.length / 2)]);
       every = g === 14 ? 'every 2 weeks' : g === 7 ? 'every week' : `every ${g} days`;
-      next = dates[dates.length - 1]; while (next <= today) next = add(next, g);
+      next = add(last, g); while (next < add(today, -GRACE)) next = add(next, g);
+      for (let i = 0, d = next; i < 30; i++, d = add(d, g)) coming.push(d);
     }
+    // Pay that is due today, or was due in the last 2 days and hasn't shown up yet (a holiday, or the bank hasn't sent it
+    // yet this morning), is still the next payday: it is expected today. It used to jump a whole pay period ahead on
+    // the morning of payday, so safe to spend held back two more weeks of bills until the deposit arrived.
+    const due = next < today ? next : null; if (due) next = today;
+    coming[0] = next;   // the paydays to come, the next one first (the money calendar)
     return { name: showName(list[list.length - 1].m), amount, every, next, last: list[list.length - 1].date, days: Math.round((new Date(next + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5),
+      ...(due ? { late: true, due } : {}), coming,
       // how the paydays after the next one fall (the money calendar): days of the month, or a number of days apart
-      ...(/month/.test(every) ? { doms: clusters.slice().sort((a, b) => a - b) } : { gap: every === 'every 2 weeks' ? 14 : every === 'every week' ? 7 : +every.replace(/\D/g, '') || 14 }) };
+      ...(/month/.test(every) ? { doms: payDoms } : { gap: every === 'every 2 weeks' ? 14 : every === 'every week' ? 7 : +every.replace(/\D/g, '') || 14 }) };
   }
   // What's free until the next payday: money in chequing, minus what you owe on cards, minus bills due before then.
   // ---------- house bills a housemate pays (from Split it) ----------
@@ -995,14 +1025,8 @@
     const ev = new Map(), add = (date, n, a, kind, more = {}) => { if (date < today || date > end || !a) return; if (!ev.has(date)) ev.set(date, []); ev.get(date).push({ n, a: round2(a), kind, ...more }); };
     // Pay: the next payday, then the ones after it
     const p = payday(st, today);
-    if (p) {
-      let d = p.next;
-      for (let i = 0; i < 20 && d <= end; i++) {
-        add(d, p.name, p.amount, 'pay');
-        if (p.doms) { const after = addDays(d, 1), opts = p.doms.map(x => domOnOrAfter(after, x)).sort(); d = opts[0]; }
-        else d = addDays(d, p.gap || 14);
-      }
-    }
+    // (payday() lists them, so a payday that a weekend moves to the Friday is drawn once, on the Friday)
+    if (p) for (const d of p.coming.slice(0, 40)) { if (d > end) break; add(d, p.name, p.amount, 'pay'); }
     // Bills paid from chequing (or from an account Budget it can't tell), month after month. Card bills are in the card payment.
     const cardIds = new Set(own.filter(a => a.type === 'Credit card').map(a => a.id)), billKeys = new Set();
     for (const b of upcoming(st, today)) {

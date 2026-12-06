@@ -84,7 +84,8 @@ test('every time it comes counts: safe to spend, per day, the money calendar, re
   const s = B.safeToSpend(st, '2026-11-09');
   assert.equal(s.payday.next, '2026-11-15');
   assert.deepEqual(s.bills.map(b => [b.n, b.due]), [['Daycare', '2026-11-10'], ['Streamy', '2026-11-12']]);
-  // a later payday: Daycare twice before it
+  // a later payday (the pay of the 15th has come in): Daycare twice before it
+  st.txns.push(T('2026-11-15', 'PAYROLL ACME', 2000, 'income'));
   const s2 = B.safeToSpend(st, '2026-11-16');
   assert.equal(s2.bills.filter(b => b.n === 'Daycare').length, 2);
   // the money calendar puts each one in
