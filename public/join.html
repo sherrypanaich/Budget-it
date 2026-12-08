@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="referrer" content="no-referrer">
 <title>Join Budget it</title>
+<link rel="icon" href="/icon.svg?v=4" type="image/svg+xml">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4">
 <style>
 :root{--bg:#F5F1E8;--surface:#fff;--ink:#14112A;--edge:#14112A;--pop:#14112A;--muted:#5D5870;--hl:#FFD23F;--owe:#E0243C;--dot:rgba(20,17,42,.07)}
 @media (prefers-color-scheme:dark){:root{--bg:#121019;--surface:#1D1A2A;--ink:#F1EEFF;--edge:#9C94C8;--pop:#5B5391;--muted:#ADA7C6;--owe:#FF6B7D;--dot:rgba(241,238,255,.10)}}
@@ -28,7 +30,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #2a78d6;outline-offset:2p
 .by{margin:-8px 0 14px;font-weight:700;font-size:.8rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
 .hint{font-size:.82rem;margin:6px 0 0}
 a{color:var(--ink)}
-@media (max-height:640px){@font-face{font-family:"Bricolage Grotesque";src:url(/ds/fonts/BricolageGrotesque-Variable.woff2) format("woff2");font-weight:200 800;font-display:swap}
+@font-face{font-family:"Bricolage Grotesque";src:url(/ds/fonts/BricolageGrotesque-Variable.woff2) format("woff2");font-weight:200 800;font-display:swap}
 @font-face{font-family:"DM Sans";src:url(/ds/fonts/DMSans-Variable.woff2) format("woff2");font-weight:100 1000;font-display:swap}
 :root{--bg:#f3ede4;--surface:#fffdf9;--surface2:#e8dfd2;--line:#d8cdbd;--edge:#857866;--ink:#201a13;--muted:#5f5547;--hl:#f7a823;--on-hl:#2a1a02;--hl-ink:#8a5200;--hl-soft:#fbe6bd;--owe:#b3213d;--ok:#0e5c8c;--focus:#0e5c8c;--halo:0 8px 22px rgba(190,120,10,.30);--pop:transparent;--dot:transparent;color-scheme:light}
 @media (prefers-color-scheme:dark){:root{--bg:#12100e;--surface:#1c1916;--surface2:#2a2521;--line:#3a332c;--edge:#8a7e71;--ink:#f6f0e7;--muted:#b8ada0;--hl:#ffb545;--on-hl:#2a1a02;--hl-ink:#ffb545;--hl-soft:#3a2a10;--owe:#ff8f9d;--ok:#8fd0fa;--focus:#8fd0fa;--halo:0 10px 36px rgba(255,181,69,.28);color-scheme:dark}}
@@ -47,6 +49,14 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--focus)!important;ou
 .by{font-size:12px!important;letter-spacing:.08em!important;font-weight:600!important}
 .or::before,.or::after{background:var(--line)!important;opacity:1!important;height:1px!important}
 .bmark{width:56px;height:56px;margin:0 0 14px}.bmark svg{width:56px;height:56px;display:block}
+/* v1.11.0: the same card as Split it and Drive it: lifted off the page, small labels, a plain link, the app's mark at their size */
+:root{--lift:0 12px 30px rgba(70,50,20,.16)}
+@media (prefers-color-scheme:dark){:root{--lift:0 16px 40px rgba(0,0,0,.55)}}
+main{background:var(--surface)!important;box-shadow:var(--lift)!important;padding:24px!important;max-width:360px!important}
+label{font-size:14px!important;margin:12px 0 6px!important}
+.links a,a.link{text-decoration:none!important}
+.bmark,.bmark svg{width:44px!important;height:44px!important}
+main>form{max-width:none!important;border:0!important;border-radius:0!important;box-shadow:none!important;padding:0!important;background:none!important}
 </style>
 <script>/* feels like an app: no pinch zoom on iPhone (Safari ignores user-scalable=no) */document.addEventListener("gesturestart",function(e){e.preventDefault()},{passive:false});</script>
 </head>

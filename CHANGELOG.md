@@ -1,5 +1,35 @@
 # What's new in Budget it
 
+## v1.11.0 · December 8, 2026
+
+**Accounts that add up at a glance.** Totals on Accounts, pop-ups that end like your other apps, and a sign-in page with the new look.
+
+### New
+- **A total for each kind of account.** On Accounts, a heading with more than one account under it (Savings, Credit card) shows what they add up to. On a laptop, a card beside the chart shows what your net worth is made of, one bar per kind.
+
+### Improved
+- **Pop-ups end the same way in every app.** Each pop-up has a Close in its top corner, and its main button (Save, Add) is on the right with Cancel on the left, the same as Split it and Drive it.
+- **A charge's pop-up has its Close too.** The pop-up for one charge and the "Is this right?" check start with the charge, not a title, so they had no Close in the corner. They do now, the same as every other pop-up.
+- **Assistants live in Settings.** The block about connecting Claude, Muse or ChatGPT left the Accounts page. It is in Settings, under Your other apps and assistants, with the list of what an assistant can do.
+- **Every page starts the same way on a laptop.** On Home, Budgets, Plans and Activity the heading runs across the page, with the month at the right edge, and the two columns start level.
+- **Enter saves on a laptop.** In a pop-up, pressing Enter in a box presses its main button (Save, Add, Create), so you can type an amount and press Enter. In "Can I afford it?" Enter presses Check. On a phone the return key still only puts the keyboard away.
+- **Buttons answer the mouse.** On a laptop, a button changes shade when the pointer is over it, so you can tell what a click will hit. Touch screens are unchanged.
+- **More on the first screen of a laptop.** On Home, Recent moved into the right column, under Save more, so your latest charges show without scrolling. Trends puts the categories beside the chart, so the whole page fits on one screen. Phones are unchanged.
+- **Even gaps on Home and Trends.** The card under the quick-add box and the year button under the Trends card sat a touch closer than everything else on the page. They use the same gap now.
+
+### Fixed
+- **The join page has the app's icon in its browser tab.** It showed a blank page icon.
+- **The sign-in and join pages have the new look.** Since v1.3.0 they showed the old purple page with a very large picture on any screen taller than a small phone. They now match the app and the sign-in pages of Split it and Drive it.
+- **Hidden amounts are all hidden.** With the eye turned off, the big figures were blurred but amounts inside sentences, on pills and on chart scales still showed ("Next: Car loan $232.66 tomorrow", "Over by $585", "Up $4,200 since July"). Each of those now reads "$•••" until you tap the eye again.
+- **A long goal name fits on Home.** On the main card a goal's name takes up to two lines instead of being cut after a few words.
+- **Chart scales stay short.** A scale reads "$1.5k", "$20k" or "$1.2M", never a long row of digits.
+- **A long budget name wraps.** On a small phone a long name was cut off beside its amount.
+- **Pay that is due today reads right.** When your pay is due today and has not landed yet, Home and Safe to spend say so, instead of "for the 0 days until your next pay".
+- **"Can I afford it?" answers for a day far ahead.** Picking a day more than six weeks away used to show nothing. It now says the day is too far ahead to tell, and the day picker stops at about five and a half months.
+- **The subscriptions tile on Year** says how many there are, what they cost and "a year" on three clean lines. The word Subscriptions used to break in two.
+- **A short window keeps every tab.** With the phone on its side, or a laptop window that is short or zoomed in, the side bar ran off the bottom and Activity, Accounts and Settings could not be reached. The bar now tightens to fit, and scrolls if it still cannot.
+- **An account's details line starts level.** In the pop-up for one account, the small line with the bank, the last four digits and when it last updated started a little further in than the name above it. It now lines up.
+
 ## v1.10.1 · December 8, 2026
 
 **Bills and paydays that move by a day or two land where they belong.** Rent sent on the 30th for the 1st, a bill your bank took on the 1st instead of the 28th, or pay that comes on the Friday before a weekend no longer confuses Plans, safe to spend or the money calendar.

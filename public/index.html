@@ -357,6 +357,7 @@ nav.tabs .brand,.addlbl,nav.tabs .railonly{display:none}
   .toast,.selbar{left:calc(50% + 136px)}
   .dash{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:32px;align-items:start}
   .dash .col-side{position:sticky;top:24px}
+  .dash .col-side.long{position:static}   /* Home: Recent sits in the side column, which is then taller than the window and must scroll with the page */
   .dash .col-side .goal{grid-template-columns:64px minmax(0,1fr)}.dash .col-side .goal>.btn,.dash .col-side .goal>.pill{grid-column:2;justify-self:start}   /* the side column is as narrow as a phone: the button goes under the words */
   .dash .col-side>.sec-h:first-child{margin-top:64px}
   .dash.page .col-side>.sec-h:first-child{margin-top:0}
@@ -429,13 +430,15 @@ h3+.setg{margin-top:4px}
 .cando ul{margin:0;padding:0 0 10px 18px;color:var(--ink-muted);font:500 14px/22px var(--body);columns:2;column-gap:28px}
 .tile{align-content:space-between}
 .tile small{white-space:normal;overflow:visible;overflow-wrap:anywhere}
+/* v1.11.0: a goal's name on Home's main card takes up to two lines instead of ending in "…"; the figures under both names stay level */
+.hero .split small:first-child{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}.hero .split>*{align-content:end}
 .tile b .cents{font-size:.8em}
 .tile b.fit{font-size:max(13px,min(22px,calc(100cqw/(var(--n,8)*.56))))}
 .col-side .tiles{gap:12px}.col-side .tiles .tile{padding:14px 12px}
 .top+.planh{margin-top:0}
 .rt small,.needs small,.note,p.muted,p.small{text-wrap:pretty}
 /* facts joined by a dot: a dot never ends a line or starts one (dotify() makes each fact a piece; the first piece on a line hides its dot) */
-.dots.dots{display:flex;flex-wrap:wrap;margin-left:-.9em;clip-path:inset(0 0 0 .9em)}
+.dots.dots{display:flex;flex-wrap:wrap;margin-left:-.9em!important;clip-path:inset(0 0 0 .9em)}
 .dots>span{position:relative;padding-left:.9em;min-width:0}
 .dots>span::before{content:'·';position:absolute;left:.3em}
 @media (max-width:560px){.cando ul{columns:1}.goal{grid-template-columns:64px minmax(0,1fr)}.goal>.btn,.goal>.pill{grid-column:2;justify-self:start}}
@@ -444,6 +447,34 @@ h3+.setg{margin-top:4px}
 .lookseg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border-radius:16px;background:var(--surface-200);box-shadow:inset 0 0 0 1px var(--line-strong)}
 .lookseg button{min-height:44px;border:0;border-radius:12px;background:none;color:var(--ink-muted);font:600 15px/20px var(--body);cursor:pointer}
 .lookseg button[aria-pressed="true"]{background:var(--glow-soft);color:var(--glow-ink)}
+/* v1.11.0: on a small phone a budget's name wraps instead of ending in "…" ("Home & bills"); the amount keeps its own line height */
+.bud .h b{white-space:normal;overflow:visible;overflow-wrap:anywhere;min-width:0}
+.bud .h .amt,.bud .h .pill{flex:none;white-space:nowrap}
+/* v1.11.0: pop-ups end like the other apps: the way out (Cancel, Done, Later) on the left, the main button on the right, and a round Close at the top */
+.sheet .btns>.btn.primary:first-child:not(:only-child){order:2}
+.sheet>.in{position:relative}
+.sheet .sheetx{position:absolute;top:12px;right:0;z-index:3}
+.sheet>.in>.grab+h3{padding-right:56px;min-height:28px}
+.sheet>.in>.steps+h3{padding-right:56px;min-height:28px}.sheet .sheetx.low{top:30px}
+/* on a laptop a pop-up has no handle above its title, so the Close moves up to stay level with the title */
+@media (min-width:760px){.sheet .sheetx{top:-8px}.sheet .sheetx.low{top:12px}.rev-card>.sheetx{top:10px}}
+.rev-card:has(>.sheetx){position:relative}.rev-card>.sheetx{top:10px;right:10px}.rev-card:has(>.sheetx)>small:first-of-type{padding-right:44px}.rev-card:has(>.sheetx)>small:first-of-type:not(.dots){display:block}
+/* v1.11.0 Accounts: each kind of account shows its total, and the laptop's side column shows what the net worth is made of */
+.sec-n{font:600 13px/16px var(--body);color:var(--ink-muted);white-space:nowrap}
+.made{display:grid;gap:14px}
+.made .mk{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:baseline}
+.made .mk span{font:500 15px/20px var(--body)}
+.made .mk b{font:600 15px/20px var(--body)}
+.made .mk b.neg{color:var(--alert-ink)}
+.made .mk .bar{grid-column:1/-1}
+.made .mk .bar>i{display:block;height:100%;border-radius:999px;background:var(--cool-ink)}
+.made .mk .bar>i.neg{background:var(--alert-ink)}
+/* A short window (a phone on its side, a zoomed-in laptop): the side bar tightens so every tab stays in reach. */
+@media (min-width:760px) and (max-height:560px){nav.tabs .in{overflow-y:auto;scrollbar-width:none}nav.tabs .in::-webkit-scrollbar{display:none}nav.tabs .in .add{flex:0 0 auto}nav.tabs .in .tab{flex:0 1 64px;min-height:40px;padding-block:2px}}
+@media (min-width:1100px) and (max-height:560px){nav.tabs .in .tab{flex-basis:56px}}
+@media (min-width:760px) and (max-height:480px){nav.tabs .in .brand{display:none}nav.tabs .in .add{margin-bottom:8px}}
+/* With a mouse, a button answers when the pointer is over it. Touch screens are left alone. */
+@media (hover:hover){.btn:not(.primary):not(.danger):not(:disabled):hover{background:var(--surface-200)}.btn.primary:not(:disabled):hover{filter:brightness(1.08)}.btn.danger:not(:disabled):hover{background:var(--alert-soft)}.icon-btn:hover{filter:brightness(1.15)}}
 </style>
 <script>/* feels like an app: no pinch zoom on iPhone (Safari ignores user-scalable=no) */document.addEventListener("gesturestart",function(e){e.preventDefault()},{passive:false});</script>
 </head>
@@ -488,6 +519,8 @@ const money = (v, o = {}) => (v < 0 && !o.abs ? '−' : '') + '$' + fmt(v, o.rou
 const curMoney = (v, cur, o = {}) => { if (!cur || cur === B.homeCur(S)) return money(v, o);
   let s; try { s = new Intl.NumberFormat('en-CA', { style: 'currency', currency: cur, minimumFractionDigits: o.round ? 0 : 2, maximumFractionDigits: o.round ? 0 : 2 }).format(o.abs ? Math.abs(v) : v); } catch { s = fmt(o.abs ? Math.abs(v) : v, o.round ? 0 : 2) + ' ' + cur; }
   return s.replace('-', '−'); };
+// A chart's scale in short: $850, $1.5k, $20k, $1.2M. Never "$19632k".
+const kscale = v => { const a = Math.abs(v), t = n => +n.toFixed(a >= 1e7 || (a >= 1e4 && a < 1e6) ? 0 : 1); return (v < 0 ? '−' : '') + '$' + (a >= 999500 ? t(a / 1e6) + 'M' : a >= 1000 ? t(a / 1000) + 'k' : Math.round(a)); };
 const moneyC = v => { const s = fmt(v).split('.'); return `${v < 0 ? '−' : ''}$${s[0]}<span class="cents">.${s[1]}</span>`; };
 // For a tile: the number, sized to fit (the cents are smaller, so they count as two characters)
 const tileNum = (v, style = '') => `<b class="fit" style="--n:${fmt(v).split('.')[0].length + 3 + (v < 0 ? 1 : 0)}${style ? ';' + style : ''}">${moneyC(v)}</b>`;
@@ -571,7 +604,7 @@ async function cloudBoot() {
   if (!st) { document.getElementById('view').innerHTML = `<div class="empty" style="margin-top:30vh;flex-direction:column;text-align:center"><span><strong>Couldn’t open your budget</strong>Check your connection, then try again.</span><div class="btns" style="justify-content:center"><button class="btn primary" type="button" onclick="location.reload()">Try again</button></div></div>`; return true; }
   CLOUD = true; TODAY = B.ymd(new Date());
   DEMO_OPS = window.makeBudgetOps(B, { today: () => TODAY, rid: p => p + Math.random().toString(16).slice(2, 10), sample: window.budgetSample });
-  setView({ me: { id: uid, name: name.split(' ')[0] || 'there', owner: true }, today: TODAY, version: '1.10.1', plaid: { configured: false, env: 'sandbox' }, items: [], cloud: true, state: st });
+  setView({ me: { id: uid, name: name.split(' ')[0] || 'there', owner: true }, today: TODAY, version: '1.11.0', plaid: { configured: false, env: 'sandbox' }, items: [], cloud: true, state: st });
   if (B.noteWorth(S, TODAY)) cloudSave();
   // Open on a second device too: when the other one saves, this one catches up.
   CCOL.doc('state').onSnapshot(sn => {
@@ -634,7 +667,7 @@ function demoBoot() {
   TODAY = B.ymd(new Date());
   let st = store.get('bi-demo-v1');
   if (!st || st.day !== TODAY) st = { day: TODAY, state: { hiddenBills: [], seenNew: 0, ...window.budgetSample(TODAY) } };
-  setView({ me: { id: 'demo', name: 'Sherry', owner: true }, today: TODAY, version: '1.10.1', plaid: { configured: false, env: 'sandbox' }, items: [], demo: true, state: st.state });
+  setView({ me: { id: 'demo', name: 'Sherry', owner: true }, today: TODAY, version: '1.11.0', plaid: { configured: false, env: 'sandbox' }, items: [], demo: true, state: st.state });
 }
 async function api(op, args, quiet) {
   if (!LAPTOP) {
@@ -847,7 +880,7 @@ function home() {
     return `<section class="hero${st === 'over' ? ' owing' : st === 'new' ? '' : ' glow'}" aria-label="Dining out and shopping, last 7 days"><p class="lbl">Dining out and shopping · last 7 days</p>
       <p class="line">${line}</p>${bigC(big)}${bar}<p class="hline">${hl}</p>
       <div class="split">${wTile}${gTile}</div>
-      <p class="hline">Groceries and bills don’t count here.${safe ? ` Payday ${dOf(safe.payday.next).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })} · <button class="link" type="button" data-act="safe" style="margin:-10px 0;padding:10px 0">What’s left until then?</button>` : ''}</p></section>`; })()
+      <p class="hline">Groceries and bills don’t count here.${safe ? ` ${safe.payday.days === 0 ? 'Payday is today' : 'Payday ' + dOf(safe.payday.next).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' })} · <button class="link" type="button" data-act="safe" style="margin:-10px 0;padding:10px 0">${safe.payday.days === 0 ? 'What’s left until it lands?' : 'What’s left until then?'}</button>` : ''}</p></section>`; })()
     : T.limit
     ? `<section class="hero${T.left < 0 ? ' owing' : ' glow'}" aria-label="This month"><p class="lbl">${monName(CUR, 1)} · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go</p>
       <p class="line">${T.left < 0 ? 'Over budget by' : 'Left to spend'}</p>${bigC(Math.abs(T.left))}
@@ -887,9 +920,10 @@ function home() {
   // Bills and budgets have their own pages (Plans, Budgets), so Home keeps one line for what's next: the next payment,
   // how much is due in the next 3 weeks, and chequing's lowest point. A budget that's over is already under Needs you.
   const nx = upAll[0], wd = x => new Date(x + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' });
-  const upH = nx || calH ? `<div class="card" style="margin-top:14px"><button class="needs" type="button" data-go="plans">${ni('calcheck', !(fc && !fc.noChequing && fc.low.bal < fc.cushion) && !(nx && nx.late))}<span><b>${nx ? `${nx.late ? 'Late? ' : 'Next: '}${esc(billName(nx.n))} ${money(nx.a)} ${nx.days === 0 ? 'today' : nx.days === 1 ? 'tomorrow' : nx.late ? 'was due ' + wd(nx.due) : wd(nx.due)}` : esc(lowLine(fc))}</b><small>${nx ? `${upAll.length} payment${upAll.length === 1 ? '' : 's'}, ${money(upSum, { round: true })} in the next 3 weeks` : 'Money calendar'}${nx && fc && !fc.noChequing ? ' · ' + esc(lowLine(fc)) : ''}</small></span>${chev}</button></div>` : '';
+  const upH = nx || calH ? `<div class="card" style="margin-top:16px"><button class="needs" type="button" data-go="plans">${ni('calcheck', !(fc && !fc.noChequing && fc.low.bal < fc.cushion) && !(nx && nx.late))}<span><b>${nx ? `${nx.late ? 'Late? ' : 'Next: '}${esc(billName(nx.n))} ${money(nx.a)} ${nx.days === 0 ? 'today' : nx.days === 1 ? 'tomorrow' : nx.late ? 'was due ' + wd(nx.due) : wd(nx.due)}` : esc(lowLine(fc))}</b><small>${nx ? `${upAll.length} payment${upAll.length === 1 ? '' : 's'}, ${money(upSum, { round: true })} in the next 3 weeks` : 'Money calendar'}${nx && fc && !fc.noChequing ? ' · ' + esc(lowLine(fc)) : ''}</small></span>${chev}</button></div>` : '';
   const recentH = sec('Recent', '<button class="link" type="button" data-go="activity">See all</button>') + `<div class="card">${recent.map(txnRow).join('') || '<p class="pad muted" style="margin:0">Nothing yet.</p>'}</div>`;
-  const foot = `<p class="foot">Budget it v${esc(VIEW.version)}${VIEW.demo ? ' preview · sample data' : VIEW.cloud ? ' · saved privately to your Claude account' : ''} · <button class="link" type="button" data-act="whatsnew">What’s new</button></p>`;
+  // one fact per line when there is more than the version, so a dot never hangs at the end of a line
+  const foot = `<p class="foot">Budget it v${esc(VIEW.version)}${VIEW.demo ? ' preview · sample data' : ''}${VIEW.cloud && !VIEW.demo ? '<br>Saved privately to your Claude account' : ''}${VIEW.demo || VIEW.cloud ? '<br>' : ' · '}<button class="link" type="button" data-act="whatsnew">What’s new</button></p>`;
   // Save more: what you kept this month, and the easy places to keep more. This is what the app is for.
   const saveH = (() => { if (!hasData()) return '';
     const inM = B.moneyIn(S, CUR), outM = B.totals(S, CUR).spent, kept = inM - outM, inP = B.moneyIn(S, PREV), keptP = inP - B.totals(S, PREV).spent;
@@ -904,7 +938,7 @@ function home() {
     const debtH = debts.slice(0, 2).map(d => `<button class="row" type="button" data-acct="${esc(d.id)}">${ticK('target', '--c7')}<span class="rt"><b>${esc(d.name)}: debt-free ${(ym => monName(ym, 1) + ' ' + ym.slice(0, 4))(Array.from({ length: d.months }).reduce(y => B.nextYm(y), CUR))}</b><small style="white-space:normal">${money(d.owe, { round: true })} left at ${d.apr}% · ${money(d.pay, { round: true })} a month · ${money(d.interest, { round: true })} interest to go</small></span>${chev}</button>`).join('');
     rows = mv + debtH + rows;
     return rows ? sec('Save more') + `<div class="card savemore">${rows}</div>` : ''; })();
-  if (WIDE()) return cols(head + hero + quick + upH + needsH + recentH + foot, saveH + tiles);
+  if (WIDE()) return head + cols(hero + quick + upH + needsH + foot, saveH + tiles + recentH, true).replace('class="col-side"', 'class="col-side long"');   // the heading runs across both columns, so Settings sits at the page's right edge as in Split it and Drive it
   return head + hero + quick + upH + saveH + needsH + tiles + recentH + foot;
 }
 
@@ -927,7 +961,7 @@ function budgets() {
   const unset = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id) && !S.budgets[c.id]);
   const planned = B.counted(S).reduce((s, c) => s + S.budgets[c], 0), goalsM = S.goals.reduce((s, g) => s + B.goalMonthly(g, TODAY, S), 0);
   const inc = S.expectIncome || B.moneyIn(S, PREV) || 0, free = inc - planned - goalsM;
-  return cols(head + `<section class="hero${cur && T.left < 0 ? ' owing' : ''}"><p class="lbl">${monName(month, 1)}</p><p class="line">${cur ? (T.left < 0 ? 'Over budget by' : 'Left in budgets') : 'Spent'}</p>${bigC(cur ? Math.abs(T.left) : T.spent)}
+  return head + cols(`<section class="hero${cur && T.left < 0 ? ' owing' : ''}"><p class="lbl">${monName(month, 1)}</p><p class="line">${cur ? (T.left < 0 ? 'Over budget by' : 'Left in budgets') : 'Spent'}</p>${bigC(cur ? Math.abs(T.left) : T.spent)}
   <p class="hline">${cur ? `${money(T.spent, { round: true })} spent of ${money(T.limit, { round: true })}. The line on each bar is today.` : `The budget was ${money(T.limit, { round: true })}. ${T.spent <= T.limit ? 'You stayed under by ' + money(T.limit - T.spent, { round: true }) + '.' : 'You went over by ' + money(T.spent - T.limit, { round: true }) + '.'}`}</p></section>
   ${sec('Categories', '<span style="display:flex;gap:14px"><button class="link" type="button" data-act="cats">Edit</button><button class="link" type="button" data-act="rules">Rules</button></span>')}
   <div class="card">${st.map(budRow).join('')}</div>
@@ -964,7 +998,7 @@ function plans() {
     ${p >= 1 && !g.acct && !g.debt ? '<span class="pill good">Done</span>' : `<button class="btn sm${g.acct || g.debt ? '' : ' primary'}" type="button" data-goal="${g.id}">${g.acct || g.debt ? 'Edit' : 'Add to goal'}</button>`}</div>`; }).join('')}</div>`
     : emptyCard('No goals yet', 'Saving for a trip, a laptop or a rainy day? Budget it tells you how much to put away each month.', '<button class="btn primary" type="button" data-act="newgoal">New goal</button>');
   const tags = B.tagTotals(S);
-  return cols(`<header class="top"><h1>Plans</h1>${up.length ? pmPick : ''}</header>
+  return `<header class="top"><h1>Plans</h1>${up.length ? pmPick : ''}</header>` + cols(`
   ${up.length ? `${billHero}<div class="card"><div class="cal">${cal}</div></div>
   <div class="card">${occ.length ? billSum + occ.map(b => payRow(b, PM === CUR)).join('') : `<p class="billsum"><span>No bills in ${mName}.</span></p>`}<button class="link addrow" type="button" data-act="addbill">${svg('plus', '')}Add a bill</button></div>
   ${yearly.length ? sec('Once a year') + `<div class="card">${yearly.map(b => payRow({ ...b, of: 1 }, false)).join('')}</div>` : ''}
@@ -987,7 +1021,7 @@ function chart() {
   const x = d => P.l + (d - 1) / (n - 1) * (W - P.l - P.r), y = v => H - P.b - v / max * (H - P.t - P.b);
   const path = a => a.map((v, i) => `${i ? 'L' : 'M'}${x(i + 1).toFixed(1)},${y(v).toFixed(1)}`).join('');
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Everyday spending so far in ${monName(CUR, 1)} compared with ${monName(PREV, 1)}">
-  ${[0, max / 2, max].map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${P.l - 6}" y="${y(v) + 3.5}" text-anchor="end" font-size="11.5" fill="var(--muted)">$${v >= 1000 ? (v / 1000) + 'k' : v}</text>`).join('')}
+  ${[0, max / 2, max].map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${P.l - 6}" y="${y(v) + 3.5}" text-anchor="end" font-size="11.5" fill="var(--muted)">${kscale(v)}</text>`).join('')}
   ${[1, 10, 20, n].map(d => `<text x="${x(d)}" y="${H - 5}" text-anchor="middle" font-size="11.5" fill="var(--muted)">${d}</text>`).join('')}
   ${lim ? `<line x1="${P.l}" x2="${W - P.r}" y1="${y(lim)}" y2="${y(lim)}" stroke="var(--bad)" stroke-width="1.5" stroke-dasharray="4 3"/><text x="${W - P.r}" y="${y(lim) - 5}" text-anchor="end" font-size="11.5" fill="var(--bad)" font-weight="700">Budget ${money(lim, { round: true })}</text>` : ''}
   <path d="${path(was)}" fill="none" stroke="var(--muted)" stroke-width="2" opacity=".6"/>
@@ -1018,7 +1052,7 @@ function activity() {
   ${q && list.length ? `<p class="small muted" style="margin:0 4px 8px">${list.length} match${list.length === 1 ? '' : 'es'} in every month, ${money(-list.reduce((s, t) => s + (t.a < 0 && !t.other && !t.hidden && t.c !== 'transfer' ? t.a : 0), 0))} spent.</p>` : ''}
   ${selecting ? '<p class="small muted" style="margin:0 4px 8px">Tap charges to pick them, then change them all at once below.</p>' : ''}<div class="card">${html || `<p class="pad muted" style="margin:0">${q || filter !== 'all' ? 'Nothing matches. Try another word or amount.' : 'Nothing this month yet.'}</p>`}</div>
   ${list.length > shown ? `<button class="btn block" type="button" data-act="more" style="margin-top:12px">Show ${Math.min(200, list.length - shown)} more</button>` : ''}`;
-  return WIDE() ? cols(head + mainH, statsH, true) : head + statsH + mainH;
+  return WIDE() ? head + cols(mainH, statsH, true) : head + statsH + mainH;   // v1.11.0: on every page the heading runs across and both columns start level
 }
 
 /* ---------- Trends ---------- */
@@ -1040,7 +1074,7 @@ function trends() {
     <rect x="${x(i) - bw / 2}" y="${y(h + e)}" width="${bw}" height="${Math.max(0, y(h) - y(h + e))}" fill="var(--ink-muted)" stroke="var(--surface-100)" stroke-width="2"/>
     <text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="11.5" fill="var(--muted)">${monName(m).slice(0, n > 7 ? 1 : 3)}</text></g>`; }).join('');
   const chart = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Spending each month for the last ${n} months">
-    ${[0, max / 2, max].map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${P.l - 6}" y="${y(v) + 3.5}" text-anchor="end" font-size="11.5" fill="var(--muted)">$${v >= 1000 ? v / 1000 + 'k' : v}</text>`).join('')}
+    ${[0, max / 2, max].map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${P.l - 6}" y="${y(v) + 3.5}" text-anchor="end" font-size="11.5" fill="var(--muted)">${kscale(v)}</text>`).join('')}
     ${bars}<line x1="${P.l}" x2="${W - P.r}" y1="${y(avgAll)}" y2="${y(avgAll)}" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="4 3"/><text x="${P.l + 2}" y="${y(avgAll) - 5}" font-size="11.5" font-weight="700" fill="var(--ink)" paint-order="stroke" stroke="var(--surface-100)" stroke-width="4" stroke-linejoin="round">Usual ${money(avgAll, { round: true })}</text></svg>`;
   // Each category: a usual month, last month, and how last month compared with the months before it
   const rows = SPENDY().map(c => { const vals = ms.map(m => sp(c.id, m)), prior = avgOf(before.map(m => sp(c.id, m))), lastV = sp(c.id, last);
@@ -1048,12 +1082,13 @@ function trends() {
     .filter(r => r.vals.some(v => v > 0)).sort((a, b) => b.usual - a.usual);
   const spark = vals => { const mx = Math.max(1, ...vals); return `<svg viewBox="0 0 ${vals.length * 8} 24" width="${vals.length * 8}" height="24" aria-hidden="true">${vals.map((v, i) => { const h = Math.max(1.5, v / mx * 22); return `<rect x="${i * 8 + 1}" y="${24 - h}" width="5.5" height="${h}" rx="1.5" fill="var(--ink)" opacity="${i === vals.length - 1 ? .4 : 1}"/>`; }).join('')}</svg>`; };
   const big = rows.filter(r => r.ch !== null && Math.abs(r.ch) >= .2 && Math.abs(r.lastV - r.prior) > 25).sort((a, b) => Math.abs(b.ch) - Math.abs(a.ch)).slice(0, 3);
-  return head + `<section class="hero plain"><div class="htext"><p class="lbl">A usual month</p>${bigC(avgAll)}<p class="hline">Average spending over the last ${full.length} full months, home &amp; bills included. ${monName(last, 1)} was ${money(every(last) + homeOf(last), { round: true })}.</p></div></section>
-  <button class="btn block" type="button" data-sub="year" style="margin-top:12px">${svg('star')} Your ${TODAY.slice(0, 4)} so far</button>
+  const top = `<section class="hero plain"><div class="htext"><p class="lbl">A usual month</p>${bigC(avgAll)}<p class="hline">Average spending over the last ${full.length} full months, home &amp; bills included. ${monName(last, 1)} was ${money(every(last) + homeOf(last), { round: true })}.</p></div></section>
+  <button class="btn block" type="button" data-sub="year" style="margin-top:16px">${svg('star')} Your ${TODAY.slice(0, 4)} so far</button>
   ${sec('Each month')}<div class="card"><div class="chartbox">${chart}</div><div class="legend"><span><i style="border-color:var(--ink-muted);border-top-width:8px"></i>Everyday</span><span><i style="border-color:var(--line-strong);opacity:.45;border-top-width:8px"></i>Home &amp; bills</span><span><i style="border-color:var(--ink);border-top-style:dashed"></i>Usual</span></div></div>
-  ${big.length ? sec(`${monName(last, 1)} stood out`) + `<div class="card">${big.map(r => `<button class="needs" type="button" data-trend="${r.c.id}"><span class="n" style="background:var(${r.ch > 0 ? '--alert-soft' : '--cool-soft'});color:var(${r.ch > 0 ? '--alert-ink' : '--cool-ink'})">${r.ch > 0 ? '↑' : '↓'}</span><span><b>${esc(r.c.name)} ${r.ch > 0 ? 'up' : 'down'} ${Math.round(Math.abs(r.ch) * 100)}%</b><small>${money(r.lastV, { round: true })} in ${monName(last, 1)}, usually ${money(r.prior, { round: true })}</small></span>${svg('back', 'ico chev')}</button>`).join('')}</div>` : ''}
-  ${sec('By category')}<div class="card">${rows.map(r => `<button class="row" type="button" data-trend="${r.c.id}">${tic(r.c.id)}<span class="rt"><b>${esc(r.c.name)}</b><small>Usually ${money(r.usual, { round: true })} a month${r.ch !== null ? ` · ${monName(last)} ${r.ch >= 0 ? '+' : '−'}${Math.round(Math.abs(r.ch) * 100)}%` : ''}</small></span>${spark(r.vals)}</button>`).join('')}</div>
-  <p class="small muted" style="margin:10px 4px 0">The faded bar is ${monName(CUR, 1)} so far. Income and transfers are left out.</p>`;
+  ${big.length ? sec(`${monName(last, 1)} stood out`) + `<div class="card">${big.map(r => `<button class="needs" type="button" data-trend="${r.c.id}"><span class="n" style="background:var(${r.ch > 0 ? '--alert-soft' : '--cool-soft'});color:var(${r.ch > 0 ? '--alert-ink' : '--cool-ink'})">${r.ch > 0 ? '↑' : '↓'}</span><span><b>${esc(r.c.name)} ${r.ch > 0 ? 'up' : 'down'} ${Math.round(Math.abs(r.ch) * 100)}%</b><small>${money(r.lastV, { round: true })} in ${monName(last, 1)}, usually ${money(r.prior, { round: true })}</small></span>${svg('back', 'ico chev')}</button>`).join('')}</div>` : ''}`;
+  const cat = `${sec('By category')}<div class="card">${rows.map(r => `<button class="row" type="button" data-trend="${r.c.id}">${tic(r.c.id)}<span class="rt"><b>${esc(r.c.name)}</b><small>Usually ${money(r.usual, { round: true })} a month${r.ch !== null ? ` · ${monName(last)} ${r.ch >= 0 ? '+' : '−'}${Math.round(Math.abs(r.ch) * 100)}%` : ''}</small></span>${spark(r.vals)}</button>`).join('')}</div>`;
+  const note = `<p class="small muted" style="margin:10px 4px 0">The faded bar is ${monName(CUR, 1)} so far. Income and transfers are left out.</p>`;
+  return head + (WIDE() ? cols(top + note, cat, true) : top + cat + note);   // on a laptop the categories sit beside the chart, so the whole page shows without scrolling
 }
 /* ---------- Year in review ---------- */
 let yr = null;
@@ -1069,7 +1104,7 @@ function yearPage() {
     <p class="hline">${r.earned ? `${money(r.earned, { round: true })} came in, so you ${r.kept >= 0 ? 'kept ' + money(r.kept, { round: true }) : 'spent ' + money(-r.kept, { round: true }) + ' more than came in'}${r.rate !== null && r.rate > 0 ? ` (${r.rate}% of your income)` : ''}.` : 'Transfers between your accounts are left out.'}</p></div></section>
   <div class="tiles"><div class="tile"><small>Biggest</small><b>${r.big ? monName(r.big.ym) : '–'}</b><small>${r.big ? money(r.big.spent, { round: true }) : ''}</small></div>
     <div class="tile"><small>Lightest</small><b>${r.small ? monName(r.small.ym) : '–'}</b><small>${r.small ? money(r.small.spent, { round: true }) : ''}</small></div>
-    <div class="tile"><small>Subscrip&shy;tions</small><b>${money(r.subsYear, { round: true })}</b><small>a year, ${r.subs} subs</small></div></div>
+    <div class="tile"><small>${r.subs} sub${r.subs === 1 ? '' : 's'}</small><b>${money(r.subsYear, { round: true })}</b><small>a year</small></div></div>
   ${sec('Where it went')}<div class="card">${r.cats.map(c => `<button class="row" type="button" data-yc="${esc(c.cat)}">${tic(c.cat)}<span class="rt"><b>${esc(c.name)}</b><span class="ybar"><i style="width:${Math.max(2, c.spent / top * 100).toFixed(1)}%;background:var(${colorOf(c.cat)})"></i></span></span><span class="amt">${money(c.spent, { round: true })}</span></button>`).join('')}</div>`;
   const side = `${r.places.length ? sec('Top places') + `<div class="card">${r.places.map((p, k) => `<button class="row" type="button" data-search="${esc(p.name)}"><span class="tic rank">${k + 1}</span><span class="rt"><b>${esc(p.name)}</b><small>${p.count} time${p.count === 1 ? '' : 's'} · ${esc(B.catName(p.cat))}</small></span><span class="amt">${money(p.total, { round: true })}</span></button>`).join('')}</div>` : ''}
   ${r.months.length > 1 ? sec('Month by month') + `<div class="card"><div class="chartbox">${yearBars(r.months)}</div></div>` : ''}
@@ -1079,7 +1114,7 @@ function yearPage() {
 function yearBars(ms) {
   const W = 320, H = 140, P = { l: 34, r: 6, t: 12, b: 20 }, n = ms.length, bw = Math.min(22, (W - P.l - P.r) / n * .6);
   const max = Math.max(500, Math.ceil(Math.max(...ms.map(m => m.spent)) / 1000) * 1000), x = i => P.l + (i + .5) * (W - P.l - P.r) / n, y = v => H - P.b - v / max * (H - P.t - P.b);
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Spending each month">${[0, max / 2, max].map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${P.l - 6}" y="${y(v) + 3.5}" text-anchor="end" font-size="11.5" fill="var(--muted)">$${v >= 1000 ? v / 1000 + 'k' : v}</text>`).join('')}
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Spending each month">${[0, max / 2, max].map(v => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${P.l - 6}" y="${y(v) + 3.5}" text-anchor="end" font-size="11.5" fill="var(--muted)">${kscale(v)}</text>`).join('')}
   ${ms.map((m, i) => `<rect x="${x(i) - bw / 2}" y="${y(m.spent)}" width="${bw}" height="${Math.max(0, y(0) - y(m.spent))}" rx="2" fill="var(${m.ym === CUR ? '--line' : '--c1'})" stroke="var(--edge)" stroke-width="1.5"/><text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="11.5" fill="var(--muted)">${monName(m.ym).slice(0, n > 7 ? 1 : 3)}</text>`).join('')}</svg>`;
 }
 // Net worth at the end of each month (and today), as a line.
@@ -1088,7 +1123,7 @@ function worthChart(nw) {
   if (pts.length < 2) return '';
   const W = 320, H = 130, P = { l: 40, r: 10, t: 14, b: 20 }, n = pts.length, vs = pts.map(p => p.v);
   let lo = Math.min(0, ...vs), hi = Math.max(...vs); const step = Math.max(500, Math.ceil((hi - lo) / 2 / 500) * 500); lo = Math.floor(lo / step) * step; hi = Math.max(lo + step * 2, Math.ceil(hi / step) * step);
-  const x = i => P.l + i / (n - 1) * (W - P.l - P.r), y = v => H - P.b - (v - lo) / (hi - lo) * (H - P.t - P.b), k = v => `${v < 0 ? '−' : ''}$${Math.abs(v) >= 1000 ? +(Math.abs(v) / 1000).toFixed(1) + 'k' : Math.abs(v)}`;
+  const x = i => P.l + i / (n - 1) * (W - P.l - P.r), y = v => H - P.b - (v - lo) / (hi - lo) * (H - P.t - P.b), k = kscale;
   const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
   const ch = pts[n - 1].v - pts[0].v;
   return sec('Over time') + `<div class="card"><div class="chartbox"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Net worth over the last ${n} months">
@@ -1156,25 +1191,24 @@ function accounts() {
   const nw = own.reduce((s, a) => s + hb(a), 0), have = own.filter(a => a.bal > 0).reduce((s, a) => s + hb(a), 0), owe = -own.filter(a => a.bal < 0).reduce((s, a) => s + hb(a), 0);
   const groups = {}; own.forEach(a => { (groups[a.type] = groups[a.type] || []).push(a); });
   const newest = Math.max(0, ...own.map(a => a.synced || 0));
+  const gsum = as => as.reduce((t, a) => t + hb(a), 0);
+  // what the net worth is made of, one line per kind of account, each bar against the biggest
+  const parts = Object.entries(groups).map(([g, as]) => [g, gsum(as)]).filter(p => Math.abs(p[1]) >= 0.5), top = Math.max(1, ...parts.map(p => Math.abs(p[1])));
+  const made = parts.length > 1 ? sec('What makes it up') + `<div class="card pad made">${parts.map(([g, v]) => `<div class="mk"><span>${esc(g)}</span><b class="num${v < 0 ? ' neg' : ''}">${money(v, { round: true })}</b><i class="bar"><i style="width:${Math.max(3, Math.round(Math.abs(v) / top * 100))}%"${v < 0 ? ' class="neg"' : ''}></i></i></div>`).join('')}</div>` : '';
   const row = a => `<button class="row" type="button" data-acct="${esc(a.id)}">${ticK(a.type === 'Credit card' ? 'credit' : a.type === 'Savings' ? 'piggy' : a.csv ? 'file' : 'bank', '')}<span class="rt"><b>${esc(a.name)}</b><small>${esc(a.inst)}${a.mask ? ' ···' + esc(a.mask) : ''} · ${a.disconnected ? 'Disconnected · history kept' : a.other ? 'Shared by ' + esc(a.owner) : sharedLine(a)}${(() => { const c = B.cardCycle(S, a, TODAY); return c ? ` · ${c.left >= 0.5 ? (c.late ? 'payment late' : money(c.left, { round: true }) + ' due ' + monName(B.ymOf(c.lastDue)) + ' ' + +c.lastDue.slice(8)) : 'closes in ' + c.closesIn + ' days at ' + money(c.owe, { round: true }) + ', due ' + monName(B.ymOf(c.nextDue)) + ' ' + +c.nextDue.slice(8)}` : ''; })()}</small></span><span class="amt">${a.csv ? '' : curMoney(a.bal, a.cur, { abs: true })}<small>${a.csv ? 'imported' : a.cur && B.rate(S, a.cur) ? '≈ ' + money(hb(a), { abs: true, round: true }) + (a.bal < 0 ? ' owing' : '') : a.disconnected ? 'last known' : a.bal < 0 ? 'owing' : gainLine(a) || 'available'}</small></span></button>`;
   const page = `<header class="top"><button class="icon-btn" type="button" data-back aria-label="Back">${svg('back')}</button><h1>Accounts</h1>${VIEW.items.length ? `<button class="icon-btn" type="button" data-act="sync" aria-label="Update from banks">${svg('sync')}</button>` : ''}</header>
   <section class="hero"><p class="lbl">Everything you have, less what you owe${newest ? ' · updated ' + ago(newest) : ''}</p><p class="line">Net worth</p>${bigC(nw)}
   <div class="split"><div class="plus"><small>You have</small><b>${money(have, { round: true })}</b></div><div class="minus"><small>You owe</small><b>${money(owe, { round: true })}</b></div></div></section>
   ${miss.length ? `<button class="needs" type="button" data-act="money" style="margin-top:12px"><span class="n">${svg('warn', '')}</span><span><b>Add a rate for ${esc(miss.join(", "))}</b><small>Until then those accounts count 1 to 1 in your net worth.</small></span>${svg('back', 'ico chev')}</button>` : ''}
 
-  ${Object.entries(groups).map(([g, as]) => sec(esc(g)) + `<div class="card">${as.map(row).join('')}</div>`).join('') || '<div style="margin-top:16px"></div>' + emptyCard('No accounts yet', 'Connect a bank to bring in balances and charges, or import a CSV.')}
+  ${Object.entries(groups).map(([g, as]) => sec(esc(g), as.length > 1 ? `<span class="sec-n num">${gsum(as) < 0 ? money(-gsum(as), { round: true }) + ' owing' : money(gsum(as), { round: true })}</span>` : '') + `<div class="card">${as.map(row).join('')}</div>`).join('') || '<div style="margin-top:16px"></div>' + emptyCard('No accounts yet', 'Connect a bank to bring in balances and charges, or import a CSV.')}
   ${shared.length ? sec('Shared with you') + `<div class="card">${shared.map(row).join('')}</div>` : ''}
   <div class="btns">${CLOUD ? '' : '<button class="btn primary" type="button" data-act="plaid">Connect a bank</button>'}<button class="btn${CLOUD ? ' primary' : ''}" type="button" data-act="csv">Import a CSV</button><button class="btn" type="button" data-act="addacct">Add by hand</button></div>
   ${VIEW.items.length ? sec('Banks') + `<div class="card">${VIEW.items.map(it => `<div class="row">${ticK('bank', it.error ? '--c7' : '--c3')}<span class="rt"><b>${esc(it.inst)}</b><small${it.error ? ' style="white-space:normal"' : ''}>${it.error ? (it.error === 'login' ? 'Needs you to sign in again' : esc(it.error)) + ' · ' : ''}Last updated ${ago(it.syncedAt)}</small></span>${it.error ? `<button class="btn sm" type="button" data-fix="${esc(it.id)}">Reconnect</button>` : `<button class="btn sm" type="button" data-unlink="${esc(it.id)}">Disconnect</button>`}</div>${everyRow(it)}`).join('')}</div>${plaidCalls()}` : ''}
 `;
-  const side = `${worthChart(nw)}
-  ${sec('Your AI assistant')}
-  <div class="card"><div class="row" style="border:0">${ticK('bot', '--c6')}<span class="rt"><b>Ask Claude, Muse or ChatGPT</b><small style="white-space:normal">“How much did I spend on dining this month?” Add Budget it as a connector with this address:</small></span>${LAPTOP ? '<button class="btn sm" type="button" data-act="assistants">Set up</button>' : '<span></span>'}</div>
-  <div class="pad" style="padding-top:0"><code class="inp" style="display:block;font-family:var(--mono);font-size:.85rem;overflow-wrap:anywhere;box-shadow:none">${esc(LAPTOP ? location.origin + '/mcp' : 'https://your-laptop-address/mcp')}</code></div>
-  <details class="cando"><summary>What it can do</summary><ul>${[['get_balances', 'Balances and net worth'], ['list_transactions', 'Find transactions'], ['spending_summary', 'Spending by category for any month'], ['budget_status', "What’s left in each budget"], ['list_goals', 'Savings goals'], ['set_category', "Change a transaction’s category"], ['add_cash_purchase', 'Add something paid in cash'], ['add_to_goal', 'Record savings toward a goal'], ['safe_to_spend', 'Safe to spend until payday'], ['list_bills', 'Bills and subscriptions'], ['month_report', 'How a month went'], ['year_review', 'Your year in review'], ['payoff_plan', 'How long a card or loan takes to pay off'], ['set_budget', 'Set a budget'], ['update_price', 'Update a holding’s price'], ['create_goal', 'Create a goal'], ['refresh_banks', 'Update from banks now'], ['undo_last_change', 'Undo the last change']].map(([, d]) => `<li>${d}</li>`).join('')}</ul></details>
-  <p class="pad small muted" style="margin:0">It acts as you, can’t move money and never sees bank passwords.</p>${LAPTOP ? '<div class="pad" style="padding-top:8px"><button class="btn sm" type="button" data-act="assistants">Connect or manage assistants</button></div>' : ''}</div>`;
+  const side = worthChart(nw) + made;   // v1.11.0: the assistant's address lives in Settings with the other connections, not here
   if (WIDE()) return page.replace(/(<\/header>)/, '$1<div class="dash page"><div class="col-main">') + '</div><aside class="col-side">' + side + '</aside></div>';
-  return page.replace('</section>', '</section>' + worthChart(nw)) + side.replace(worthChart(nw), '');
+  return page.replace('</section>', '</section>' + worthChart(nw));
 }
 
 function render() {
@@ -1205,6 +1239,17 @@ function dotify(root) {
     }
     el.textContent = ''; el.classList.add('dots'); for (const x of parts) if (x.childNodes.length) el.append(x);
   }
+  maskAmounts(root);
+}
+
+// With amounts hidden, the blur covers the big figures. An amount inside a sentence, on a pill or on a chart's scale
+// must not show either, so each one is swapped for dots. Showing amounts again draws the page afresh.
+const BLURRED = '.big,.amt,.tile b,.num,.hline,.split b,.bud .s,.goal small';
+function maskAmounts(root) {
+  if (!PRIVATE || !root) return;
+  const re = /[−-]?\$\s?\d[\d,]*(?:\.\d+)?k?/g, w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), hits = [];
+  for (let n; (n = w.nextNode());) { re.lastIndex = 0; if (re.test(n.nodeValue) && !(n.parentElement && n.parentElement.closest(BLURRED + ',input,textarea,select,script,style'))) hits.push(n); }
+  for (const n of hits) n.nodeValue = n.nodeValue.replace(re, () => '$•••');
 }
 /* ---------- sheets ---------- */
 let lastFocus = null, ignorePop = false;
@@ -1213,6 +1258,11 @@ function sheet(html, onMount) {
   if (!L.innerHTML) { lastFocus = document.activeElement; if (LAPTOP) history.pushState({ bi: 'sheet' }, ''); }
   L.innerHTML = `<div class="scrim" data-close></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetT"><div class="in"><div class="grab"></div>${html}</div></div>`;
   const h = L.querySelector('.sheet h3'); if (h) h.id = 'sheetT'; else L.querySelector('.sheet').setAttribute('aria-label', 'Budget it');
+  // a pop-up that starts with its name gets the same round Close at the top right as in Split it and Drive it
+  const first = L.querySelector('.sheet>.in>.grab+h3,.sheet>.in>.grab+.steps+h3'), X = cls => `<button class="icon-btn sheetx${cls}" type="button" data-close aria-label="Close">${svg('x')}</button>`;
+  if (first) first.insertAdjacentHTML('afterend', X(first.previousElementSibling.className === 'steps' ? ' low' : ''));
+  // a charge's pop-up starts with the charge itself, so its Close sits in the corner of that card
+  else { const c = L.querySelector('.sheet>.in>.grab+.rev-card'); if (c) c.insertAdjacentHTML('afterbegin', X('')); }
   const f = L.querySelector('.sheet input:not([type=checkbox]):not([type=file]),.sheet button:not([data-close])'); if (f) f.focus({ preventScroll: true });
   onMount && onMount(L.querySelector('.sheet'));
   dotify(L);
@@ -1367,7 +1417,7 @@ async function splitSheet(t) {
   <b>Group</b><div class="catgrid" role="group" aria-label="Group">${groups.map((g, k) => `<button type="button" data-grp="${esc(g)}" aria-pressed="${k === 0}"><span>${esc(g)}</span></button>`).join('')}</div>
   ${LAPTOP && !t.split ? `<label class="chk"><input type="checkbox" id="mine" ${store.get('bi-mine') === false ? '' : 'checked'}><span><b>Count only my share in my budget</b><br><span class="muted small">The part your housemates owe you back stops counting as your spending. It shows as its own line, “Owed back by housemates”.</span></span></label>` : ''}
   ${!LAPTOP ? '<p class="note">In this preview nothing is sent. On the laptop it goes straight into Split it.</p>' : ''}
-  <div class="btns"><button class="btn primary" type="button" id="ok">Send to Split it</button><button class="btn" type="button" data-close>Cancel</button></div>`, root => {
+  <div class="btns"><button class="btn primary" type="button" id="ok" data-noenter>Send to Split it</button><button class="btn" type="button" data-close>Cancel</button></div>`, root => {
     const gg = pickable(root, 'grp');
     root.querySelector('#ok').onclick = async () => {
       const amount = num(root.querySelector('#sm').value), title = root.querySelector('#st').value, group = gg(); if (!(amount > 0)) return toast('Enter the amount to split', false);
@@ -1479,7 +1529,7 @@ function newGoal(kind) {
   });
 }
 function income() {
-  sheet(`<h3>Money coming in each month</h3><div class="amtin"><span>$</span><input id="ii" inputmode="decimal" value="${S.expectIncome || B.moneyIn(S, PREV) || ''}" aria-label="Monthly income"></div>
+  sheet(`<h3>Money in each month</h3><div class="amtin"><span>$</span><input id="ii" inputmode="decimal" value="${S.expectIncome || B.moneyIn(S, PREV) || ''}" aria-label="Monthly income"></div>
   <p class="small muted" style="margin:-6px 0 0">Your take-home pay. ${B.moneyIn(S, PREV) ? `${money(B.moneyIn(S, PREV))} came in during ${monName(PREV, 1)}.` : ''}</p>
   <div class="btns"><button class="btn primary" type="button" id="ok">Save</button><button class="btn" type="button" data-close>Cancel</button></div>`, root => root.querySelector('#ok').onclick = () => { const v = num(root.querySelector('#ii').value); close(); if (v >= 0) api('income.set', { amount: v }); });
 }
@@ -1523,7 +1573,7 @@ function billForm(b) {
 function safeSheet() {
   const x = B.safeToSpend(S, TODAY); if (!x) return;
   sheet(`<h3>Safe to spend until payday</h3><div class="big num" style="font-family:var(--display);font-size:2.4rem">${money(x.amount)}</div>
-  <p style="margin:-4px 0 0">About <b>${money(x.perDay)} a day</b> for the ${x.payday.days} day${x.payday.days === 1 ? '' : 's'} until your next pay, ${longDate(x.payday.next)}.</p>
+  <p style="margin:-4px 0 0">${x.payday.days > 0 ? `About <b>${money(x.perDay)} a day</b> for the ${x.payday.days} day${x.payday.days === 1 ? '' : 's'} until your next pay, ${longDate(x.payday.next)}.` : x.payday.late && x.payday.due ? `Your pay was due ${longDate(x.payday.due)} and hasn’t shown up yet.` : 'Your pay is due today.'}</p>
   <div class="card"><div class="row" style="border:0">${ticK('bank', '--c1')}<span class="rt"><b>In chequing</b></span><span class="amt">${money(x.cash)}</span></div>
   <div class="row">${ticK('lock', '--c7')}<span class="rt"><b>Owing on cards</b><small>Already spent</small></span><span class="amt">${money(x.cards)}</span></div>
   <div class="row">${ticK('cal', '--c6')}<span class="rt"><b>Bills before payday</b><small style="white-space:normal">${x.bills.map(b => esc(billName(b.n))).join(', ') || 'None'}</small></span><span class="amt">−${money(x.billsTotal)}</span></div></div>
@@ -1781,16 +1831,19 @@ function calendarSheet() {
   sheet(`<h3>Money calendar</h3><p class="muted" style="margin:-6px 0 0">Your chequing for the next six weeks: pay coming in, bills and card payments going out${f.daily >= 1 ? `, and about ${money(f.daily, { round: true })} a day of everyday spending from chequing` : ''}.</p>
   <div class="card pad"><b class="${f.low.bal < 0 ? 'late' : ''}">${lowLine(f)}</b>${calChart(f)}${f.tight && f.low.bal >= 0 ? '<p class="small muted" style="margin:4px 0 0">Under $100 that day. Moving a planned purchase after payday would help.</p>' : ''}</div>
   ${nocards.length ? `<p class="note">${nocards.map(a => esc(a.name)).join(', ')} ha${nocards.length === 1 ? 's' : 've'} no statement day, so ${nocards.length === 1 ? 'its' : 'their'} payment is guessed at two weeks from now. <button class="link" type="button" data-acct="${esc(nocards[0].id)}" style="padding:0;margin:0">Add the statement day</button></p>` : ''}
-  <b>Can I afford it?</b><div class="two"><label class="f">How much<input class="inp" id="caA" inputmode="decimal" placeholder="300"></label><label class="f">When<input class="inp" id="caD" type="date" min="${TODAY}" value="${TODAY}"></label></div>
+  <b>Can I afford it?</b><div class="two"><label class="f">How much<input class="inp" id="caA" inputmode="decimal" placeholder="300"></label><label class="f">When<input class="inp" id="caD" type="date" min="${TODAY}" max="${B.addDays(TODAY, 166)}" value="${TODAY}"></label></div>
   <p id="caR" class="small" aria-live="polite" style="margin:0"></p>
-  <label class="f">What is it? <span class="muted small">(to plan it)</span><input class="inp" id="caN" placeholder="Winter tires"></label>
-  <div class="btns"><button class="btn" type="button" id="caGo">Check</button><button class="btn primary" type="button" id="caPlan">Put it on the calendar</button></div>
+  <label class="f"><span>What is it? <span class="muted small">(to plan it)</span></span><input class="inp" id="caN" placeholder="Winter tires"></label>
+  <div class="btns"><button class="btn" type="button" id="caGo" data-enter>Check</button><button class="btn primary" type="button" id="caPlan">Put it on the calendar</button></div>
   ${(S.planned || []).filter(p => p.date >= TODAY).length ? `<b>Planned</b><div class="card">${S.planned.filter(p => p.date >= TODAY).sort((a, b) => a.date.localeCompare(b.date)).map(p => `<div class="row">${dateTile(p.date)}<span class="rt"><b>${esc(p.n)}</b><small>${esc(longDate(p.date))}</small></span><span class="amt">${money(p.a)}</span><button class="btn sm" type="button" data-unplan="${esc(p.id)}" aria-label="Remove ${esc(p.n)}">${svg('x', 'ico')}</button></div>`).join('')}</div>` : ''}
   <b>Day by day</b><div class="card">${ev.map(d => `<div class="row">${dateTile(d.date, d.bal < 0 ? 'late' : '')}<span class="rt many"><b>${d.items.map(x => esc(billName(x.n))).join(', ')}</b><small>${d.items.map(x => `${x.a > 0 ? '+' : ''}${money(x.a, { abs: x.a > 0 })}${x.guess ? ' (date guessed)' : x.estimate ? ' (about)' : ''}${x.late ? ' (late)' : ''}`).join(' · ')}</small></span><span class="amt${d.bal < 0 ? ' late' : ''}">${money(d.bal, { round: true })}</span></div>`).join('') || '<p class="pad muted" style="margin:0">Nothing due or planned in the next six weeks.</p>'}</div>
   <div class="btns"><button class="btn" type="button" data-close>Done</button></div>`, root => {
     const a = () => num(root.querySelector('#caA').value), d = () => root.querySelector('#caD').value || TODAY, out = root.querySelector('#caR');
     const check = () => { const v = a(); if (!(v > 0)) { out.textContent = 'Type an amount first.'; return null; }
-      const r = B.afford(S, TODAY, v, d()); out.innerHTML = `<b>${r.comfy ? 'Yes, comfortably.' : r.ok ? 'Yes, but it gets tight.' : 'Not without going below zero.'}</b> After it, the lowest point is ${money(r.low.bal, { round: true })} on ${esc(longDate(r.low.date))}.`; return r; };
+      const r = B.afford(S, TODAY, v, d());
+      // A day past what the calendar can see: say so, and answer for the last day it knows when there is one.
+      if (!r.low) { out.textContent = 'That day is too far ahead to tell. Pick a closer one.'; return r; }
+      out.innerHTML = `${r.far ? `That is further than the calendar can see, so this is up to ${esc(longDate(r.date))}. ` : ''}<b>${r.comfy ? 'Yes, comfortably.' : r.ok ? 'Yes, but it gets tight.' : 'Not without going below zero.'}</b> After it, the lowest point is ${money(r.low.bal, { round: true })} on ${esc(longDate(r.low.date))}.`; maskAmounts(out); return r; };
     root.querySelector('#caGo').onclick = check; root.querySelector('#caA').onchange = check; root.querySelector('#caD').onchange = check;
     root.querySelector('#caPlan').onclick = async () => { const v = a(); if (!(v > 0)) return check(); close(); await api('plan.add', { n: root.querySelector('#caN').value, amount: v, date: d() }); calendarSheet(); };
     root.querySelectorAll('[data-unplan]').forEach(b => b.onclick = async () => { close(); await api('plan.delete', { id: b.dataset.unplan }, true); calendarSheet(); });
@@ -1853,7 +1906,7 @@ function moveSheet() {
   const safe = B.safeToSpend(S, TODAY);
   sheet(`<h3>Move ${money(m.amount, { round: true })}</h3><p class="muted" style="margin:-6px 0 0">${esc(m.from)} set this on ${esc(longDate(m.on))}.${m.note ? ' ' + esc(m.note) : ''}</p>
   <div class="card loose">${m.parts.map(x => `<div class="row noic"><span class="rt"><b>${esc(x.n)}</b><small>${esc(why(x))}</small></span><span class="amt">${money(x.amount, { round: true })}</span></div>`).join('')}
-  ${safe ? `<div class="row noic"><span class="rt"><b>Safe to spend after it</b><small>Until payday, ${esc(longDate(safe.payday.next))}</small></span><span class="amt"><b>${money(safe.amount - m.amount, { round: true })}</b></span></div>` : ''}</div>
+  ${safe ? `<div class="row noic"><span class="rt"><b>Safe to spend after it</b><small>${safe.payday.days === 0 ? 'Until your pay lands, due today' : 'Until payday, ' + esc(longDate(safe.payday.next))}</small></span><span class="amt"><b>${money(safe.amount - m.amount, { round: true })}</b></span></div>` : ''}</div>
   <p class="small muted" style="margin:0">Move it in your bank’s app, then tap I moved it. Budget it adds each part to its goal, and takes a loan payment off a loan you keep by hand.</p>
   <div class="btns"><button class="btn primary" type="button" id="mvYes">I moved it</button><button class="btn" type="button" id="mvNo">Not this time</button></div>`, root => {
     root.querySelector('#mvYes').onclick = () => { close(); api('savemove.done', { moved: true }); };
@@ -2022,7 +2075,7 @@ function miniForm(box, html, label, go) {
   box.querySelector('#mfNo').onclick = () => { box.innerHTML = ''; };
   box.querySelector('#mfGo').onclick = async e => { const b = e.currentTarget, err = box.querySelector('#mfErr'); busy(b, true); err.hidden = true;
     try { await go(); } catch (x) { err.textContent = x.message; err.hidden = false; busy(b, false); } };
-  box.querySelectorAll('input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') box.querySelector('#mfGo').click(); });
+  box.querySelectorAll('input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); box.querySelector('#mfGo').click(); } });
 }
 // Your own data: a copy to keep, or delete it all (budget, banks, receipts and the account). Only ever your own.
 function myDataSheet() {
@@ -2062,6 +2115,7 @@ async function assistantsSheet() {
   <div class="card mini"><b>Your connector link</b><div class="keyrow"><code>${esc(a.url)}</code><button class="btn sm" type="button" id="aiCopy">Copy</button></div></div>
   <details><summary style="font-weight:800;cursor:pointer">How to add it to Claude</summary><ol class="small" style="margin:8px 0 0;padding-left:20px"><li>In Claude, open Settings, then Connectors, and tap Add custom connector.</li><li>Name it Budget it and paste your link.</li><li>Tap Connect. Budget it opens. Check it sends access to claude.ai, then tap Allow (if it asks, sign in with your own name and password first).</li><li>In a chat, turn Budget it on in the tools menu.</li></ol>
   <p class="small muted" style="margin:6px 0 0">Muse and ChatGPT work the same way. If your assistant asks for an API key or token instead, make a key below.</p></details>
+  <details><summary style="font-weight:800;cursor:pointer">What it can do</summary><ul class="small" style="margin:8px 0 0;padding-left:20px">${['Balances and net worth', 'Find transactions', 'Spending by category for any month', 'What’s left in each budget', 'Savings goals', 'Change a transaction’s category', 'Add something paid in cash', 'Record savings toward a goal', 'Safe to spend until payday', 'Bills and subscriptions', 'How a month went', 'Your year in review', 'How long a card or loan takes to pay off', 'Set a budget', 'Update a holding’s price', 'Create a goal', 'Update from banks now', 'Undo the last change'].map(d => `<li>${d}</li>`).join('')}</ul></details>
   ${a.list.length ? `<div class="card loose">${a.list.map(item).join('')}</div>` : '<p class="note">No assistants connected yet.</p>'}
   <p class="small muted" style="margin:0">Unused keys stop working after ${a.idleDays || 90} days, and so does an assistant nobody has used for that long. Connect it again any time.</p>
   <div id="aiForm" style="display:contents"></div>
@@ -2310,9 +2364,14 @@ function personSheet(p) {
   });
 }
 function whatsnew() {
-  sheet(`<span><span class="ver">v1.10.1</span> <span class="muted small" style="font-weight:700">December 6, 2026</span></span><h3>Bills land in the right month</h3>
+  sheet(`<span><span class="ver">v1.11.0</span> <span class="muted small" style="font-weight:700">December 8, 2026</span></span><h3>Accounts that add up at a glance</h3>
+  <p style="margin:-4px 0 0">Totals on Accounts, pop-ups that end like your other apps, and a sign-in page with the new look.</p>
+  <div class="rel"><h4>New</h4><ul><li>On Accounts, each kind of account (Savings, Credit card) shows its total beside the heading. On a laptop, a card beside the chart shows what your net worth is made of.</li></ul>
+  <h4>Improved</h4><ul><li>Every pop-up has a Close in its top corner and its main button on the right, the same as Split it and Drive it.</li><li>Connecting an assistant lives in Settings only, with the list of what it can do.</li><li>On a laptop, every page’s heading runs across the page and the two columns start level.</li></ul>
+  <h4>Fixed</h4><ul><li>The sign-in and join pages showed the old look on most screens. They now match the app.</li><li>A long budget name wraps on a small phone instead of being cut off.</li><li>With amounts hidden, amounts inside sentences and on charts are hidden too, not only the big figures.</li><li>Pay that is due today reads “Your pay is due today”.</li></ul></div>
+  <details class="rel"><summary><b>v1.10.1 · Bills land in the right month</b></summary><div>
   <p style="margin:-4px 0 0">A bill paid a day early or a day late no longer confuses Plans, safe to spend or the money calendar.</p>
-  <div class="rel"><h4>Fixed</h4><ul><li>Rent sent on the 30th for the 1st, or a bill taken on the 1st instead of the 28th, counts for the month it was due.</li><li>A bill you added that your bank charges also show is one bill, counted once.</li><li>A bill no longer drops off Plans for the first days of a month, and a bill due at the end of the month is still late on the 1st.</li><li>Safe to spend and the money calendar agree about bills paid with a card.</li><li>Pay that comes on the Friday before a weekend is no longer expected twice, and on the morning of payday safe to spend no longer drops until the deposit shows.</li></ul></div>
+  <div class="rel"><h4>Fixed</h4><ul><li>Rent sent on the 30th for the 1st, or a bill taken on the 1st instead of the 28th, counts for the month it was due.</li><li>A bill you added that your bank charges also show is one bill, counted once.</li><li>A bill no longer drops off Plans for the first days of a month, and a bill due at the end of the month is still late on the 1st.</li><li>Safe to spend and the money calendar agree about bills paid with a card.</li><li>Pay that comes on the Friday before a weekend is no longer expected twice, and on the morning of payday safe to spend no longer drops until the deposit shows.</li></ul></div></div></details>
   <details class="rel"><summary><b>v1.10.0 · Settings that match your other apps</b></summary><div>
   <p style="margin:-4px 0 0">Small things that make Budget it look and read the same as Split it, Drive it and Home it.</p>
   <div class="rel"><h4>New</h4><ul><li>Each bank has an Updates picker under Accounts: 3 times a day, twice a day, once a day or every 2 days. Update at the top still asks right away.</li></ul>
@@ -2413,6 +2472,15 @@ document.addEventListener('click', e => {
     wipe: () => sheet(`<h3>Start over?</h3><p>This deletes every account, transaction, budget, goal and receipt in your Budget it here. It can’t be undone.</p><div class="btns"><button class="btn danger" type="button" id="ok">Delete everything</button><button class="btn" type="button" data-close>Keep it</button></div>`,
       root => root.querySelector('#ok').onclick = () => { close(); VIEW.state = S = blankState(); demoUndo = []; tab = 'home'; sub = null; cloudSave(); render(); toast('Started over', false); }),
     reset: () => { close(); try { localStorage.removeItem('bi-demo-v1'); } catch {} demoUndo = []; demoBoot(); tab = 'home'; sub = null; render(); toast('Started over', false); } })[d.act]?.();
+});
+// On a laptop, Enter in a pop-up's box presses its main button, the way a form does: type the amount, press Enter, done.
+// A button marked data-enter wins; one marked data-noenter is never pressed this way. Phones are left alone: there the return key puts the keyboard away.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || !matchMedia('(pointer:fine)').matches) return;
+  const t = e.target, sh = t instanceof HTMLInputElement && !/^(checkbox|radio|file|button|submit|range|color)$/.test(t.type) && t.closest('.sheet'); if (!sh) return;
+  const seen = [...sh.querySelectorAll('button')].filter(b => b.offsetParent !== null), main = seen.filter(b => b.classList.contains('primary'));
+  const go = seen.find(b => 'enter' in b.dataset) || (main.length === 1 && !('noenter' in main[0].dataset) ? main[0] : null);
+  if (go) setTimeout(() => { if (go.isConnected && !go.disabled && go.offsetParent !== null) go.click(); }, 0);   // after the box has taken the key, so what was typed is in
 });
 document.addEventListener('keydown', e => {
   const L = document.getElementById('layer'); if (!L.innerHTML) return;
