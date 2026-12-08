@@ -79,6 +79,9 @@ test('dates, months and amounts the way people say them', async () => {
   await fails('add_cash_purchase', { amount: '12,50', what: 'Bake sale' }, /dot for cents: 12\.50, not 12,50/);
   await fails('add_cash_purchase', { amount: 'twelve', what: 'Bake sale' }, /amount has to be a number/);
   await fails('add_cash_purchase', { amount: -5, what: 'Refund' }, /more than 0/);
+  // a slip of the keys isn't saved as a ten-million-dollar coffee
+  await fails('add_cash_purchase', { amount: 10000000, what: 'Coffee' }, /too big for a cash purchase/);
+  await fails('create_goal', { name: 'Trip', target: 5e12 }, /too big to be right/);
   // text has to be text before a tool runs (a name sent as an object was saved as "[object Object]", and true as "true")
   await fails('add_cash_purchase', { amount: 3, what: { a: 1 } }, /^what has to be text\.$/);
   await fails('add_category', { name: ['Pets'] }, /^name has to be text\.$/);
@@ -100,7 +103,18 @@ test('dates, months and amounts the way people say them', async () => {
   assert.doesNotMatch(await ok('list_transactions', { category: 'Groceries' }), /Corner gas bar/);
   await fails('budget_status', { month: '2026-13' }, /month has to be a month like/);
   assert.match(await ok('year_review', { year: 'last year' }), /No spending in \d{4}/);
+  assert.doesNotMatch(await ok('year_review', { year: 'last year' }), /ask for/, 'the hint about last year is only for a question with no year');
   await fails('year_review', { year: 'twenty' }, /year has to be like/);
+  await fails('check_charges', { ids: [{ a: 1 }] }, /ids has to be a list of text/);
+  // yes or no is true or false: "false" is read as no (it counted as yes), anything else is refused
+  await fails('add_cash_purchase', { amount: 3, what: 'Gum', again: 'maybe' }, /again has to be true or false/);
+  assert.match(await ok('add_cash_purchase', { amount: 3.33, what: 'Gum twice' }), /Added/);
+  assert.match(await ok('add_cash_purchase', { amount: 3.33, what: 'Gum twice', again: 'false' }), /Already added|already/i);
+  // a goal whose month went by: what is left and that the month has passed, not "a month to finish by" a month that is over
+  const past = String(new Date().getFullYear() - 1) + '-01';
+  assert.equal((await sherry.op('goal.add', { n: 'Old trip', target: 500, by: past })).status, 200);
+  assert.match(await ok('list_goals'), new RegExp('"?Old trip"?: \\$0\\.00 of \\$500\\.00, \\$500\\.00 to go, and its month \\(' + past + '\\) has passed'));
+  assert.doesNotMatch(await ok('list_goals'), new RegExp('finish by ' + past));
   assert.match(await ok('month_report', { month: '2020-01' }), /No transactions in 2020-01 in Budget it/);
   // goals and budgets
   await fails('create_goal', { name: 'Car', target: 8000, by: 'next summer' }, /by has to be a month/);

@@ -377,6 +377,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   const amountArg = (v, name = 'amount') => {
     const n = typeof v === 'number' ? v : /^\s*-?\s*\$?\s*(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?\s*$/.test(String(v ?? '')) && /\d/.test(String(v)) ? +String(v).replace(/[$,\s]/g, '') : NaN;
     if (!isFinite(n)) throw new Error(/,\d{1,2}\s*$/.test(String(v)) ? `${name} has to be a number with a dot for cents: 12.50, not 12,50.` : `${name} has to be a number, like 12.50.`);
+    // a billion or more isn't money in a home budget: a slip of the keys, or a number that isn't an amount at all
+    if (Math.abs(n) >= 1e9) throw new Error(`${name} is too big to be right. Check the number.`);
     return n;
   };
   const shiftDay = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
@@ -496,7 +498,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today();
         if (!s.goals.length) return 'No savings goals yet.';
-        return s.goals.map(g => { const sv = B.goalSaved(s, g); return `${said(g.n)}: ${$(sv)} of ${$(g.target)}${g.acct ? ' (follows an account balance)' : g.debt ? ' paid off (a goal to pay off a loan or card; it follows what is owed)' : ''}${sv >= g.target ? ' (done)' : `, ${$(B.goalMonthly(g, t, s))} a month to finish by ${g.by}`}`; }).join('\n');
+        return s.goals.map(g => { const sv = B.goalSaved(s, g); return `${said(g.n)}: ${$(sv)} of ${$(g.target)}${g.acct ? ' (follows an account balance)' : g.debt ? ' paid off (a goal to pay off a loan or card; it follows what is owed)' : ''}${sv >= g.target ? ' (done)' : g.by && g.by < B.ymOf(t) ? `, ${$(B.goalMonthly(g, t, s))} to go, and its month (${g.by}) has passed` : `, ${$(B.goalMonthly(g, t, s))} a month to finish by ${g.by}`}`; }).join('\n');
       } },
     { name: 'set_category', title: 'Change a category', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Changes the category of one transaction (ids come from list_transactions). Set always=true to also make a rule so that place always goes in this category, including past transactions. Confirm the change with the user first.',
@@ -513,6 +515,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid, a) {
         const c = a.category ? findCat(a.category) : null; if (a.category && !c) throw new Error('Unknown category. ' + catList());
         const amount = amountArg(a.amount), date = dayArg(a.date); if (!(amount > 0)) throw new Error('amount has to be more than 0.');
+        if (amount >= 1e6) throw new Error(`${$(amount)} is too big for a cash purchase. Check the amount.`);
         if (!String(a.what ?? '').trim()) throw new Error('Say where or what it was, in what.');
         h.applyOp(uid, 'txn.add', { amount, m: a.what, c, date, note: a.note, via: 'assistant' });
         const s = h.stateOf(uid), t = h.today(), added = s.txns[s.txns.length - 1], st = B.budgetStatus(s, B.ymOf(t), t).find(b => b.cat === added.c);
@@ -531,7 +534,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return `${v > 0 ? 'Added' : 'Took out'} ${money(Math.abs(v), st)} ${v > 0 ? 'to' : 'from'} ${said(now.n)} (${money(now.saved, st)} of ${money(now.target, st)} saved).`;
       } },
     { name: 'month_end_outlook', title: 'How the month ends', annotations: { readOnlyHint: true },
-      description: 'Where chequing is expected to end this month: money now, pay still coming, bills and card payments, usual everyday spending, the lowest point, and what is free to move after keeping a $200 cushion. Also every loan (rate, what is owed, the monthly payment set) and every open goal with what it needs a month. Use it to decide how much the user can move to savings or debt, then set_savings_move.',
+      description: 'Where chequing is expected to end this month: money now, pay still coming, bills and card payments, usual everyday spending, the lowest point, and what is free to move after keeping a $200 cushion (bills that come after the month ends and before the next pay are counted). Also every loan (rate, what is owed, the monthly payment set) and every open goal with what it needs a month. Use it to decide how much the user can move to savings or debt, then set_savings_move.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), x = B.monthEnd(s, t);
@@ -539,9 +542,10 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const lines = [`Month end (${x.date}, ${x.days} days away): chequing goes from ${$(x.now)} to about ${$(x.end)}.`,
           `Coming in: pay ${$(x.pay)}. Going out: bills ${$(-x.bills)}, card payments ${$(-x.cards)}, usual everyday spending about ${$(x.everyday)}${x.planned ? `, planned purchases ${$(-x.planned)}` : ''}.`,
           x.low ? `Lowest point: ${$(x.low.bal)} on ${x.low.date}.` : '',
+          x.after ? `After the month ends and before the next pay (${x.after.pay}), chequing dips to about ${$(x.after.bal)} on ${x.after.date}. That is counted in what is free.` : '',
           `Free to move without going under ${$(x.keep)}: about ${$(x.free)}.`,
           x.debts.length ? 'Debts (highest interest first): ' + x.debts.map(d => `${said(d.name)} ${$(d.owe)} at ${d.apr}%${d.pay ? `, paying ${$(d.pay)} a month${d.months ? ` (debt-free in ${d.months} months)` : ''}` : ', no monthly payment set'}`).join('; ') + '.' : 'No loans in Budget it.',
-          x.goals.length ? 'Goals: ' + x.goals.map(g => `${said(g.name)} ${$(g.saved)} of ${$(g.target)}${g.by ? ' by ' + g.by : ''} (needs ${$(g.monthly)} a month)`).join('; ') + '.' : 'No open goals.'];
+          x.goals.length ? 'Goals: ' + x.goals.map(g => `${said(g.name)} ${$(g.saved)} of ${$(g.target)}${g.by ? ' by ' + g.by : ''} (${g.by && g.by < B.ymOf(t) ? `that month has passed, ${$(g.monthly)} to go` : `needs ${$(g.monthly)} a month`})`).join('; ') + '.' : 'No open goals.'];
         const m = B.saveMove(s, t);
         if (m) lines.push(`Already set and not moved yet: ${$(m.amount)} (${m.parts.map(p => `${said(p.n)} ${$(p.amount)}`).join(', ')}).`);
         return { text: lines.filter(Boolean).join('\n'), data: { ...x, currency: B.homeCur(s), pending: m || null } };
@@ -564,7 +568,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), x = B.safeToSpend(s, t);
         if (!x) return 'Budget it hasn’t spotted a paycheque yet (it needs two pay deposits from the same place in the last 100 days).';
-        const text = `Safe to spend until ${x.payday.next} (${x.payday.days} days): ${$(x.amount)}, about ${$(x.perDay)} a day.\nChequing ${$(x.cash)}, credit cards ${$(x.cards)}, bills before payday ${$(x.billsTotal)}${x.bills.length ? ' (' + x.bills.map(b => `${said(b.n)} ${$(b.a)} on ${b.due}`).join(', ') + ')' : ''}.\nPay: ${said(x.payday.name)}, about ${$(x.payday.amount)}, ${x.payday.every}.`;
+        const text = `Safe to spend until ${x.payday.next} (${x.payday.days === 0 ? 'pay is due today' : x.payday.days === 1 ? '1 day' : x.payday.days + ' days'}): ${$(x.amount)}, about ${$(x.perDay)} a day.\nChequing ${$(x.cash)}, credit cards ${$(x.cards)}, bills before payday ${$(x.billsTotal)}${x.bills.length ? ' (' + x.bills.map(b => `${said(b.n)} ${$(b.a)} on ${b.due}`).join(', ') + ')' : ''}.\nPay: ${said(x.payday.name)}, about ${$(x.payday.amount)}, ${x.payday.every}.`;
         // the same numbers as data, in home currency, for apps that show them (Home it's screen)
         return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due, ...(b.house ? { house: true } : {}) })),
           payday: { next: x.payday.next, days: x.payday.days, last: x.payday.last || null, amount: x.payday.amount, every: x.payday.every } } };
@@ -589,7 +593,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const y = !x || x === 'this year' ? t.slice(0, 4) : x === 'last year' ? String(+t.slice(0, 4) - 1) : /^\d{4}$/.test(x) ? x : null;
         if (!y) throw new Error(`year has to be like ${t.slice(0, 4)}, or “this year” or “last year”.`);
         const r = B.yearReview(s, y, t);
-        if (!r.count) return `No spending in ${y} in Budget it yet.`;
+        // early January, asked without a year: say that last year is there (the answer used to be a dead end)
+        if (!r.count) return `No spending in ${y} in Budget it yet.` + (!x && B.yearReview(s, String(+y - 1), t).count ? ` For last year, ask for ${+y - 1}.` : '');
         return [`${y}${y === t.slice(0, 4) ? ' so far' : ''}: earned ${$(r.earned)}, spent ${$(r.spent)}, kept ${$(r.kept)}${r.rate !== null ? ` (${r.rate}% of income)` : ''}.`,
           'By category: ' + r.cats.map(c => `${c.name} ${$(c.spent)}`).join(', ') + '.',
           r.places.length ? 'Top places: ' + r.places.map(p => `${said(p.name)} ${$(p.total)} (${p.count}x)`).join(', ') + '.' : '',
@@ -1004,7 +1009,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid, a) {
         const s = h.stateOf(uid), t = h.today(), amt = Math.abs(amountArg(a.amount)), date = laterArg(a.date), r = B.afford(s, t, amt, date);
         if (r.noChequing) return 'There is no chequing account in Budget it yet, so it can’t tell.';
-        return { text: `${$(amt)} on ${date}: ${r.comfy ? 'yes, comfortably' : r.ok ? 'yes, but it gets tight' : 'no, chequing would go below zero'}. Lowest point after it: ${$(r.low.bal)} on ${r.low.date} (without it: ${$(r.lowBefore.bal)} on ${r.lowBefore.date}).`,
+        if (r.far) throw new Error(`date is too far ahead for Budget it to tell: it can look about six months ahead, up to ${r.date}.`);
+        return { text: `${$(amt)} on ${date}: ${r.comfy ? 'yes, comfortably' : r.ok ? 'yes, but it gets tight' : 'no, chequing would go below zero'}. Lowest point from that day on: ${$(r.low.bal)} on ${r.low.date} (without it: ${$(r.lowBefore.bal)} on ${r.lowBefore.date}).`,
           data: { ok: r.ok, comfy: r.comfy, low: r.low, lowBefore: r.lowBefore, currency: B.homeCur(s) } };
       } },
     { name: 'plan_purchase', title: 'Plan a purchase', annotations: { destructiveHint: false },
@@ -1089,10 +1095,14 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       return { key: [norm(a.what), tryArg(amountArg, a.amount), date, 'cash'], what: `${said(String(a.what ?? '').trim())}, ${money(tryArg(amountArg, a.amount), s)} on ${date}` }; },
     create_goal: (a, s) => a.pay_off ? ({ key: ['payoff', norm(a.pay_off), a.by || ''], what: `a goal to pay off ${said(String(a.pay_off).trim())}` })
       : ({ key: [norm(a.name), tryArg(amountArg, a.target), a.by || ''], what: `the goal ${said(String(a.name ?? '').trim())}, ${money(tryArg(amountArg, a.target), s)}` }),
-    add_to_goal: (a, s) => ({ key: [norm(a.goal), tryArg(amountArg, a.amount)], what: `${money(tryArg(amountArg, a.amount), s)} to ${said(String(a.goal ?? '').trim())}` })
+    add_to_goal: (a, s) => ({ key: [norm(a.goal), tryArg(amountArg, a.amount)], what: `${money(tryArg(amountArg, a.amount), s)} to ${said(String(a.goal ?? '').trim())}` }),
+    // a bill or a planned purchase added twice was held back twice in safe to spend and drawn twice on the money calendar
+    add_bill: (a, s) => ({ key: [norm(a.name), tryArg(amountArg, a.amount), a.every || '', a.day ?? '', a.start || '', a.month ?? '', a.days_before_month_end ?? ''], what: `the bill ${said(String(a.name ?? '').trim())}, ${money(tryArg(amountArg, a.amount), s)}` }),
+    plan_purchase: (a, s) => ({ key: [norm(a.name), tryArg(amountArg, a.amount), norm(a.date)], what: `the planned purchase ${said(String(a.name ?? '').trim())}, ${money(tryArg(amountArg, a.amount), s)}` })
   };
   for (const t of tools) if (SAME[t.name]) t.inputSchema.properties.again = { type: 'boolean', description: 'Only when the person says this really is a second one, the same as one just added.' };
   const added = new Map();   // hash of person, tool and arguments -> { uid, at }
+  const splitLooked = new Map();   // uid -> when an assistant tool last asked Split it about waiting charges
   const forget = uid => { for (const [k, v] of added) if (v.uid === uid) added.delete(k); };   // after an undo, adding it again is meant
 
 
@@ -1140,6 +1150,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       const t = tools.find(x => x.name === params.name);
       if (!t) return fail(-32602, 'Unknown tool: ' + params.name);
       if (ro && !t.annotations.readOnlyHint) return ok({ content: [{ type: 'text', text: 'This connection is read only, so it can’t change anything in Budget it. To allow changes, connect again without “Read only”, or make a new key in Budget it under Settings, AI assistants.' }], isError: true });
+      // A charge waiting in Split it's To split, or divided there a moment ago: look before answering. An assistant that
+      // moved a charge, divided it in Split it and then asked for the budget got the whole charge for up to ten minutes
+      // (only an open page or the ten-minute round looked). Two seconds at most, and Split it being off never blocks.
+      if (h.splitItLinked && h.splitItLinked(uid) && h.checkSplitInbox && params.name !== 'move_to_split_it') {
+        const waits = h.stateOf(uid).txns.some(x => x.inbox && !x.other), last = splitLooked.get(uid) || 0;
+        if (waits || Date.now() - last > 60e3) { splitLooked.set(uid, Date.now()); await Promise.race([h.checkSplitInbox(uid, true).catch(() => 0), new Promise(r => setTimeout(r, 2000))]); }
+      }
       try { const s = h.stateOf(uid);   // switches to this person's own categories
         const home = HOME = B.homeCur(s);
         const args = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
@@ -1149,6 +1166,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
           const v = args[k], types = [].concat(def.type || []); if (v == null) continue;
           if (types.includes('string') && !types.includes('object') && !types.includes('array') && !types.includes('boolean') && (typeof v === 'object' || typeof v === 'boolean')) throw new Error(`${k} has to be text.`);
           if ((types.includes('number') || types.includes('integer')) && types.length === 1 && (typeof v === 'object' || typeof v === 'boolean')) throw new Error(`${k} has to be a number.`);
+          // yes or no has to be true or false: the words "true" and "false" are read as meant, anything else is refused
+          // (always: "false" counted as yes and made a rule; again: "false" added the purchase a second time)
+          if (types.length === 1 && types[0] === 'boolean' && typeof v !== 'boolean') {
+            const w = typeof v === 'string' ? v.trim().toLowerCase() : '';
+            if (w === 'true' || w === 'yes') args[k] = true; else if (w === 'false' || w === 'no') args[k] = false; else throw new Error(`${k} has to be true or false.`);
+          }
+          if (types.includes('array') && def.items && def.items.type === 'string' && Array.isArray(v) && v.some(x => typeof x !== 'string')) throw new Error(`${k} has to be a list of text, like ["abc"].`);   // an object in the list was read as "[object Object]"
         }
         const same = SAME[t.name] && SAME[t.name](args, s), k = same && sha(JSON.stringify([uid, t.name, same.key])), was = k && added.get(k);
         if (was && Date.now() - was.at < SAME_MS && args.again !== true) return ok({ content: [{ type: 'text', text: `Already added a moment ago: ${same.what}. Nothing new was added. If the person really means a second one, call it again with again: true.` }] });

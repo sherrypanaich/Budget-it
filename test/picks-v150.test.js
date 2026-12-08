@@ -108,6 +108,20 @@ test('return-by dates show under Needs you two days before, with a readable day'
   assert.equal(B.returnsDue(s, T).length, 0);
 });
 
+test('a return day or warranty that cannot be right is refused, and the answer never promises a reminder that will not come', () => {
+  const s = base(), OPS = opsFor();   // today is T
+  s.txns.push({ id: 'buy', acct: 'visa', date: '2026-11-30', a: -80, m: 'Shoes', c: 'shopping' });
+  assert.throws(() => OPS['txn.dates'](s, { id: 'buy', returnBy: '2026-11-01' }), /can’t be before the day you bought it \(2026-11-30\)/);
+  assert.throws(() => OPS['txn.dates'](s, { id: 'buy', warranty: '2025-11-30' }), /warranty can’t end before the day you bought it/);
+  assert.throws(() => OPS['txn.dates'](s, { id: 'buy', returnBy: '2062-12-20' }), /year 2062 doesn’t look right/);
+  assert.throws(() => OPS['txn.dates'](s, { id: 'buy', warranty: '2090-11-30' }), /year 2090 doesn’t look right/);
+  assert.equal(s.txns.find(t => t.id === 'buy').returnBy, undefined, 'nothing was saved');
+  assert.match(OPS['txn.dates'](s, { id: 'buy', returnBy: '2026-12-01' }), /That day has passed, so there’s no reminder/);
+  assert.match(OPS['txn.dates'](s, { id: 'buy', returnBy: T }), /That’s today, so it’s under Needs you now/);
+  assert.match(OPS['txn.dates'](s, { id: 'buy', returnBy: '2026-12-30', warranty: '2031-11-30' }), /^Return by 2026-12-30\. You’ll be reminded 2 days before\. Warranty until 2031-11-30\.$/);
+  assert.equal(OPS['txn.dates'](s, { id: 'buy', returnBy: '', warranty: '' }), 'Saved');
+});
+
 test('a tap and the bank’s copy: matched on amount, card, a few days and the name', () => {
   const s = base();
   s.txns.push({ id: 'tap', acct: 'visa', date: T, a: -6.75, m: 'Starbucks', c: 'coffee', manual: true, tap: { at: 1, acct: 'visa' } });
@@ -234,6 +248,30 @@ test('the bank’s pending copy and then its posted copy go into the tap: one pu
   next.added = [charge('f1', 12.5, 'TIM HORTONS #0451')];
   await sync();
   assert.equal(mine(await state(), x => x.a === -12.5).length, 1);
+});
+
+test('a pending charge that posts under a new id, with nothing linking the two, is still one charge', async () => {
+  // not every bank tells Plaid which pending charge a posted one came from: the pending one is taken back and a new one added
+  next = { added: [charge('up1', 23.4, 'Bulk Barn', { pending: true }), charge('up2', 8, 'Corner Cafe', { pending: true }), charge('up3', 8, 'Corner Cafe', { pending: true })], modified: [], removed: [] };
+  await sync();
+  let s = await state(), t = mine(s, x => x.m === 'Bulk Barn');
+  assert.equal(t.length, 1); assert.equal(t[0].pending, true);
+  assert.equal((await req('POST', '/api/op', { op: 'txn.update', args: { id: t[0].id, c: 'household', note: 'for the party' } })).status, 200);
+  const id = t[0].id;
+  // it posts: new id, no pending_transaction_id, the pending one removed. Two cafe charges of the same amount post as one.
+  next = { added: [charge('uf1', 23.4, 'Bulk Barn'), charge('uf2', 8, 'Corner Cafe')], modified: [], removed: [{ transaction_id: 'up1' }, { transaction_id: 'up2' }, { transaction_id: 'up3' }] };
+  await sync();
+  s = await state(); t = mine(s, x => x.m === 'Bulk Barn');
+  assert.equal(t.length, 1, JSON.stringify(t));
+  assert.equal(t[0].id, id, 'the same charge'); assert.equal(t[0].plaidId, 'uf1'); assert.ok(!t[0].pending);
+  assert.equal(t[0].c, 'household', 'the category the person picked stays'); assert.equal(t[0].note, 'for the party');
+  // the cafe: one posted charge carries on one of the two pending ones, the other pending one is gone
+  assert.equal(mine(s, x => x.m === 'Corner Cafe').length, 1);
+  // a different amount is not taken for the same charge: the pending one goes and the posted one is new
+  next = { added: [charge('up4', 40, 'Pizzeria', { pending: true })], modified: [], removed: [] }; await sync();
+  next = { added: [charge('uf4', 48, 'Pizzeria')], modified: [], removed: [{ transaction_id: 'up4' }] }; await sync();
+  t = mine(await state(), x => x.m === 'Pizzeria'); assert.equal(t.length, 1); assert.equal(t[0].a, -48); assert.equal(t[0].plaidId, 'uf4');
+  next = { added: [], modified: [], removed: [] };
 });
 
 test('a tap that comes after the bank’s copy is that charge, not a second one', async () => {
