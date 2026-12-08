@@ -1,6 +1,6 @@
 # What's new in Budget it
 
-## v1.11.0 · December 6, 2026
+## v1.11.0 · December 8, 2026
 
 **Accounts that add up at a glance.** Totals on Accounts, pop-ups that end like your other apps, and a sign-in page with the new look.
 
