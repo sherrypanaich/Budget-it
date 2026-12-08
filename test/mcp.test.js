@@ -154,6 +154,14 @@ test('the same purchase twice in a row is added once', async () => {
   assert.match((await tool(key, 'add_to_goal', { goal: 'Bike', amount: 50 })).content[0].text, /Already added/);
   const goals = (await call('GET', '/api/state', undefined, sherry)).body.state.goals.filter(g => g.n === 'Bike');
   assert.deepEqual(goals.map(g => g.saved), [50]);
+  // a bill and a planned purchase too: sent twice, they were held back twice in safe to spend and drawn twice on the money calendar
+  assert.match((await tool(key, 'add_bill', { name: 'Gym', amount: 40, day: 15 })).content[0].text, /^Added "Gym"/);
+  assert.match((await tool(key, 'add_bill', { name: 'gym', amount: 40, day: 15 })).content[0].text, /^Already added a moment ago: the bill "gym", 40\.00 CAD\. Nothing new was added/);
+  assert.match((await tool(key, 'plan_purchase', { name: 'Winter tires', amount: 900, date: 'in 10 days' })).content[0].text, /^Planned: Winter tires/);
+  assert.match((await tool(key, 'plan_purchase', { name: 'Winter tires', amount: 900, date: 'in 10 days' })).content[0].text, /^Already added a moment ago: the planned purchase "Winter tires"/);
+  const st = (await call('GET', '/api/state', undefined, sherry)).body.state;
+  assert.equal(st.myBills.filter(b => b.n === 'Gym').length, 1); assert.equal((st.planned || []).filter(x => x.n === 'Winter tires').length, 1);
+  assert.match((await tool(key, 'plan_purchase', { name: 'Winter tires', amount: 900, date: 'in 10 days', again: true })).content[0].text, /^Planned: Winter tires/);
   const mk = keyFor('Mika');
   assert.ok(!/Already/.test((await tool(mk, 'create_goal', { name: 'Bike', target: 900 })).content[0].text));
 });

@@ -39,6 +39,7 @@ test('safe to spend holds back the next weekly payments of a bill that is late t
 test('a monthly bill that is late today is still on the money calendar next month', () => {
   const T = '2026-12-03', s = fresh(T);
   opsAt(T)['bill.add'](s, { n: 'Storage unit', amount: 80, d: 1, every: 'month', c: 'home' });
+  s.myBills.find(x => x.n === 'Storage unit').since = '2026-11-10';   // it was here before the 1st (one added after the 1st isn't late for it)
   const b = B.upcoming(s, T).find(x => x.n === 'Storage unit');
   assert.equal(b.late, true, JSON.stringify(b));
   assert.deepEqual(daysOf(B.forecast(s, T, { days: 70 }), 'Storage unit'), [T, '2027-01-01', '2027-02-01']);

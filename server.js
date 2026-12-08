@@ -227,7 +227,9 @@ function applyOp(uid, op, args = {}, inside) {
   const fn = Object.hasOwn(OPS, op) && OPS[op]; if (!fn) bad('Unknown change: ' + op);
   const s = stateOf(uid);
   const before = JSON.stringify(s), status = B.budgetStatus(s, B.ymOf(today()), today());
+  const waited = (op === 'txn.delete' || op === 'account.delete') && db.splitit?.[uid] ? s.txns.filter(t => t.inbox && !t.other).map(t => [t.id, t.inbox]) : [];
   let msg = fn(s, args);
+  if (waited.length) { const ids = new Set(s.txns.map(t => t.id)); forgetInSplitIt(uid, waited.filter(([id]) => !ids.has(id)).map(([, ref]) => ref)); }
   if (op === 'account.share') {   // only people who are really here, never yourself; and say who can see it now
     const x = s.accounts.find(y => y.id === args.id); x.shared = sharedWith(x, uid);
     msg = x.shared.length ? 'Shared with ' + x.shared.map(nameFor).join(', ') : 'Only you can see it now';
@@ -402,9 +404,24 @@ async function syncOnce(itemId, opts = {}) {
       byPlaid.delete(x.transaction_id); t.tap = { at: typeof t.tapped === 'number' ? t.tapped : Date.now(), acct: t.acct }; t.manual = true;
       delete t.plaidId; delete t.pending; delete t.tapped;
     }
+    // A pending charge the bank takes back while the same charge posts under a new id, with nothing saying the two
+    // are one (not every bank tells Plaid which pending charge a posted one came from). The pending one used to be
+    // thrown away with the person's category, note and split, and the posted one came in as new, to be checked again.
+    // Same account, same amount, same name, posted within a week after, and only one that fits: it is that charge.
+    const posted = new Map();   // the posted charge's id -> the pending charge it carries on
+    {
+      const linked = new Set([...r.added, ...r.modified].map(p => p.pending_transaction_id).filter(Boolean));
+      const days = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+      for (const x of r.removed) {
+        const t = byPlaid.get(x.transaction_id); if (!t || !t.pending || t.splitOf || linked.has(x.transaction_id)) continue;
+        const fits = r.added.filter(p => !p.pending && !p.pending_transaction_id && !byPlaid.has(p.transaction_id) && !posted.has(p.transaction_id) && 'p_' + p.account_id === t.acct
+          && B.round2(-p.amount) === fullAmount(s, t) && B.norm(text(p.merchant_name || p.name || 'Bank transaction')) === B.norm(t.m) && days(t.date, p.date) >= 0 && days(t.date, p.date) <= 7);
+        if (fits.length === 1) posted.set(fits[0].transaction_id, t);
+      }
+    }
     let added = 0;
     for (const p of [...r.added, ...r.modified]) {
-      let old = byPlaid.get(p.transaction_id) || (p.pending_transaction_id && byPlaid.get(p.pending_transaction_id));
+      let old = byPlaid.get(p.transaction_id) || (p.pending_transaction_id && byPlaid.get(p.pending_transaction_id)) || posted.get(p.transaction_id);
       const a = B.round2(-p.amount), m = text(p.merchant_name || p.name || 'Bank transaction');
       const fields = { plaidId: p.transaction_id, date: p.authorized_date && p.pending ? p.authorized_date : p.date, acct: 'p_' + p.account_id, a, pending: !!p.pending };
       const tc = /^[A-Z]{3}$/.test(p.iso_currency_code || '') ? p.iso_currency_code : null;
@@ -434,8 +451,15 @@ async function syncOnce(itemId, opts = {}) {
     // transfer they matched stops being one, and gets a category again if the person didn't pick one.
     const removed = new Set(r.removed.map(x => x.transaction_id)), drop = new Set(s.txns.filter(t => t.plaidId && removed.has(t.plaidId)).map(t => t.id));
     if (drop.size) {
+      forgetInSplitIt(it.uid, s.txns.filter(t => drop.has(t.id) && t.inbox && !t.other).map(t => t.inbox));
       s.txns = s.txns.filter(t => !drop.has(t.id) && !drop.has(t.splitOf));
       for (const t of s.txns) if (t.pair && drop.has(t.pair)) { delete t.pair; if (!t.set) t.c = B.pickCat(s, t.m, t.a > 0 ? 'income' : null); }
+      // Money back that was ticked off against a credit the bank then took away is waiting again (it stayed ticked for
+      // good, and the real credit that posted later was never matched). A credit whose charge went is a plain credit.
+      for (const t of s.txns) {
+        if (t.refund && t.refund.got && drop.has(t.refund.got)) { delete t.refund.got; delete t.refund.on; delete t.refund.amt; }
+        if (t.refundOf && drop.has(t.refundOf)) { delete t.refundOf; if (!t.set) t.c = B.pickCat(s, t.m, t.a > 0 ? 'income' : null); }
+      }
     }
     // Undo holds copies of the budget from before this: going back to one would lose what the bank just sent for good
     if (r.added.length || r.modified.length || drop.size) undo.delete(it.uid);
@@ -456,7 +480,7 @@ async function syncOnce(itemId, opts = {}) {
     if (added) s.seenNew = 0;
     saveDb();
     if (added) B.matchTransfers(s);
-    if (added) B.matchRefunds(s);   // money coming back that just arrived
+    if (added || drop.size) B.matchRefunds(s);   // money coming back that just arrived
     saveDb();
     // The update itself worked: a notification that can't be sent is no reason to show the bank as broken
     try { await nudge(it.uid, before); await headsUp(it.uid); } catch (e) { console.error(`Notifications after a bank update (${it.inst}):`, e.message); }
@@ -652,6 +676,14 @@ async function moveToSplitIt(uid, id) {
   changed([uid]);
   return { msg: `Moved to Split it. Divide it there under To split, and only your share will count here` };
 }
+// A charge that waited in Split it and is gone here (the bank took a pending one back, or a cash purchase was deleted)
+// comes off the To split list there too. It used to stay there as a charge nobody could find here: dividing it
+// changed nothing in this budget. Never holds up or fails what called it.
+let forgetting = Promise.resolve();
+function forgetInSplitIt(uid, refs) {
+  if (!refs.length || !db.splitit?.[uid]) return forgetting;
+  return forgetting = forgetting.then(async () => { for (const ref of refs.slice(0, 50)) await splitItCall(uid, 'dismiss_inbox_item', { item: ref }).catch(() => {}); });
+}
 // What happened to charges waiting in Split it: once split, only my share counts; once removed there, it's mine again
 const SPLIT_RECHECK = 100;   // how many already-divided charges are looked at again
 const inboxChecked = new Map();   // uid -> last check, so opening the app often doesn't call Split it every time
@@ -774,7 +806,7 @@ async function nudge(uid, before) {
     if (!lvl || s.nudged[key]) continue;
     s.nudged[key] = Date.now(); saveDb();
     await notify(uid, { title: lvl === 'over' ? `${b.name} is over budget` : `${b.name} is at ${Math.round(b.spent / b.limit * 100)}%`,
-      body: lvl === 'over' ? `$${(-b.left).toFixed(2)} over this month.` : `$${b.left.toFixed(2)} left for the rest of the month.`, tag: 'budget-' + b.cat });
+      body: lvl === 'over' ? `${B.dollars(-b.left)} over this month.` : `${B.dollars(b.left)} left for the rest of the month.`, tag: 'budget-' + b.cat });
   }
   for (const k of Object.keys(s.nudged)) if (!k.startsWith(ym)) delete s.nudged[k];
 }
@@ -814,7 +846,7 @@ async function billReminders() {
       const due = B.billNudges(s, t);
       const one = due[0], same = due.every(x => x.days === one.days);
       if (due.length) await notify(uid, { title: due.length === 1 ? `${one.b.n} is due ${when(one.b, one.days)}` : same ? `${due.length} bills due ${when(one.b, one.days)}` : `${due.length} bills coming up`,
-        body: due.map(x => `${x.b.n} $${x.b.a.toFixed(2)}${same ? '' : ' ' + when(x.b, x.days)}`).join(', '), tag: 'bills' });
+        body: due.map(x => `${x.b.n} ${B.dollars(x.b.a)}${same ? '' : ' ' + when(x.b, x.days)}`).join(', '), tag: 'bills' });
     } catch (e) { console.error('Bill reminders:', e.message); }
     try { await moneyReminders(uid, s, t); } catch (e) { console.error('Reminders:', e.message); }
   }
@@ -1367,11 +1399,11 @@ async function moneyReminders(uid, s, t) {
   const ahead = B.remindDays(s), sent = new Set(s.alerted || []), fresh = [];
   const when = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
   for (const c of B.cardCycles(s, t)) if (c.left >= 0.5 && !c.late && (c.payNext.days === ahead || c.payNext.days === 1))
-    fresh.push({ key: `card:${c.id}:${c.lastDue}:${c.payNext.days}`, title: `Pay ${c.name} ${when(c.payNext.days)}`, body: `$${c.left.toFixed(2)} left on the statement, due ${c.lastDue}. Pay it in full to skip the interest.`, tag: 'card-' + c.id });
+    fresh.push({ key: `card:${c.id}:${c.lastDue}:${c.payNext.days}`, title: `Pay ${c.name} ${when(c.payNext.days)}`, body: `${B.dollars(c.left)} left on the statement, due ${B.niceDay(c.lastDue)}. Pay it in full to skip the interest.`, tag: 'card-' + c.id });
   for (const r of B.returnsDue(s, t)) if (r.days === B.RETURN_WARN || r.days === 0)
-    fresh.push({ key: `return:${r.id}:${r.days}`, title: r.days ? `Last day to return ${r.m} is ${new Date(r.by + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' })}` : `Last day to return ${r.m}`, body: `$${r.a.toFixed(2)}${r.receipt ? ', receipt in Budget it' : ''}.`, tag: 'return-' + r.id });
+    fresh.push({ key: `return:${r.id}:${r.days}`, title: r.days ? `Last day to return ${r.m} is ${new Date(r.by + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' })}` : `Last day to return ${r.m}`, body: `${B.dollars(r.a)}${r.receipt ? ', receipt in Budget it' : ''}.`, tag: 'return-' + r.id });
   for (const r of B.refundsWaiting(s, t)) if (r.late)
-    fresh.push({ key: `refund:${r.id}`, title: `No money back yet from ${r.m}`, body: `$${r.a.toFixed(2)} was coming back. It’s been ${r.days} days.`, tag: 'refund-' + r.id });
+    fresh.push({ key: `refund:${r.id}`, title: `No money back yet from ${r.m}`, body: `${B.dollars(r.a)} was coming back. It’s been ${r.days} days.`, tag: 'refund-' + r.id });
   const todo = fresh.filter(x => !sent.has(x.key)); if (!todo.length) return;
   s.alerted = [...sent, ...todo.map(x => x.key)].slice(-300); saveDb();
   for (const x of todo) await notify(uid, { title: x.title, body: x.body, tag: x.tag, url: '/' });

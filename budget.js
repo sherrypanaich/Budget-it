@@ -122,6 +122,8 @@
   // same as its category shows. (It used to stay $900 here.) Transfers are left out, and pay that was taken back is
   // less money in, not money out.
   const isSpending = t => t.c !== 'transfer' && t.c !== 'income';
+  // Money in a sentence, as the screens write it: "$1,250.00" (answers and notices used to say "$1250.00")
+  const dollars = v => (v < 0 ? '-' : '') + '$' + Math.abs(+v || 0).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const moneyOut = (st, ym) => Math.max(0, round2(-mine(st).filter(t => ymOf(t.date) === ym && isSpending(t)).reduce((s, t) => s + t.a, 0)));
   const moneyIn = (st, ym) => round2(mine(st).filter(t => ymOf(t.date) === ym && t.c === 'income').reduce((s, t) => s + t.a, 0));
   // 'ok' | 'near' (80% or more) | 'over'
@@ -346,19 +348,49 @@
     // Every 1 or 2 weeks can look like twice a month over a few months, so check the gaps first.
     const gaps0 = []; for (let i = 1; i < dates.length; i++) gaps0.push(Math.round((new Date(dates[i]) - new Date(dates[i - 1])) / 864e5));
     const weekly = dates.length >= 3 && gaps0.every(g => g === gaps0[0] && (g === 7 || g === 14));
-    let next, every;
+    let next, every, payDoms = null, coming = [];
+    const last = dates[dates.length - 1], GRACE = 2;   // a bank can take a day or two to show a deposit
     if (!weekly && clusters.length <= 2 && dates.length >= 2 && (clusters.length === 1 ? monthsBetween(ymOf(dates[0]), ymOf(dates[dates.length - 1])) >= 1 : true)) {
       every = clusters.length === 2 ? 'twice a month' : 'monthly';
-      for (let i = 1; i <= 62 && !next; i++) { const d = add(today, i); if (clusters.some(c => Math.min(c, daysIn(ymOf(d))) === dayOf(d))) next = d; }
+      // The day each payday is meant for. Pay due on the 15th comes on the 13th or 14th when the 15th is on a weekend,
+      // and pay for the 1st can come on the 30th: the day it is meant for is the one seen most often (the later one on
+      // a tie), not the earliest one seen. With the earliest, pay on the 15th was skipped on the 14th ("next: the 30th").
+      const kinds = clusters.map(c => {
+        const mem = dates.map(dayOf).filter(d => near(c, d)), wrap = mem.some(d => d >= 28) && mem.some(d => d <= 4), pos = d => wrap && d <= 4 ? d + 31 : d;
+        const n = {}; for (const d of mem) n[d] = (n[d] || 0) + 1;
+        // every one on the last day of its month (or the Friday before, when that is a weekend): the day is the month's end
+        const fri = d => { const w = new Date(d + 'T12:00:00').getDay(); return w === 6 ? add(d, -1) : w === 0 ? add(d, -2) : d; };
+        const ends = dates.filter(x => near(c, dayOf(x))), atEnd = ends.every(x => { const e = `${ymOf(x)}-${daysIn(ymOf(x))}`; return x === e || x === fri(e); });
+        const dom = atEnd ? 31 : +Object.keys(n).sort((a, b) => n[b] - n[a] || pos(+b) - pos(+a))[0];
+        return { dom, early: atEnd ? ends.some(x => dayOf(x) !== daysIn(ymOf(x))) : mem.some(d => pos(d) < pos(dom)) };   // early: it has come before its day, so a weekend moves it to the Friday
+      });
+      payDoms = kinds.map(k => k.dom).sort((a, b) => a - b);
+      const cands = [];
+      for (let ym = prevYm(ymOf(today)), i = 0; i < 9; i++, ym = nextYm(ym)) for (const k of kinds) {
+        let d = `${ym}-${String(Math.min(k.dom, daysIn(ym))).padStart(2, '0')}`;
+        if (k.early) { const w = new Date(d + 'T12:00:00').getDay(); if (w === 6) d = add(d, -1); else if (w === 0) d = add(d, -2); }
+        cands.push(d);
+      }
+      // The next one is the first that hasn't come yet. One that came a few days early has come (pay for the 1st that
+      // landed on the 30th used to be expected again two days later, so safe to spend left out a month of bills).
+      const came = c => dates.some(x => { const g = daysFrom(x, c); return g >= -GRACE && g <= 4; });
+      coming = cands.sort().filter(c => c >= add(today, -GRACE) && !came(c)); next = coming[0];
     } else {
       const gaps = []; for (let i = 1; i < dates.length; i++) gaps.push(Math.round((new Date(dates[i]) - new Date(dates[i - 1])) / 864e5));
       gaps.sort((a, b) => a - b); const g = Math.max(7, gaps[Math.floor(gaps.length / 2)]);
       every = g === 14 ? 'every 2 weeks' : g === 7 ? 'every week' : `every ${g} days`;
-      next = dates[dates.length - 1]; while (next <= today) next = add(next, g);
+      next = add(last, g); while (next < add(today, -GRACE)) next = add(next, g);
+      for (let i = 0, d = next; i < 30; i++, d = add(d, g)) coming.push(d);
     }
+    // Pay that is due today, or was due in the last 2 days and hasn't shown up yet (a holiday, or the bank hasn't sent it
+    // yet this morning), is still the next payday: it is expected today. It used to jump a whole pay period ahead on
+    // the morning of payday, so safe to spend held back two more weeks of bills until the deposit arrived.
+    const due = next < today ? next : null; if (due) next = today;
+    coming[0] = next;   // the paydays to come, the next one first (the money calendar)
     return { name: showName(list[list.length - 1].m), amount, every, next, last: list[list.length - 1].date, days: Math.round((new Date(next + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5),
+      ...(due ? { late: true, due } : {}), coming,
       // how the paydays after the next one fall (the money calendar): days of the month, or a number of days apart
-      ...(/month/.test(every) ? { doms: clusters.slice().sort((a, b) => a - b) } : { gap: every === 'every 2 weeks' ? 14 : every === 'every week' ? 7 : +every.replace(/\D/g, '') || 14 }) };
+      ...(/month/.test(every) ? { doms: payDoms } : { gap: every === 'every 2 weeks' ? 14 : every === 'every week' ? 7 : +every.replace(/\D/g, '') || 14 }) };
   }
   // What's free until the next payday: money in chequing, minus what you owe on cards, minus bills due before then.
   // ---------- house bills a housemate pays (from Split it) ----------
@@ -389,12 +421,18 @@
     const own = (st.accounts || []).filter(a => !a.other && !a.csv && !a.disconnected);
     const cash = round2(own.filter(a => a.type === 'Chequing').reduce((s, a) => s + inHome(st, a), 0));
     // A card with its statement dates counts only what is due before payday; one without them counts all you owe on it
-    const cards = round2(own.filter(a => a.type === 'Credit card').reduce((s, a) => { const c = cardCycle(st, a, today); return s - (c ? cardDueBy(c, p.next) : Math.max(0, -inHome(st, a))); }, 0));
+    const cycles = new Map(own.filter(a => a.type === 'Credit card').map(a => [a.id, cardCycle(st, a, today)]).filter(x => x[1]));
+    const cards = round2(own.filter(a => a.type === 'Credit card').reduce((s, a) => { const c = cycles.get(a.id); return s - (c ? cardDueBy(c, p.next) : Math.max(0, -inHome(st, a))); }, 0));
     // A bill that is late right now is still due again: a weekly or every-2-weeks one on its next days after the one
     // that was missed, a monthly one next month.
     const due = upcoming(st, today).flatMap(b => GAP[b.every] ? dueDays(b, b.late ? addDays(b.due, 1) : b.due, addDays(p.next, -1)).map(d => ({ ...b, late: false, due: d, days: daysFrom(today, d) }))
         : b.late && b.next ? [{ ...b, late: false, paid: false, due: b.next, days: daysFrom(today, b.next) }] : [b])
-      .filter(b => !b.late && b.due >= today && b.due < p.next && !(b.paid && !GAP[b.every] && ymOf(b.due) === ymOf(today)));
+      .filter(b => !b.late && b.due >= today && b.due < p.next && !(b.paid && !GAP[b.every] && ymOf(b.due) === ymOf(today)))
+      // A bill charged to a card with its statement dates doesn't leave chequing the day it is charged: it is part of
+      // that card's payment, and counts here only when the statement it lands on is due before payday. (Netflix on
+      // the card was held back as a bill and again, a month later, in the card payment, while the money calendar
+      // already left it to the card.) A card without dates counts everything owed on it, so its bills still count.
+      .filter(b => { const c = b.acct && cycles.get(b.acct); return !c || (b.due <= c.nextClose ? c.nextDue : c.later(1)) < p.next; });
     due.push(...houseDue(st, today, p.next, due));   // your share of house bills a housemate pays (Split it)
     const billsTotal = round2(due.reduce((s, b) => s + b.a, 0));
     return { amount: round2(cash + cards - billsTotal), cash, cards, bills: due, billsTotal, payday: p, perDay: round2(Math.max(0, cash + cards - billsTotal) / Math.max(1, p.days)) };
@@ -517,8 +555,17 @@
       // Rent on the 31st one month and the 1st the next (weekends, short months) is still about the same day
       if (Math.max(...days) - Math.min(...days) > 5) days = days.map(x => x <= 5 ? x + 31 : x);
       if (Math.max(...days) - Math.min(...days) > 5) continue;
-      if (monthsBetween(ymOf(last.date), ymOf(today)) > 1) continue;   // stopped
-      const varies = amts.some(a => Math.abs(a - amts[0]) > 0.009);
+      // Stopped: nothing in last month or this one. Rent sent on May 31 for June and not yet out on July 1 hasn't
+      // stopped: it used to drop off the list, and out of safe to spend, until July's payment showed up.
+      const newest = list.reduce((m, t) => t.date > m ? t.date : m, last.date);
+      if (monthsBetween(ymOf(newest), ymOf(today)) > 1 && daysFrom(newest, today) > 45) continue;
+      // A price that went up and stayed (16.49 three times, then 18.99) is the new price, not "about" the average of old
+      // and new: Netflix read "$18.49" for five months after it went to $18.99. It counts as settled when the last two
+      // charges are the same, or when every charge before the last one was the same. A bill that really moves (hydro)
+      // keeps its average.
+      const eq = (x, y) => Math.abs(x - y) <= 0.009, n = amts.length;
+      const settled = (n >= 2 && eq(amts[n - 2], amts[n - 1])) || (n >= 3 && amts.slice(0, n - 1).every(a => eq(a, amts[0])));
+      const varies = amts.some(a => !eq(a, amts[0])) && !settled;
       const d = Math.round(days.reduce((s, x) => s + x, 0) / days.length);
       out.push({ m: baseName(last.m), key: k, n: showName(last.m), a: round2(varies ? avg : -last.a), d: d > 31 ? d - 31 : d, acct: last.acct, c: last.c, varies, sub: SUBS.test(last.m) });
     }
@@ -535,18 +582,38 @@
       const k = norm(p.n); if (!k || have.has(k) || hide.has(k) || (st.myBills || []).some(b => norm(b.n) === k)) continue;
       out.push({ m: p.n, key: k, n: p.n, a: round2(p.a), d: p.d, acct: p.acct || null, c: p.c || 'home', varies: !!p.varies, sub: SUBS.test(p.n), bank: true, every: okEvery(p.every), month: p.month || null, start: p.start || null }); have.add(k);
     }
-    for (const b of st.myBills || []) out.push({ m: b.n, key: 'my:' + b.id, id: b.id, n: b.n, a: b.a, d: b.d, acct: b.acct || null, c: b.c || 'home', varies: false, sub: !!b.sub, mine: true, every: okEvery(b.every), month: b.month || null, start: b.start || null, end: b.end != null && okEvery(b.every) === 'month' ? b.end : null,
-      ...(b.match ? { match: b.match } : {}), ...(Array.isArray(b.paidMonths) && b.paidMonths.length ? { paidMonths: b.paidMonths } : {}) });
-    return out.sort((a, b) => a.d - b.d);
+    // A bill you added yourself that the charges show too is one bill, not two: the one you added stays (your amount and
+    // your day), and the charges it was spotted from mark it paid. (Both used to show, so safe to spend, the money
+    // calendar and the month's end each held the money back twice, and yours stayed "not paid" under its bank name.)
+    const own = st.myBills || [], also = new Map();
+    const sameBill = (o, x) => (o.match && norm(o.match) === x.key) || norm(o.n) === x.key || norm(o.n) === norm(x.n)
+      || (okEvery(o.every) === okEvery(x.every) && nameLike(o.n, x.n) && Math.abs(o.a - x.a) <= Math.max(o.a, x.a) * 0.25);
+    const subToo = new Set(), kept = out.filter(x => { const o = own.find(o => sameBill(o, x)); if (!o) return true; also.set(o.id, [...(also.get(o.id) || []), x.key]); if (x.sub) subToo.add(o.id); return false; });
+    for (const b of own) kept.push({ m: b.n, key: 'my:' + b.id, id: b.id, n: b.n, a: b.a, d: b.d, acct: b.acct || null, c: b.c || 'home', varies: false, sub: !!b.sub || subToo.has(b.id), mine: true, every: okEvery(b.every), month: b.month || null, start: b.start || null, end: b.end != null && okEvery(b.every) === 'month' ? b.end : null,
+      ...(b.match ? { match: b.match } : {}), ...(b.since ? { since: b.since } : {}), ...(Array.isArray(b.paidMonths) && b.paidMonths.length ? { paidMonths: b.paidMonths } : {}), ...(also.has(b.id) ? { also: also.get(b.id) } : {}) });
+    return kept.sort((a, b) => a.d - b.d);
   }
   // Has this bill been charged in month ym?
   // idx (paidIndex): every name and month with a charge, made once when checking many bills
-  const paidIndex = st => { const idx = new Set(); for (const t of mine(st)) if (t.a < 0) idx.add(norm(t.m) + '|' + ymOf(t.date)); return idx; };
+  const paidIndex = st => { const idx = new Map(); for (const t of mine(st)) if (t.a < 0) { const k = norm(t.m); if (!idx.has(k)) idx.set(k, []); idx.get(k).push(t.date); } return idx; };
+  // The month a charge pays for: its own, unless it came within 6 days of the bill's day in the month next door and
+  // nearer to that day than to its own month's. Rent due on the 1st and sent on the 30th is next month's rent, and a
+  // bill due on the 29th that the bank took on the 1st is last month's. (Each used to count for the month it landed
+  // in: rent sent a day early showed late all month, and a payment that came a few days late ticked off the month
+  // after, so that month's bill was never reminded or held back.)
+  const NEAR_DUE = 6;
+  function paysFor(b, date) {
+    const ym = ymOf(date);
+    if (okEvery(b.every) !== 'month' || (b.end == null && !(b.d >= 1))) return ym;
+    const gap = Math.abs(daysFrom(`${ym}-${pad(billDom(b, ym))}`, date));
+    for (const m of [prevYm(ym), nextYm(ym)]) { const g = Math.abs(daysFrom(`${m}-${pad(billDom(b, m))}`, date)); if (g <= NEAR_DUE && g < gap) return m; }
+    return ym;
+  }
   // A bill you added counts as paid by a charge with its name, by a charge with the name you linked it to (rent paid as
-  // "E-TRANSFER SENT LANDLORD"), or for a month you marked paid yourself.
-  const billNames = b => [b.mine ? norm(b.n) : b.key, b.match ? norm(b.match) : null].filter(Boolean);
-  const paidIn = (st, b, ym, idx) => (b.paidMonths || []).includes(ym) || billNames(b).some(k => idx ? idx.has(k + '|' + ym)
-    : mine(st).some(t => norm(t.m) === k && ymOf(t.date) === ym && t.a < 0));
+  // "E-TRANSFER SENT LANDLORD"), by the charges it was spotted from (b.also), or for a month you marked paid yourself.
+  const billNames = b => [...new Set([b.mine ? norm(b.n) : b.key, b.match ? norm(b.match) : null, ...(b.also || [])].filter(Boolean))];
+  const paidIn = (st, b, ym, idx) => (b.paidMonths || []).includes(ym) || billNames(b).some(k => idx ? (idx.get(k) || []).some(d => paysFor(b, d) === ym)
+    : mine(st).some(t => norm(t.m) === k && t.a < 0 && paysFor(b, t.date) === ym));
   const billPaid = (st, b, ym) => paidIn(st, b, ym);
   function upcoming(st, today) {
     const ym = ymOf(today), d = dayOf(today), dim = daysIn(ym);
@@ -569,8 +636,18 @@
         if (due < today || paid) { y++; due = `${y}-${pad(mo)}-${pad(Math.min(b.d, daysIn(`${y}-${pad(mo)}`)))}`; }
         return { ...b, paid, days: Math.round((new Date(due + 'T12:00:00') - T) / 864e5), late: false, due };
       }
-      const paid = isPaid(b, ym), day = billDom(b, ym), nextDue = `${nextYm(ym)}-${pad(billDom(b, nextYm(ym)))}`;
-      const days = paid ? dim - d + billDom(b, nextYm(ym)) : day - d, late = !paid && days < 0;
+      // Paid ahead (rent for the 1st, sent on the 30th): the next one is the month after, so the evening it was sent
+      // there is no "due tomorrow".
+      const paid = isPaid(b, ym), day = billDom(b, ym), nym = paid && isPaid(b, nextYm(ym)) ? nextYm(nextYm(ym)) : nextYm(ym), nextDue = `${nym}-${pad(billDom(b, nym))}`;
+      const days = paid ? daysFrom(today, nextDue) : day - d, late = !paid && days < 0;
+      // A bill you added after this month's due day isn't late for it: it wasn't here that day. It is due next month.
+      // (Add "Storage, due the 1st" on the 3rd and it was late at once, and the money calendar paid it today.)
+      if (late && b.since && b.since > `${ym}-${pad(day)}`) return { ...b, paid: false, late: false, days: daysFrom(today, nextDue), due: nextDue, next: nextDue };
+      // Last month's, due in its last days and still not paid, is still late for the first days of this month. (It used
+      // to be forgotten at midnight on the 1st, so a bill due on the 30th was never late for more than a day.)
+      const pym = prevYm(ym), pdue = `${pym}-${pad(billDom(b, pym))}`, ago = daysFrom(pdue, today);
+      if (!paid && ago > 0 && ago <= NEAR_DUE && d <= NEAR_DUE && !(b.since && b.since > pdue) && !isPaid(b, pym))
+        return { ...b, paid: false, days: -ago, late: true, due: pdue, next: `${ym}-${pad(day)}` };
       // next: the next time it is due, always today or later. A late one is still late (due, days), and is due again next month.
       return { ...b, paid, days, late, due: paid ? nextDue : `${ym}-${pad(day)}`, next: paid || late ? nextDue : `${ym}-${pad(day)}` };
     }).sort((a, b) => a.days - b.days);
@@ -600,8 +677,12 @@
       const gap = !!GAP[b.every];
       const dates = gap ? dueDays(b, ym + '-01', last) : b.every === 'year' ? (b.due.slice(5, 7) === ym.slice(5) ? [`${ym}-${pad(Math.min(+b.due.slice(8), dim))}`] : []) : [`${ym}-${pad(billDom(b, ym))}`];
       dates.forEach((x, i) => {
-        const paid = gap ? x < b.due && x <= today : ym > cur ? false : (ym === cur && b.paid) || billPaid(st, b, ym), days = daysFrom(today, x);
-        out.push({ ...b, due: x, paid, days, late: !paid && days < 0, nth: i + 1, of: dates.length });
+        const paid = gap ? x < b.due && x <= today : (ym === cur && b.paid) || (b.every !== 'year' || ym <= cur ? billPaid(st, b, ym) : false), days = daysFrom(today, x);
+        // A bill you added isn't late for a day before you added it: the months before it don't list it at all, and
+        // the month you added it shows it without the late mark. (It read "Late?" in every month back to last year.)
+        const before = !gap && !paid && b.since && x < b.since;
+        if (before && ym < ymOf(b.since)) return;
+        out.push({ ...b, due: x, paid, days, late: !paid && days < 0 && !before, nth: i + 1, of: dates.length });
       });
     }
     // card payments: the last statement's (paid or not) and the coming one's, when they fall in this month
@@ -672,8 +753,12 @@
     if (f.noChequing) return null;
     const sum = kind => round2(f.days.reduce((s, d) => s + d.items.filter(x => x.kind === kind).reduce((t, x) => t + x.a, 0), 0));
     const debts = debtsOf(st), goals = (st.goals || []).filter(g => goalSaved(st, g) < g.target).map(g => ({ name: g.n, saved: goalSaved(st, g), target: g.target, by: g.by || null, monthly: goalMonthly(g, today, st) }));
+    // What is free to move has to last until the pay after the month's end comes in: rent on the 1st goes out before
+    // it. (On the 28th, with $2,000 in chequing, rent due on the 1st and pay on the 8th, it said $1,800 was free.)
+    const nextPay = f.payday && f.payday.coming.find(d => d > last), to = nextPay ? Math.min(daysFrom(today, nextPay) - 1, days + 45) : days;
+    const lowTo = to > days ? forecast(st, today, { days: to }).low : f.low, lowIn = Math.min(f.end, f.low ? f.low.bal : f.end);
     return { date: last, days, now: f.start, end: f.end, low: f.low, pay: sum('pay'), bills: sum('bill'), cards: sum('card'), planned: sum('planned'), everyday: round2(f.daily * days), keep: KEEP_SAFE,
-      free: round2(Math.max(0, Math.min(f.end, f.low ? f.low.bal : f.end) - KEEP_SAFE)), debts, goals, payday: f.payday ? { next: f.payday.next, every: f.payday.every, amount: f.payday.amount } : null };
+      free: round2(Math.max(0, Math.min(lowIn, lowTo ? lowTo.bal : lowIn) - KEEP_SAFE)), ...(lowTo && lowTo.bal < lowIn ? { after: { date: lowTo.date, bal: lowTo.bal, pay: nextPay } } : {}), debts, goals, payday: f.payday ? { next: f.payday.next, every: f.payday.every, amount: f.payday.amount } : null };
   }
   // The move the assistant set and Sherry hasn't answered yet (a move is good for two weeks).
   function saveMove(st, today) {
@@ -747,7 +832,7 @@
   // Each has a key, so it's only shown (and sent to the phone) once, and can be dismissed.
   function alerts(st, today) {
     const out = [], T = new Date(today + 'T12:00:00').getTime(), back = n => ymd(new Date(T - n * 864e5)), list = mine(st), seen = new Set(st.dismissed || []);
-    const fmt = v => '$' + Math.abs(v).toFixed(2);
+    const fmt = v => dollars(Math.abs(v));
     const byName = new Map();   // every charge by name, once, instead of a pass over everything for each one
     for (const x of list) if (x.a < 0) { const k = norm(x.m); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(x); }
     for (const t of list) {
@@ -757,11 +842,12 @@
       if (-t.a >= 150 && (usual ? -t.a > usual * 3 : -t.a >= 400)) out.push({ key: 'big:' + t.id, kind: 'big', id: t.id, title: `${fmt(t.a)} at ${showName(t.m)}`, body: usual ? `About ${Math.round(-t.a / usual)} times what it usually is. Was this you?` : 'A bigger charge than usual. Was this you?' });
     }
     for (const b of bills(st, today)) {
-      if (b.mine) continue;
-      const ts = (byName.get(b.key) || []).slice().sort((x, y) => x.date.localeCompare(y.date));
-      if (b.sub && ts.length && ts[0].date >= back(45)) out.push({ key: 'newsub:' + b.key, kind: 'newsub', title: `New subscription: ${b.n}`, body: `${fmt(b.a)} ${everyText(b)}, about ${fmt(b.a * perYear(b))} a year.` });
+      if (b.mine && !b.also) continue;
+      // one you added that the charges show too (b.also) still says when its price goes up, under its bank name's key
+      const key = b.mine ? b.also[0] : b.key, ts = (b.mine ? b.also : [b.key]).flatMap(k => byName.get(k) || []).sort((x, y) => x.date.localeCompare(y.date));
+      if (!b.mine && b.sub && ts.length && ts[0].date >= back(45)) out.push({ key: 'newsub:' + b.key, kind: 'newsub', title: `New subscription: ${b.n}`, body: `${fmt(b.a)} ${everyText(b)}, about ${fmt(b.a * perYear(b))} a year.` });
       if (b.sub && ts.length >= 2) { const a = -ts[ts.length - 1].a, p = -ts[ts.length - 2].a;
-        if (a - p >= 0.5 && a > p * 1.03 && ts[ts.length - 1].date >= back(35)) out.push({ key: `up:${b.key}:${ts[ts.length - 1].date}`, kind: 'priceup', title: `${b.n} went up ${fmt(a - p)}`, body: `It's ${fmt(a)} now, was ${fmt(p)}. That's ${fmt((a - p) * perYear(b))} more a year.` }); }
+        if (a - p >= 0.5 && a > p * 1.03 && ts[ts.length - 1].date >= back(35)) out.push({ key: `up:${key}:${ts[ts.length - 1].date}`, kind: 'priceup', title: `${b.n} went up ${fmt(a - p)}`, body: `It's ${fmt(a)} now, was ${fmt(p)}. That's ${fmt((a - p) * perYear(b))} more a year.` }); }
     }
     const chq = (st.accounts || []).filter(a => !a.other && a.type === 'Chequing' && !a.csv && !a.disconnected);
     if (chq.length) {
@@ -951,25 +1037,22 @@
   // your usual everyday spending from chequing in between. Planned purchases (st.planned) and `extra` ones are added.
   // -> { start, daily, days: [{ date, bal, items }], low: { date, bal }, end }
   const NEED_CUSHION = 100;   // below this the calendar calls the day tight
+  const FAR = 180;            // how far ahead the calendar can look: about six months
   function forecast(st, today, { days = 42, extra = [] } = {}) {
     const own = (st.accounts || []).filter(a => !a.other && !a.csv && !a.disconnected);
     const chq = own.filter(a => a.type === 'Chequing'), chqIds = new Set(chq.map(a => a.id));
-    const start = round2(chq.reduce((s, a) => s + inHome(st, a), 0)), end = addDays(today, days);
+    days = Math.max(1, Math.min(FAR, Math.round(+days) || 42));
+    // every month the calendar reaches (it used to stop after three, so a 90-day calendar could miss its last bills)
+    const start = round2(chq.reduce((s, a) => s + inHome(st, a), 0)), end = addDays(today, days), months = Math.ceil(days / 28) + 1;
     const ev = new Map(), add = (date, n, a, kind, more = {}) => { if (date < today || date > end || !a) return; if (!ev.has(date)) ev.set(date, []); ev.get(date).push({ n, a: round2(a), kind, ...more }); };
     // Pay: the next payday, then the ones after it
     const p = payday(st, today);
-    if (p) {
-      let d = p.next;
-      for (let i = 0; i < 20 && d <= end; i++) {
-        add(d, p.name, p.amount, 'pay');
-        if (p.doms) { const after = addDays(d, 1), opts = p.doms.map(x => domOnOrAfter(after, x)).sort(); d = opts[0]; }
-        else d = addDays(d, p.gap || 14);
-      }
-    }
+    // (payday() lists them, so a payday that a weekend moves to the Friday is drawn once, on the Friday)
+    if (p) for (const d of p.coming.slice(0, 40)) { if (d > end) break; add(d, p.name, p.amount, 'pay'); }
     // Bills paid from chequing (or from an account Budget it can't tell), month after month. Card bills are in the card payment.
     const cardIds = new Set(own.filter(a => a.type === 'Credit card').map(a => a.id)), billKeys = new Set();
     for (const b of upcoming(st, today)) {
-      billKeys.add(b.mine ? norm(b.n) : b.key);
+      for (const k of billNames(b)) billKeys.add(k);   // every name its charges carry, so rent paid as an e-Transfer isn't "everyday spending" too
       if (b.acct && (cardIds.has(b.acct) || (!chqIds.has(b.acct) && own.some(a => a.id === b.acct)))) continue;
       // A late one is paid today, and it still comes again after that: the payments after the missed one stay on the
       // calendar (they used to drop off it for as long as the bill was late).
@@ -977,7 +1060,7 @@
       if (b.every === 'year') { add(b.due, b.n, -b.a, 'bill'); continue; }
       if (GAP[b.every]) { for (const d of dueDays(b, b.late ? addDays(b.due, 1) : b.due, end)) add(d, b.n, -b.a, 'bill'); continue; }
       let ym = ymOf(b.late ? b.next || b.due : b.due);
-      for (let i = 0; i < 3; i++, ym = nextYm(ym)) add(`${ym}-${pad(billDom(b, ym))}`, b.n, -b.a, 'bill');
+      for (let i = 0; i < months; i++, ym = nextYm(ym)) add(`${ym}-${pad(billDom(b, ym))}`, b.n, -b.a, 'bill');
     }
     // Your share of house bills a housemate pays, on the day each one comes (you send it to them about then)
     for (const b of houseDue(st, today, addDays(end, 1), upcoming(st, today))) add(b.due, b.n, -b.a, 'bill', { house: true });
@@ -989,11 +1072,11 @@
       if (c) {
         if (c.left >= 0.5) add(c.late ? today : c.lastDue, name, -c.left, 'card', { late: c.late });
         add(c.nextDue, name, -Math.max(0, c.owe - c.left), 'card', { estimate: true });
-        for (let i = 1; i <= 2; i++) add(c.later(i), name, -monthly, 'card', { estimate: true });
+        for (let i = 1; i < months; i++) add(c.later(i), name, -monthly, 'card', { estimate: true });
       } else {
         const owe = Math.max(0, -inHome(st, a)); if (!owe) continue;
         add(addDays(today, 14), name, -owe, 'card', { guess: true });
-        add(addDays(today, 44), name, -monthly, 'card', { guess: true, estimate: true });
+        for (let d = 44; d <= days; d += 30) add(addDays(today, d), name, -monthly, 'card', { guess: true, estimate: true });
       }
     }
     // Everyday spending straight from chequing (debit, e-Transfers out), on a usual day: the last 8 weeks, bills left out
@@ -1014,11 +1097,19 @@
     return { start, daily, days: out, low, end: bal, tight: low ? low.bal < NEED_CUSHION : false, cushion: NEED_CUSHION, payday: p, noChequing: !chq.length };
   }
   // "Can I afford $300 this Friday?" The calendar with that purchase in, and its lowest point from that day on.
+  // A day past the six weeks stretches the calendar to two weeks after it (it used to answer nothing at all, and the
+  // page and the assistant tool both broke on that). Past about six months is too far to tell: `far` says so, and
+  // the answer is for the last day the calendar reaches.
   function afford(st, today, amount, date, days = 42) {
     amount = round2(Math.abs(+amount || 0)); if (!date || date < today) date = today;
+    const far = daysFrom(today, date) > FAR - 14; if (far) date = addDays(today, FAR - 14);
+    days = Math.max(days, daysFrom(today, date) + 14);
     const before = forecast(st, today, { days }), after = forecast(st, today, { days, extra: [{ n: 'This purchase', a: amount, date }] });
-    const lowAfter = after.days.filter(d => d.date >= date).reduce((m, d) => !m || d.bal < m.bal ? d : m, null);
-    return { amount, date, ok: !!lowAfter && lowAfter.bal >= 0, comfy: !!lowAfter && lowAfter.bal >= NEED_CUSHION, low: lowAfter && { date: lowAfter.date, bal: lowAfter.bal }, lowBefore: before.low, noChequing: before.noChequing };
+    // the lowest point from that day on, with the purchase and without it (the "without" used to be the lowest of the
+    // whole calendar, so a purchase next month was compared with a low from this week)
+    const lowOf = f => { const m = f.days.filter(d => d.date >= date).reduce((m, d) => !m || d.bal < m.bal ? d : m, null); return m && { date: m.date, bal: m.bal }; };
+    const lowAfter = lowOf(after);
+    return { amount, date, ok: !!lowAfter && lowAfter.bal >= 0, comfy: !!lowAfter && lowAfter.bal >= NEED_CUSHION, low: lowAfter && { date: lowAfter.date, bal: lowAfter.bal }, lowBefore: lowOf(before), noChequing: before.noChequing, ...(far ? { far: true } : {}) };
   }
 
   // ---------- money coming back (refunds) ----------
@@ -1129,14 +1220,14 @@
   const niceDay = d => new Date(d + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' });
   function needsYou(st, today) {
     const out = [];
-    for (const r of refundsWaiting(st, today)) if (r.late) out.push({ kind: 'refund', id: r.id, title: `No money back yet from ${r.m}`, body: `$${r.a.toFixed(2)} expected, ${r.days} days ago.` });
+    for (const r of refundsWaiting(st, today)) if (r.late) out.push({ kind: 'refund', id: r.id, title: `No money back yet from ${r.m}`, body: `${dollars(r.a)} expected, ${r.days} days ago.` });
     for (const r of returnsDue(st, today)) if (r.days <= RETURN_WARN) out.push({ kind: 'return', id: r.id, title: `Return ${r.m} ${r.days === 0 ? 'today' : r.days === 1 ? 'by tomorrow' : 'in ' + r.days + ' days'}`, body: `Last day ${niceDay(r.by)}.` });
-    for (const t of tapsWaiting(st, today)) if (t.late) out.push({ kind: 'tap', id: t.id, title: `The bank never sent ${t.m}`, body: `$${t.a.toFixed(2)} tapped ${t.days} days ago. Declined, or under another name? Remove it or keep it.` });
-    for (const c of cardCycles(st, today)) if (c.left >= 0.5 && c.payNext.days <= 5) out.push({ kind: 'card', id: c.id, title: c.late ? `${c.name} payment is late` : `Pay ${c.name} by ${niceDay(c.lastDue)}`, body: `$${c.left.toFixed(2)} left on the statement.` });
+    for (const t of tapsWaiting(st, today)) if (t.late) out.push({ kind: 'tap', id: t.id, title: `The bank never sent ${t.m}`, body: `${dollars(t.a)} tapped ${t.days} days ago. Declined, or under another name? Remove it or keep it.` });
+    for (const c of cardCycles(st, today)) if (c.left >= 0.5 && c.payNext.days <= 5) out.push({ kind: 'card', id: c.id, title: c.late ? `${c.name} payment is late` : `Pay ${c.name} by ${niceDay(c.lastDue)}`, body: `${dollars(c.left)} left on the statement.` });
     return out;
   }
 
-  const api = { WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { dollars, niceDay, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, nice, niceAcct, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };

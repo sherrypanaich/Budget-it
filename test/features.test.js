@@ -107,7 +107,11 @@ test('bills you add, monthly and yearly', () => {
   const up = B.upcoming(st, '2026-11-09');
   const car = up.find(b => b.n === 'Car insurance'), rent = up.find(b => b.n === 'Rent');
   assert.equal(car.due, '2027-03-15'); assert.equal(car.every, 'year');
-  assert.equal(rent.due, '2026-11-01'); assert.equal(rent.late, true);
+  // added on the 9th, after this month's 1st: not late for a day before it was here, due next on December 1
+  assert.equal(rent.due, '2026-12-01'); assert.equal(rent.late, false);
+  // one that was here before the 1st is late
+  st.myBills.find(b => b.n === 'Rent').since = '2026-10-20';
+  const old = B.upcoming(st, '2026-11-09').find(b => b.n === 'Rent'); assert.equal(old.due, '2026-11-01'); assert.equal(old.late, true);
   st.txns.push(T('2026-11-01', 'Rent', -1650, 'home'));
   assert.equal(B.upcoming(st, '2026-11-09').find(b => b.n === 'Rent').paid, true);
   O['bill.delete'](st, { id: car.id });

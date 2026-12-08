@@ -37,6 +37,7 @@ test('a loan every 2 weeks shows both December payments, each with which one it 
 test('Coming up: a late bill comes first, then the next one, and a monthly one paid this month shows its next date', () => {
   const st = base(), O = ops();
   O['bill.add'](st, { n: 'Phone', amount: 50, d: 3 });          // due Dec 3, not seen: late
+  st.myBills.find(b => b.n === 'Phone').since = '2026-11-20';   // (it was here before the 3rd)
   O['bill.add'](st, { n: 'Gym', amount: 20, d: 10 });           // due Dec 10
   O['bill.add'](st, { n: 'Netflix', amount: 17, d: 20 });
   st.txns.push(T('2026-12-01', 'Netflix', -17, 'subs'));        // paid already? its name matched this month, so next is Jan 20: out of 21 days

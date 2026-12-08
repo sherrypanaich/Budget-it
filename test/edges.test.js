@@ -194,6 +194,31 @@ test('a charge the bank takes back goes with its split part, its transfer match 
   assert.throws(() => S.applyOp(ana.uid, 'undo'), /Nothing to undo/);
 });
 
+test('money back ticked off against a credit the bank then takes away waits again, and the real credit is matched', async () => {
+  plan.syncs.push({ added: [tx('w1', 'cc', 80, 'Winners')] });
+  await S.syncAll(ana.uid);
+  const buy = S._db().people[ana.uid].txns.find(t => t.plaidId === 'w1');
+  S.applyOp(ana.uid, 'txn.refund', { id: buy.id });
+  plan.syncs.push({ added: [tx('r1', 'cc', -80, 'Winners', { pending: true })] });
+  await S.syncAll(ana.uid);
+  let s = S._db().people[ana.uid];
+  assert.equal(B.refundsWaiting(s, B.ymd(new Date())).length, 0, 'the pending credit ticked it off');
+  plan.syncs.push({ removed: ['r1'] });
+  await S.syncAll(ana.uid);
+  s = S._db().people[ana.uid];
+  assert.equal(B.refundsWaiting(s, B.ymd(new Date())).length, 1, 'the credit went, so the money is waited for again');
+  plan.syncs.push({ added: [tx('r2', 'cc', -80, 'Winners')] });
+  await S.syncAll(ana.uid);
+  s = S._db().people[ana.uid];
+  const back = s.txns.find(t => t.plaidId === 'r2');
+  assert.equal(B.refundsWaiting(s, B.ymd(new Date())).length, 0);
+  assert.equal(back.refundOf, buy.id); assert.equal(back.c, s.txns.find(t => t.id === buy.id).c, 'the credit cancels the charge in its category');
+  // the charge itself goes: its credit is a plain credit again
+  plan.syncs.push({ removed: ['w1'] });
+  await S.syncAll(ana.uid);
+  assert.equal(S._db().people[ana.uid].txns.find(t => t.plaidId === 'r2').refundOf, undefined);
+});
+
 test('disconnecting while the bank is answering: the accounts stay disconnected and nothing new comes in', async () => {
   plan.syncs.push({ added: [tx('late', 'chk', 7, 'Late coffee')] });
   plaidDelay = 300;

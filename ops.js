@@ -89,7 +89,7 @@
         delete t.orig; delete t.norate;
         const { receipt, pair, sentTo, sentRef, inbox, wasInbox, changed, plaidId, ...rest } = t;
         s.txns.push({ ...rest, id: t.id + '-2', a: -amt, c: 'transfer', splitOf: t.id, set: true, owed: text(a.to, 60) || true, note: 'Owed back by housemates' + (a.to ? ' (' + text(a.to, 60) + ')' : '') });
-        return `Only your share ($${(-t.a).toFixed(2)}) counts in your budget`;
+        return `Only your share (${B.dollars(-t.a)}) counts in your budget`;
       },
       // A bank line that is something already in Split it (server only, after the person said yes): see housemates.js
       'txn.splitMatch'(s, a) {
@@ -125,7 +125,7 @@
         // Waiting in Split it for its whole amount: once it's divided there, your share is worked out from that amount.
         // Split here first and that sum no longer fits, so nothing would be taken off and all of it would keep counting.
         if (t.inbox) bad('This charge is waiting in Split it to be divided. Divide it there first, or remove it from To split.');
-        if (!(amt > 0 && amt < -t.a)) bad(`Enter an amount between $0 and $${(-t.a).toFixed(2)}.`);
+        if (!(amt > 0 && amt < -t.a)) bad(`Enter an amount between $0 and ${B.dollars(-t.a)}.`);
         okCat(a.c) || bad('Pick the second category.');
         t.a = B.round2(t.a + amt); t.split = true; t.fresh = false;
         delete t.orig; delete t.norate;   // split parts are in home money from here on
@@ -133,7 +133,7 @@
         // "the bank changed this" note with it.
         const { receipt, pair, sentTo, sentRef, inbox, wasInbox, changed, plaidId, ...rest } = t;
         s.txns.push({ ...rest, id: t.id + '-2', a: -amt, c: a.c, splitOf: t.id, set: true });
-        return `Moved $${amt.toFixed(2)} to ${B.catName(a.c)}`;
+        return `Moved ${B.dollars(amt)} to ${B.catName(a.c)}`;
       },
       'txn.add'(s, a) {
         const amt = num(a.amount); if (!(amt > 0)) bad('Enter how much you paid.');
@@ -142,7 +142,7 @@
         const t = { id: rid('m'), date, acct: 'cash', m: text(a.m) || 'Cash purchase', a: -amt, c, note: text(a.note, 140), manual: true, at: Date.now(), via: a.via === 'assistant' ? 'assistant' : 'app' };
         if (s.txns.filter(x => x.manual).length >= 20000) bad('That’s 20,000 purchases added by hand, the most there can be.');
         s.txns.push(t);
-        return `Added $${amt.toFixed(2)} to ${B.catName(c)}`;
+        return `Added ${B.dollars(amt)} to ${B.catName(c)}`;
       },
       'txn.delete'(s, a) {
         const t = s.txns.find(x => x.id === a.id) || bad('That transaction isn’t there any more.');
@@ -214,6 +214,7 @@
         if (end != null) b.end = end;
         if (a.id) { const old = s.myBills.find(x => x.id === a.id) || bad('That bill isn’t there any more.'); Object.assign(old, { ...b, id: old.id }); if (!start) delete old.start; if (end == null) delete old.end; return 'Bill saved'; }
         if (s.myBills.length >= 100) bad('That’s 100 bills, the most there can be. Remove some first.');
+        b.since = today();   // the day it was added: a bill isn't late for a day before it was here
         s.myBills.push(b); return `Added ${n}`;
       },
       // A bill you added: mark a month paid (or not) by hand, or link it to the name its charge carries at the bank
@@ -235,7 +236,7 @@
       },
       'alert.dismiss'(s, a) { s.dismissed = (s.dismissed || []).concat(text(a.key, 120)).slice(-300); return ''; },
       'goal.add'(s, a) {
-        const by = /^\d{4}-\d\d$/.test(a.by || '') ? a.by : B.nextYm(B.nextYm(B.ymOf(today())));
+        const by = /^\d{4}-(0[1-9]|1[0-2])$/.test(a.by || '') ? a.by : B.nextYm(B.nextYm(B.ymOf(today())));
         if (a.debt) {   // pay off a loan or a card: the target is what you owe on it today
           const d = s.accounts.find(x => x.id === a.debt && !x.other && (x.type === 'Loan' || x.type === 'Credit card')) || bad('Pick a loan or a card.');
           const owe = B.round2(Math.max(0, -B.inHome(s, d))); if (!(owe >= 1)) bad(`Nothing is owed on ${d.name}.`);
@@ -266,9 +267,9 @@
           return { kind: 'savings', id: null, n: text(p.to, 40), amount: v };
         });
         const sum = B.round2(parts.reduce((t, p) => t + p.amount, 0));
-        if (parts.length && Math.abs(sum - amount) > 0.5) bad(`The parts add up to $${sum.toFixed(2)}, not $${amount.toFixed(2)}.`);
+        if (parts.length && Math.abs(sum - amount) > 0.5) bad(`The parts add up to ${B.dollars(sum)}, not ${B.dollars(amount)}.`);
         s.saveMove = { amount, parts: parts.length ? parts : [{ kind: 'savings', id: null, n: 'Savings', amount }], note: text(a.note, 300), from: text(a.from, 30) || 'Your assistant', on: today(), at: Date.now() };
-        return `Set: move $${amount.toFixed(2)}`;
+        return `Set: move ${B.dollars(amount)}`;
       },
       'savemove.done'(s, a) {
         const m = B.saveMove(s, today()); if (!m) bad('There’s nothing to move right now.');
@@ -289,7 +290,7 @@
         const was = g.saved < g.target;
         g.saved = B.round2(Math.max(0, g.saved + v));
         if (was && g.saved >= g.target) g.doneAt = Date.now();
-        return `${v > 0 ? 'Added' : 'Took out'} $${Math.abs(v).toFixed(2)} ${v > 0 ? 'to' : 'from'} ${g.n}`;
+        return `${v > 0 ? 'Added' : 'Took out'} ${B.dollars(Math.abs(v))} ${v > 0 ? 'to' : 'from'} ${g.n}`;
       },
       // Several budgets at once (an assistant's plan): one change, so one Undo puts them all back
       'budget.setMany'(s, a) {
@@ -306,7 +307,7 @@
         const g = s.goals.find(x => x.id === a.id) || bad('That goal isn’t there any more.');
         if (a.n !== undefined) { const n = text(a.n, 40); if (!n) bad('Give the goal a name.'); g.n = n; }
         if (a.target !== undefined) { const t = num(a.target); if (!(t > 0)) bad('Enter a target of more than $0.'); g.target = t; if (B.goalSaved(s, g) < t) delete g.doneAt; }
-        if (a.by !== undefined) { /^\d{4}-\d\d$/.test(a.by || '') || bad('Pick a month to finish by.'); g.by = a.by; }
+        if (a.by !== undefined) { /^\d{4}-(0[1-9]|1[0-2])$/.test(a.by || '') || bad('Pick a month to finish by.'); g.by = a.by; }
         return `Saved ${g.n}`;
       },
       'goal.delete'(s, a) { s.goals = s.goals.filter(g => g.id !== a.id); return 'Goal removed'; },
@@ -469,7 +470,7 @@
         s.planned = (s.planned || []).filter(x => x.date >= today());
         if (s.planned.length >= 50) bad('That’s 50 planned purchases. Remove some first.');
         s.planned.push({ id: rid('pl'), n: text(a.n || a.m, 60) || 'Planned purchase', a: amt, date });
-        return `Planned: ${text(a.n || a.m, 60) || 'a purchase'}, $${amt.toFixed(2)} on ${date}`;
+        return `Planned: ${text(a.n || a.m, 60) || 'a purchase'}, ${B.dollars(amt)} on ${B.niceDay(date)}`;
       },
       'plan.delete'(s, a) { const n = (s.planned || []).length; s.planned = (s.planned || []).filter(x => x.id !== a.id); return s.planned.length < n ? 'Removed from the calendar' : bad('That plan isn’t there any more.'); },
       // ---------- card statement dates ----------
@@ -494,16 +495,24 @@
         t.refund = { a: B.round2(Math.min(amt, -t.a)), since: today(), ...(a.why ? { why: text(a.why, 40) } : {}) };
         t.fresh = false;
         const got = B.matchRefunds(s);
-        return got && t.refund.got ? 'It’s already back: matched with a credit' : `Waiting for $${t.refund.a.toFixed(2)} back. It’s ticked off when it arrives.`;
+        return got && t.refund.got ? 'It’s already back: matched with a credit' : `Waiting for ${B.dollars(t.refund.a)} back. It’s ticked off when it arrives.`;
       },
       // ---------- return-by and warranty ----------
       'txn.dates'(s, a) {
         const t = find(s, a.id), clear = v => v === null || v === '';
-        if (a.returnBy !== undefined) { if (clear(a.returnBy)) delete t.returnBy; else t.returnBy = isDate(a.returnBy) ? a.returnBy : bad('Pick the last day to return it.'); delete t.returned; }
-        if (a.warranty !== undefined) { if (clear(a.warranty)) delete t.warranty; else t.warranty = isDate(a.warranty) ? a.warranty : bad('Pick the day the warranty ends.'); }
+        // a day before the purchase, or decades away, is a slip (it was saved, and the answer promised a reminder that never came)
+        const now = today(), odd = (v, far) => +v.slice(0, 4) > +now.slice(0, 4) + far && bad(`The year ${v.slice(0, 4)} doesn’t look right. Check the day.`);
+        if (a.returnBy !== undefined && !clear(a.returnBy)) { if (!isDate(a.returnBy)) bad('Pick the last day to return it.'); if (a.returnBy < t.date) bad(`The last day to return it can’t be before the day you bought it (${t.date}).`); odd(a.returnBy, 2); }
+        if (a.warranty !== undefined && !clear(a.warranty)) { if (!isDate(a.warranty)) bad('Pick the day the warranty ends.'); if (a.warranty < t.date) bad(`A warranty can’t end before the day you bought it (${t.date}).`); odd(a.warranty, 30); }
+        if (a.returnBy !== undefined) { if (clear(a.returnBy)) delete t.returnBy; else t.returnBy = a.returnBy; delete t.returned; }
+        if (a.warranty !== undefined) { if (clear(a.warranty)) delete t.warranty; else t.warranty = a.warranty; }
         if (a.returned !== undefined) { if (a.returned) t.returned = today(); else delete t.returned; }
         t.fresh = false;
-        return a.returned ? 'Marked as returned' : t.returnBy && a.returnBy !== undefined ? `Return by ${t.returnBy}. You’ll be reminded ${B.RETURN_WARN} days before.` : 'Saved';
+        if (a.returned) return 'Marked as returned';
+        const said = [];
+        if (t.returnBy && a.returnBy !== undefined) said.push(t.returnBy < now ? `Return by ${t.returnBy}. That day has passed, so there’s no reminder.` : B.daysFrom(now, t.returnBy) <= B.RETURN_WARN ? `Return by ${t.returnBy}. That’s ${t.returnBy === now ? 'today' : B.daysFrom(now, t.returnBy) === 1 ? 'tomorrow' : 'in 2 days'}, so it’s under Needs you now.` : `Return by ${t.returnBy}. You’ll be reminded ${B.RETURN_WARN} days before.`);
+        if (t.warranty && a.warranty !== undefined) said.push(t.warranty < now ? `Warranty until ${t.warranty}, which has passed.` : `Warranty until ${t.warranty}.`);
+        return said.join(' ') || 'Saved';
       },
       // ---------- purchases tapped on the phone ----------
       // A purchase tapped on the phone (the Apple Pay shortcut, through /api/tap). Only the server calls this.
@@ -512,13 +521,13 @@
         const m = text(a.m, 60) || 'Apple Pay purchase', card = text(a.card, 60), acct = B.cardFor(s, card), now = Date.now();
         // The shortcut ran twice for one payment (it happens): the same amount and place within 2 minutes is one purchase
         const again = s.txns.find(t => (t.tap || t.tapped) && Math.abs(t.a + amt) < 0.005 && B.norm(t.tapName || t.m) === B.norm(m) && now - (t.tap ? t.tap.at : t.tapped) < 120e3);
-        if (again) { s.lastTap = again.id; return `Already added: $${amt.toFixed(2)} at ${m}`; }
+        if (again) { s.lastTap = again.id; return `Already added: ${B.dollars(amt)} at ${m}`; }
         const t = { id: rid('m'), date: today(), acct: acct ? acct.id : 'cash', m, tapName: m, a: -amt, c: B.pickCat(s, m, null), note: '', manual: true, at: now, via: 'tap', tap: { at: now, ...(card ? { card } : {}), ...(acct ? { acct: acct.id } : {}) } };
         // The bank was faster than the shortcut: that charge is this purchase, so nothing new is added
         const bank = B.bankFor(s, t);
-        if (bank) { bank.tapped = now; bank.tapName = m; s.lastTap = bank.id; return `Already in from your bank: $${amt.toFixed(2)} at ${B.baseName(bank.m)}`; }
+        if (bank) { bank.tapped = now; bank.tapName = m; s.lastTap = bank.id; return `Already in from your bank: ${B.dollars(amt)} at ${B.baseName(bank.m)}`; }
         s.txns.push(t); s.lastTap = t.id;
-        return `Added $${amt.toFixed(2)} at ${m} to ${B.catName(t.c)}. Waiting for the bank.`;
+        return `Added ${B.dollars(amt)} at ${m} to ${B.catName(t.c)}. Waiting for the bank.`;
       },
       // A tap the bank never sent: keep it as a cash purchase (it was real), or it's deleted like any you added
       'tap.keep'(s, a) { const t = find(s, a.id); if (!t.tap) bad('That one isn’t waiting for the bank.'); delete t.tap; t.acct = 'cash'; return 'Kept as a cash purchase'; },

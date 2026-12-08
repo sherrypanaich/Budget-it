@@ -22,6 +22,7 @@ const fakeSplit = http.createServer((req, res) => {
     if (req.headers.authorization !== 'Bearer ' + SPLIT_KEY) { res.writeHead(401); return res.end('{}'); }
     if (name === 'list_groups') return reply('"House": you, Mo', { groups: [{ name: 'House' }] });
     if (name === 'inbox_add') { const dup = inbox.has(a.ref); if (!dup) inbox.set(a.ref, { ref: a.ref, state: 'waiting', amount: a.amount }); return reply(`Added ${a.title} to To split.`, { id: 'in_' + a.ref, ref: a.ref, duplicate: dup }); }
+    if (name === 'dismiss_inbox_item') { const x = inbox.get(a.item); if (x) x.state = 'removed'; return reply(x ? 'Kept as yours.' : 'No charge like that.', {}); }
     if (name === 'inbox_status') return reply('ok', { items: (a.refs || []).map(r => inbox.get(r)).filter(Boolean) });
     reply('unknown', {});
   });
@@ -140,4 +141,33 @@ test('a charge waiting in Split it can’t be split by category here, and Undo c
   const owed = st.txns.find(x => x.splitOf === t.id && x.owed);
   assert.equal(owed.inbox, undefined); assert.equal(owed.sentTo, undefined);
   assert.ok((await tool('undo_last_change')).error, 'what Split it divided can’t be undone from here');
+});
+
+test('an assistant that divides a charge in Split it reads the new numbers here right away', async () => {
+  // Only an open page or the ten-minute round used to look at Split it, so the budget an assistant read right after
+  // dividing a charge still held the whole charge.
+  const t = (await me.state()).txns.find(x => x.a <= -30 && !x.other && !x.split && !x.inbox && !x.wasInbox && !x.splitOf && x.c === 'dining');
+  assert.match((await tool('move_to_split_it', { id: t.id })).text, /Moved to Split it/);
+  const line = async () => (await tool('list_transactions', { search: t.id })).text;
+  const amount = v => new RegExp('-\\$' + v.toFixed(2).replace('.', '\\.'));
+  const whole = (await tool('list_transactions', { month: t.date.slice(0, 7), category: 'Dining out' })).text;
+  assert.match(whole, amount(-t.a), 'still all mine while it waits');
+  const total = Math.round(-t.a * 100), mine = Math.round(total / 2);
+  Object.assign(inbox.get(t.id), { state: 'split', group: 'House', totalCents: total, yourShareCents: mine });
+  const after = (await tool('list_transactions', { month: t.date.slice(0, 7), category: 'Dining out' })).text;   // no page opened, no wait
+  assert.match(after, amount(mine / 100), after);
+  const now = (await me.state()).txns.find(x => x.id === t.id);
+  assert.equal(Math.round(-now.a * 100), mine); assert.equal(now.inbox, undefined);
+});
+
+test('a cash purchase deleted here while it waits in Split it comes off the To split list there', async () => {
+  // It stayed in To split as a charge nobody could find here: dividing it there changed nothing in this budget.
+  assert.match((await tool('add_cash_purchase', { amount: 44, what: 'Garage sale lamp', category: 'shopping' })).text, /Added/);
+  const t = (await me.state()).txns.find(x => x.m === 'Garage sale lamp');
+  assert.match((await tool('move_to_split_it', { id: t.id })).text, /Moved to Split it/);
+  assert.equal(inbox.get(t.id).state, 'waiting');
+  assert.ok(!(await tool('delete_cash_purchase', { id: t.id })).error);
+  for (let i = 0; i < 40 && inbox.get(t.id).state !== 'removed'; i++) await new Promise(r => setTimeout(r, 50));
+  assert.equal(inbox.get(t.id).state, 'removed');
+  assert.ok(calls.includes('dismiss_inbox_item'));
 });
