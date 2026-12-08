@@ -1,6 +1,6 @@
 # What's new in Budget it
 
-## v1.10.1 · December 6, 2026
+## v1.10.1 · December 8, 2026
 
 **Bills and paydays that move by a day or two land where they belong.** Rent sent on the 30th for the 1st, a bill your bank took on the 1st instead of the 28th, or pay that comes on the Friday before a weekend no longer confuses Plans, safe to spend or the money calendar.
 
