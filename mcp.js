@@ -625,7 +625,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         if (!acc) return 'No card or loan with that name. Owing: ' + debts.map(x => said(x.name)).join(', ') + '.';
         const $ = n => cur$(n, acc.cur), name = said(acc.name);   // in the card's own currency
         const opt = (v, k) => v === undefined || v === null || v === '' ? undefined : amountArg(v, k);
-        const owe = -acc.bal, apr = opt(a.apr, 'apr') ?? acc.apr, months = opt(a.months, 'months'), pay = opt(a.payment, 'payment') ?? acc.pay;
+        const lb = opt(a.payment, 'payment') === undefined && !(acc.pay > 0) ? B.loanBill(s, acc, h.today()) : null;
+        const owe = -acc.bal, apr = opt(a.apr, 'apr') ?? acc.apr, months = opt(a.months, 'months'), pay = opt(a.payment, 'payment') ?? (acc.pay > 0 ? acc.pay : lb ? lb.monthly : undefined);
+        const from = lb ? ` (your ${said(lb.n)} bill, ${$(lb.a)} ${B.everyText(lb)}${lb.every === 'month' ? '' : ', about ' + $(lb.monthly) + ' a month'})` : '';
         if (!(apr >= 0)) return `${name}: ${$(owe)} owing. Tell me its interest rate (APR) to work out a plan, or save it on the account in Budget it.`;
         if (months !== undefined) {
           const n = Math.round(months); if (!(n >= 1 && n <= 600)) throw new Error('months has to be a whole number from 1 to 600.');
@@ -633,8 +635,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         }
         if (!(pay > 0)) return `${name}: ${$(owe)} at ${apr}%. Paying ${$(B.payFor(owe, apr, 12))} a month clears it in a year, or ${$(B.payFor(owe, apr, 6))} in 6 months.`;
         const r = B.payoff(owe, apr, pay);
-        if (r.never) return `${$(pay)} a month doesn’t cover the interest on ${name}. Pay at least ${$(r.minimum)} a month to start bringing it down.`;
-        return `${name}: paying ${$(pay)} a month clears ${$(owe)} in ${r.months} month${r.months === 1 ? '' : 's'}, with ${$(r.interest)} of interest.`;
+        if (r.never) return `${$(pay)} a month${from} doesn’t cover the interest on ${name}. Pay at least ${$(r.minimum)} a month to start bringing it down.`;
+        return `${name}: paying ${$(pay)} a month${from} clears ${$(owe)} in ${r.months} month${r.months === 1 ? '' : 's'}, with ${$(r.interest)} of interest.`;
       } },
     { name: 'month_report', title: 'How did a month go', annotations: { readOnlyHint: true },
       description: 'A short report on a month (default last month): spending against budget, against a usual month, the categories that changed most, and money kept.',

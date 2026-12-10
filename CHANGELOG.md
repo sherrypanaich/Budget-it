@@ -32,6 +32,7 @@
 - **Your share of a house bill stays spoken for until you pay it.** On Jan 1, once Split it posted the rent Jo pays, its next due day moved to February, so your $1,100 share dropped out of safe to spend and the money calendar until you sent it. It now stays held back for a week after Split it posts it, or until a settle-up to Jo comes through. This needs Split it 2.10.1.
 - **December's recap comes even if the laptop was off on New Year's Day.** The "how last month went" notification only went on the 1st, so with the laptop off on Jan 1 December's never came. It now goes the first morning the laptop is on in the first week of the month, once.
 - **"Chequing is running low" comes once each time it runs low.** One low stretch from Dec 26 to Jan 9 sent it on Dec 26, again on the 28th, on Jan 1 and on Jan 7, because it was tied to the month and the week of the month. It now comes once until chequing is back up, and comes again the next time it runs low.
+- **The payoff plan for your car loan uses its real payment.** With no payment saved on the loan, asking how long the car loan takes to pay off got "pay $1,261 a month to clear it in a year", though its $232.66 every 2 weeks was already on your bills. It now uses that bill, about $504 a month, and says so.
 
 ## v1.11.0 · December 8, 2026
 

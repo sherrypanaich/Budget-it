@@ -373,3 +373,12 @@ test('"Chequing is running low" comes once a low spell, not again at the month c
   db.people.u1.accounts[0].bal = 40; await S.headsUp('u1', '2027-01-20'); await S.headsUp('u1', '2027-01-21');
   assert.deepEqual(sent, ['Chequing is running low', 'Chequing is running low']);
 });
+
+test('a loan with no payment saved uses its loan payment bill for the payoff plan', () => {
+  const st = base({ accounts: [{ id: 'chk', name: 'Chequing', type: 'Chequing', bal: 3000 }, { id: 'ln', name: 'Car Loan', type: 'Loan', bal: -18928.5, apr: 7.99 }] });
+  ops()['bill.add'](st, { n: 'LOAN PAYMENT - Pre-authorized debit', amount: 232.66, every: '2weeks', start: '2026-12-07' });
+  ops()['bill.add'](st, { n: 'Fido', amount: 53.11, d: 20 });
+  const lb = B.loanBill(st, st.accounts[1], '2026-12-10');
+  assert.equal(lb.a, 232.66); assert.equal(lb.every, '2weeks'); assert.equal(lb.monthly, Math.round(232.66 * 26 / 12 * 100) / 100);
+  assert.equal(B.loanBill(st, st.accounts[0], '2026-12-10'), null, 'only for a loan');
+});

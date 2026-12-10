@@ -823,6 +823,15 @@
     return m;
   }
   // What you owe on loans (and cards with an interest rate), highest interest first, with the payoff at the payment you set.
+  // What a loan's own payment is when none is saved on it: the one bill that looks like a loan payment ("LOAN PAYMENT
+  // - Pre-authorized debit", $232.66 every 2 weeks), as a monthly amount. payoff_plan used to ask for a payment, or
+  // offer $1,261 a month to clear the car loan in a year, though the loan's real payment was already on the bill list.
+  function loanBill(st, a, today) {
+    if (!a || a.type !== 'Loan') return null;
+    const own = norm(a.name), list = bills(st, today).filter(b => /\b(loan|financ\w*|auto ?pay\w*|car ?pay\w*|mortgage)\b/i.test(b.n + ' ' + (b.m || '')));
+    const pick = list.length === 1 ? list[0] : list.find(b => own && norm(b.n).includes(own));
+    return pick ? { n: pick.n, a: pick.a, every: pick.every || 'month', monthly: round2(pick.a * perYear(pick) / 12) } : null;
+  }
   function debtsOf(st) {
     return (st.accounts || []).filter(a => !a.other && !a.disconnected && (a.type === 'Loan' || (a.type === 'Credit card' && a.apr > 0)) && inHome(st, a) < -0.5)
       .map(a => { const owe = round2(-inHome(st, a)), apr = +a.apr || 0, pay = +a.pay || 0, r = pay ? payoff(owe, apr, pay) : null;
@@ -1302,6 +1311,6 @@
   const api = { dollars, niceDay, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, lowChequing, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
-    baseName, nice, niceAcct, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
+    baseName, nice, niceAcct, loanBill, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Budget = api;
 })(typeof window !== 'undefined' ? window : this);
