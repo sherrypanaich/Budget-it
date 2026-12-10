@@ -367,6 +367,7 @@ async function syncOnce(itemId, opts = {}) {
       const c = /^[A-Z]{3}$/.test(a.balances.iso_currency_code || '') ? a.balances.iso_currency_code : null;
       if (c && c !== B.homeCur(s)) x.cur = c; else delete x.cur;
     }
+    B.apartNames(s.accounts.filter(y => y.item === itemId));
     // Investment accounts: what they hold. Not every bank shares this, so a "no" from Plaid just means no holdings.
     if ((ac.accounts || []).some(a => a.type === 'investment') && wantsExtra(it, s, itemId, 'holdings') && (opts.manual || it.holdNews || started - (it.holdAt || 0) >= HOLD_EVERY)) {
       try {

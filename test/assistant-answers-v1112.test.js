@@ -63,19 +63,26 @@ test('safe to spend sends what it is made of', async () => {
   assert.ok(Math.abs(d.cash + d.cards - d.billsTotal - d.safe) < 0.011, JSON.stringify(d));
 });
 
+test('two cards from one bank that read the same keep their last digits apart; a name you typed stays', () => {
+  const acc = [{ id: 'a', name: 'American Express', mask: '0213' }, { id: 'b', name: 'American Express', mask: '5550' }, { id: 'c', name: 'Cash', mask: '1618' },
+    { id: 'd', name: 'Groceries card', mask: '9999', renamed: true }, { id: 'e', name: 'Groceries card', mask: '8888' }];
+  B.apartNames(acc);
+  assert.deepEqual(acc.map(a => a.name), ['American Express ···0213', 'American Express ···5550', 'Cash', 'Groceries card', 'Groceries card ···8888']);
+});
+
 test('a card named after its holder reads as the bank; "VISA CAD" gets its bank in front', () => {
   assert.equal(B.niceAcct('Jane Q Doe -40213', { inst: 'American Express (Canada)', mask: '0213' }), 'American Express');
   assert.equal(B.niceAcct('Jane Doe -40213', { inst: 'American Express (Canada)', mask: '0213' }), 'American Express');
   // only when the number is the card's own, and the bank is known
   assert.equal(B.niceAcct('Jane Doe -40213', { inst: 'American Express (Canada)', mask: '2222' }), 'Jane Doe -40213');
   assert.equal(B.niceAcct('Jane Doe -40213'), 'Jane Doe -40213');
-  assert.equal(B.niceAcct('VISA CAD', { inst: 'CIBC', mask: '7423' }), 'CIBC Visa');
+  assert.equal(B.niceAcct('VISA CAD', { inst: 'CIBC', mask: '3141' }), 'CIBC Visa');
   assert.equal(B.niceAcct('Visa Cad', { inst: 'CIBC' }), 'CIBC Visa');
   assert.equal(B.niceAcct('MASTERCARD USD', { inst: 'BMO' }), 'BMO Mastercard USD');
   // everything else as before
   assert.equal(B.niceAcct('TD UNLIMITED CHEQUING ACCOUNT', { inst: 'TD', mask: '1234' }), 'TD Unlimited Chequing');
-  assert.equal(B.niceAcct('Triangle Mastercard', { inst: 'Canadian Tire Bank', mask: '1748' }), 'Triangle Mastercard');
-  assert.equal(B.niceAcct('Cash', { inst: 'Wealthsimple', mask: '7812' }), 'Cash');
+  assert.equal(B.niceAcct('Triangle Mastercard', { inst: 'Canadian Tire Bank', mask: '2718' }), 'Triangle Mastercard');
+  assert.equal(B.niceAcct('Cash', { inst: 'Wealthsimple', mask: '1618' }), 'Cash');
   assert.equal(B.niceAcct('Visa'), 'Visa');
 });
 

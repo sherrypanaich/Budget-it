@@ -314,6 +314,15 @@
   const lastCats = st => { const idx = new Map(); for (const t of mine(st)) noteLast(idx, t); return idx; };
   const pickCat = (st, name, fallback, idx) => ruleCat(st.rules, name) || fallback || lastCat(st, name, idx) || guessCat(name) || 'shopping';
 
+  // Two cards from one bank that read the same ("American Express" twice: niceAcct names an Amex card after the bank)
+  // keep their last digits apart: "American Express ···1005" and "American Express ···2002". A name the person typed
+  // is left alone. Changes the accounts in place.
+  function apartNames(accounts) {
+    const live = (accounts || []).filter(a => !a.disconnected && a.name), seen = new Map();
+    for (const a of live) seen.set(a.name, (seen.get(a.name) || 0) + 1);
+    for (const a of live) if (!a.renamed && seen.get(a.name) > 1 && a.mask) a.name = a.name + ' ···' + String(a.mask).slice(-4);
+  }
+
   // ---------- money in from the bank ----------
   // Pay the bank files as a transfer is pay, and money back from a place you bought from (a return) goes back under
   // what you bought, not income. Two paycheques on one day came in as Transfer (the bank said TRANSFER_IN), so that
@@ -1309,7 +1318,7 @@
     return out;
   }
 
-  const api = { dollars, niceDay, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, cardPaysInFlight, moneyInCat, recheckMoneyIn, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { dollars, niceDay, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, cardPaysInFlight, apartNames, moneyInCat, recheckMoneyIn, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, nice, niceAcct, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };

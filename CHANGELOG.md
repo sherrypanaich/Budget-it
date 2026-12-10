@@ -14,6 +14,8 @@
 ### Improved
 - **Cards read like cards.** An American Express card that the bank names after the card holder ("Jane Doe -40213") reads "American Express", and a card the bank calls "VISA CAD" reads "CIBC Visa". A name you typed yourself is kept. The new names show after the bank's next update.
 - **Safe to spend tells your assistant what it is made of:** chequing, what the cards take, and the bills before payday.
+- **Two cards from one bank stay apart.** When two cards would read the same (two American Express cards), each keeps its last four digits after the name.
+- **When a bank last updated, in your own time.** Your assistant hears "today at 2:41 PM" instead of a time in UTC.
 
 ## v1.11.0 · December 8, 2026
 

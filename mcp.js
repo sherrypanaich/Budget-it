@@ -696,7 +696,12 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       description: 'Each connected bank, how often Budget it asks Plaid for its news (every 2 days, once, twice or 3 times a day), when it last updated, and how many requests Budget it made to Plaid today and this month. Plaid charges by the month for each connected bank, not by the request, and more for a bank that has a paid extra (the bills Plaid finds, or investment holdings), which this lists.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
-        const r = h.bankUpdates(uid), at = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'never';
+        // in the laptop's own time, the way the person says it: "today at 2:41 PM" (it used to be "2026-12-10 19:41 UTC")
+        const r = h.bankUpdates(uid), t = h.today(), at = ms => {
+          if (!ms) return 'never';
+          const d = new Date(ms), day = B.ymd(d), clock = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+          return (day === t ? 'today' : day === B.addDays(t, -1) ? 'yesterday' : d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })) + ' at ' + clock;
+        };
         if (!r.banks.length) return { text: 'No banks are connected to Budget it.', data: r };
         return { text: r.banks.map(b => `${said(b.name)}: updates ${b.how}, last updated ${at(b.lastUpdate)}${b.needsSignIn ? ', waiting for a sign-in in the app' : ''}${b.extras && b.extras.length ? `. Paid extras at Plaid: ${b.extras.join(' and ')}` : ''}`).join('\n')
           + (r.requests ? `\nRequests to Plaid: ${r.requests.today} today, ${r.requests.month} this month.` : '')
