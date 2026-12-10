@@ -612,8 +612,10 @@
       // about $24.19" showed among the bills, was held back in safe to spend and reminded the evening before. Outside
       // Home & bills, Streaming & apps, Fitness, Education and Fees it takes a known subscription, or the same amount in
       // three months or more.
-      if (!BILLISH(last.c) && !SUBS.test(last.m) && (varies || months.size < 3)) continue;
-      out.push({ m: baseName(last.m), key: k, n: showName(last.m), a: round2(varies ? avg : -last.a), d: d > 31 ? d - 31 : d, acct: last.acct, c: last.c, varies, sub: SUBS.test(last.m) });
+      // (Such a charge still marks a bill you added yourself paid: it is kept until then as `weak`, and dropped below
+      // when no bill of yours is the same. Piano lessons you added read late though the studio's charge came.)
+      const weak = !BILLISH(last.c) && !SUBS.test(last.m) && (varies || months.size < 3);
+      out.push({ m: baseName(last.m), key: k, n: showName(last.m), a: round2(varies ? avg : -last.a), d: d > 31 ? d - 31 : d, acct: last.acct, c: last.c, varies, sub: SUBS.test(last.m), ...(weak ? { weak } : {}) });
     }
     // A known subscription (Netflix, Spotify...) shows up from its first charge in the last 35 days.
     const have = new Set(out.map(b => b.key)), soon = ymd(new Date(new Date(today + 'T12:00:00').getTime() - 35 * 864e5));
@@ -634,7 +636,7 @@
     const own = st.myBills || [], also = new Map();
     const sameBill = (o, x) => (o.match && norm(o.match) === x.key) || norm(o.n) === x.key || norm(o.n) === norm(x.n)
       || (okEvery(o.every) === okEvery(x.every) && nameLike(o.n, x.n) && Math.abs(o.a - x.a) <= Math.max(o.a, x.a) * 0.25);
-    const subToo = new Set(), kept = out.filter(x => { const o = own.find(o => sameBill(o, x)); if (!o) return true; also.set(o.id, [...(also.get(o.id) || []), x.key]); if (x.sub) subToo.add(o.id); return false; });
+    const subToo = new Set(), kept = out.filter(x => { const o = own.find(o => sameBill(o, x)); if (!o) return !x.weak; also.set(o.id, [...(also.get(o.id) || []), x.key]); if (x.sub) subToo.add(o.id); return false; });
     for (const b of own) kept.push({ m: b.n, key: 'my:' + b.id, id: b.id, n: b.n, a: b.a, d: b.d, acct: b.acct || null, c: b.c || 'home', varies: false, sub: !!b.sub || subToo.has(b.id), mine: true, every: okEvery(b.every), month: b.month || null, start: b.start || null, end: b.end != null && okEvery(b.every) === 'month' ? b.end : null,
       ...(b.match ? { match: b.match } : {}), ...(b.since ? { since: b.since } : {}), ...(b.by ? { by: b.by } : {}), ...(Array.isArray(b.paidMonths) && b.paidMonths.length ? { paidMonths: b.paidMonths } : {}), ...(Array.isArray(b.paidDays) && b.paidDays.length ? { paidDays: b.paidDays } : {}), ...(also.has(b.id) ? { also: also.get(b.id) } : {}) });
     return kept.sort((a, b) => a.d - b.d);

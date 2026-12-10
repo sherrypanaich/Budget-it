@@ -439,8 +439,11 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     if (!g) throw new Error('No goal called that. Goals: ' + (s.goals.map(x => said(x.n)).join(', ') || 'none yet')); return g; };
   // A card or loan by what the person calls it: its name, then part of its name or bank. "Amex" is American Express
   // (Budget it names that card "American Express card", so "pay off my Amex" found nothing). "My" is left off.
-  const findAcct = (list, v) => { const q = norm(v).replace(/^(my|the) /, '').replace(/\bamex\b/g, 'american express'); if (!q) return undefined;
-    return list.find(x => norm(x.name) === q) || list.find(x => norm(x.name).includes(q) || norm(x.inst || '').includes(q)); };
+  // (What she typed is tried too: a card whose own name says "Amex", like "SimplyCash Amex", was found by "amex" before.)
+  const findAcct = (list, v) => { const q0 = norm(v).replace(/^(my|the) /, ''); if (!q0) return undefined;
+    const qs = [...new Set([q0.replace(/\bamex\b/g, 'american express'), q0])];
+    for (const q of qs) { const x = list.find(x => norm(x.name) === q); if (x) return x; }
+    for (const q of qs) { const x = list.find(x => norm(x.name).includes(q) || norm(x.inst || '').includes(q)); if (x) return x; } };
   const tools = [
     { name: 'get_balances', title: 'Balances and net worth', annotations: { readOnlyHint: true },
       description: 'Shows each of the person’s own accounts in Budget it (from their banks through Plaid, imported or added by hand) with its balance, and their net worth. Accounts someone else shares with them are left out. Credit cards show what is owed. Investment accounts list their holdings with value and gain. Says the home currency.',

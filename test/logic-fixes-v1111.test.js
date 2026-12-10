@@ -452,3 +452,27 @@ test('no evening "due tomorrow" for a bill she pays in Split it when Split it’
     assert.deepEqual(sent, ['2 bills due tomorrow']);
   }
 });
+
+// ---------------------------------------------------------------- review of the fixes above
+test('a bill you added still turns paid from a charge in a category that isn’t a bill’s (only two months of it so far)', () => {
+  // Piano lessons in Hobbies, charged as "PIANO LESSONS STUDIO": the takeout rule left the charges out, so the bill you
+  // added lost its link to them and read late though it was paid
+  const st = base();
+  ops('2026-10-20')['bill.add'](st, { n: 'Piano lessons', amount: 120, d: 5, c: 'hobbies' });
+  st.txns.push(T('2026-11-05', 'PIANO LESSONS STUDIO', -120, 'hobbies'), T('2026-12-05', 'PIANO LESSONS STUDIO', -120, 'hobbies'));
+  const u = B.upcoming(st, '2026-12-07');
+  assert.equal(u.length, 1, u.map(b => b.n).join(', '));
+  assert.equal(u[0].paid, true); assert.equal(u[0].late, false); assert.equal(u[0].due, '2027-01-05');
+  // with no bill of yours behind it, two months of it is still not a bill
+  const st2 = base({ txns: st.txns });
+  assert.deepEqual(B.bills(st2, '2026-12-07').map(b => b.n), []);
+});
+
+test('"Amex" still finds a card whose own name says Amex', async () => {
+  await live.call('POST', '/api/op', { op: 'account.add', args: { name: 'SimplyCash Amex', type: 'Credit card', bal: 120 } });
+  const r = await live.tool('set_card_dates', { card: 'my SimplyCash Amex', close_day: 5 });
+  assert.ok(!r.isError, r.content[0].text); assert.match(r.content[0].text, /SimplyCash/);
+  assert.match((await live.tool('payoff_plan', { account: 'simplycash amex', apr: 20, payment: 50 })).content[0].text, /^"SimplyCash Amex"/);
+  // "Amex" alone still means the American Express card from the test above
+  assert.match((await live.tool('payoff_plan', { account: 'Amex', apr: 20, payment: 300 })).content[0].text, /^"American Express card"/);
+});
