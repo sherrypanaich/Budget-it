@@ -85,7 +85,7 @@
         const t = find(s, a.id), part = s.txns.find(x => x.splitOf === t.id && x.owed);
         if (part) { t.a = B.round2(t.a + part.a); delete t.split; s.txns = s.txns.filter(x => x !== part); }
         if (a.waiting && t.wasInbox) { t.inbox = t.wasInbox; t.sentTo = 'Split it, to split'; delete t.wasInbox; }
-        else if (!a.keep) { delete t.sentTo; delete t.wasInbox; }
+        else if (!a.keep) { delete t.sentTo; delete t.sentRef; delete t.wasInbox; }
         return '';
       },
       'txn.sent'(s, a) { const t = find(s, a.id); t.sentTo = text(a.to, 60); if (a.ref) t.sentRef = text(a.ref, 60); return ''; },
@@ -230,6 +230,12 @@
       'bill.paid'(s, a) {
         const b = (s.myBills || []).find(x => x.id === a.id) || bad('That bill isn’t there any more.');
         if (a.match !== undefined) { const m = text(a.match, 80); if (m) b.match = m; else delete b.match; }
+        // A bill every week or 2 weeks: the day it was paid by hand, which counts like a charge on that day
+        if (a.day !== undefined) {
+          const d = String(a.day || ''); if (!isDate(d)) bad('Pick a day like 2026-12-14.');
+          const set = new Set(b.paidDays || []); if (a.on === false) { for (const x of [...set]) if (Math.abs((new Date(x) - new Date(d)) / 864e5) <= 14) set.delete(x); } else set.add(d);
+          b.paidDays = [...set].sort().slice(-12); if (!b.paidDays.length) delete b.paidDays;
+        }
         if (a.ym !== undefined) {
           const ym = String(a.ym || ''); if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) bad('Pick a month like 2026-12.');
           const set = new Set(b.paidMonths || []); if (a.on === false) set.delete(ym); else set.add(ym);

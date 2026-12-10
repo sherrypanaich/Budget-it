@@ -127,3 +127,108 @@ test('how the month ends, asked on its last day, is about today only', () => {
   assert.equal(y.end, 2000); assert.equal(y.after.bal, 600); assert.equal(y.free, 400);
   assert.equal(B.forecast(st, '2026-12-31').days.length, 43, 'no days asked is still six weeks');
 });
+
+test('rent where only my share counts is still the same bill, at what leaves the bank', () => {
+  const st = base({ ...sample('2026-12-10') });
+  const rent = st.txns.find(t => t.m === 'Maple Property Mgmt' && t.date === '2026-12-01');
+  const bill = () => B.upcoming(st, '2026-12-28').find(b => b.n === 'Maple Property Mgmt');
+  assert.equal(bill().a, 1650);
+  // December's rent went to Split it, a third of it mine: it used to drop off the bills, safe to spend and the reminders
+  ops('2026-12-10')['txn.share'](st, { id: rent.id, amount: 1100, to: 'House' });
+  assert.equal(rent.a, -550);
+  assert.deepEqual([bill().a, bill().due, bill().paid], [1650, '2027-01-01', true]);
+  assert.ok(B.billNudges(st, '2026-12-31').some(x => x.b.n === 'Maple Property Mgmt'), 'the evening before Jan 1');
+});
+
+// ---------- through the running app: Budget it with its clock on Dec 30, and a stand-in for Split it ----------
+const { spawn, spawnSync } = require('child_process');
+const fs = require('fs'), http = require('http'), net = require('net'), os = require('os'), path = require('path');
+const live = (() => {
+  const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'budget-it-v1111-')), SERVER = path.join(__dirname, '..', 'server.js');
+  const freePort = () => new Promise(res => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+  // the laptop's clock says Dec 30, noon in Toronto
+  const clock = path.join(DIR, 'clock.js');
+  fs.writeFileSync(clock, `const R = Date, off = ${Date.parse('2026-12-30T12:00:00-05:00')} - R.now();
+globalThis.Date = class extends R { constructor(...a) { if (a.length) super(...a); else super(R.now() + off); } static now() { return R.now() + off; } };`);
+  // Split it, as Budget it sees it: the expenses it has, which the test changes
+  const split = { entries: [], n: 0 };
+  const answer = (name, a) => {
+    if (name === 'list_groups') return { text: '"House": you, Mo, Jo. You’re all square in this group.' };
+    if (name === 'add_expense') { const id = 'e' + ++split.n, share = Math.round(a.amount * 100 / 3);
+      split.entries.unshift({ id, kind: 'expense', date: a.date, title: a.title, amount: a.amount, amountCents: Math.round(a.amount * 100), currency: 'CAD', group: a.group, paidByYou: true, yourShareCents: share, category: 'groceries' });
+      return { text: `Added "${a.title}" in "${a.group}". Your share: $${(share / 100).toFixed(2)}.`, data: { id, duplicate: false, yourShareCents: share, totalCents: Math.round(a.amount * 100), currency: 'CAD' } }; }
+    if (name === 'recent_expenses') return { text: 'list', data: { currency: 'CAD', entries: split.entries } };
+    if (name === 'list_bills') return { text: 'No repeating bills are set up.', data: { currency: 'CAD', bills: [] } };
+    return { text: 'ok', data: { items: [] } };
+  };
+  const fake = http.createServer((req, res) => { let b = ''; req.on('data', d => b += d); req.on('end', () => {
+    const j = JSON.parse(b || '{}'), r = answer(j.params?.name, j.params?.arguments || {});
+    res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ jsonrpc: '2.0', id: j.id, result: { content: [{ type: 'text', text: r.text }], structuredContent: r.data } })); }); });
+  let proc, env, PORT, cookie = '', key;
+  const call = async (method, url, body) => { const r = await fetch(`http://127.0.0.1:${PORT}${url}`, { method, headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.8.0.1', ...(cookie ? { Cookie: cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const set = r.headers.get('set-cookie'); if (set) cookie = set.split(';')[0]; return { status: r.status, data: await r.json().catch(() => null) }; };
+  const tool = async (name, args = {}) => { const j = await (await fetch(`http://127.0.0.1:${PORT}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json(); return j.result; };
+  return { split, call, tool,
+    async start() {
+      PORT = await freePort(); const sp = await freePort(); await new Promise(r => fake.listen(sp, '127.0.0.1', r));
+      env = { ...process.env, DATA_DIR: path.join(DIR, 'data'), PORT: String(PORT), HOST: '127.0.0.1', PLAID_CLIENT_ID: '', PLAID_SECRET: '', UPDATE_CHECK: 'off', RESEND_API_KEY: '', GOOGLE_CLIENT_ID: '', PUBLIC_URL: '', BACKUP_COPY_DIR: '', BACKUP_PASSPHRASE: '',
+        TZ: 'America/Toronto', SPLIT_IT_URL: `http://127.0.0.1:${sp}`, NODE_OPTIONS: `--require ${clock}` };
+      const cli = (args, input = '') => spawnSync(process.execPath, [SERVER, ...args], { env, input, encoding: 'utf8' }).stdout;
+      cli(['add-user', 'Sherry'], 'pw-12345678\npw-12345678\n'); cli(['sample', 'Sherry']);
+      proc = spawn(process.execPath, [SERVER], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+      await new Promise((res, rej) => { let out = ''; const t = setTimeout(() => rej(new Error('did not start: ' + out)), 15000);
+        const on = d => { out += d; if (/running at/.test(out)) { clearTimeout(t); res(); } }; proc.stdout.on('data', on); proc.stderr.on('data', on); });
+      cli(['link-split', 'Sherry'], 'split-key-for-the-other-apps-123\n');
+      key = (/^\s+(\S{20,})\s*$/m.exec(cli(['mcp-key', 'Sherry'])) || [])[1];
+      assert.equal((await call('POST', '/api/login', { name: 'Sherry', password: 'pw-12345678' })).status, 200);
+    },
+    async stop() { if (proc) { const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone; } fake.close(); fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+  };
+})();
+test.before(() => live.start());
+test.after(() => live.stop());
+
+test('what needs me on Dec 30 has the rent due Jan 1, though December’s is paid', async () => {
+  const r = await live.tool('what_needs_me');
+  assert.match(r.content[0].text, /"Maple Property Mgmt" \$1,650\.00 is due 2027-01-01\./);
+  assert.ok(r.structuredContent.billsSoon.some(b => b.name === 'Maple Property Mgmt' && b.due === '2027-01-01' && !b.late));
+});
+
+test('a charge sent to Split it with only my share counted follows the expense there: split changed, then deleted', async () => {
+  const add = await live.call('POST', '/api/op', { op: 'txn.add', args: { amount: 90, m: 'Costco run', c: 'groceries' } });
+  const t = add.data.state.txns.findLast(x => x.m === 'Costco run' && !x.splitOf);
+  const sent = await live.call('POST', '/api/splitit/send', { id: t.id, group: 'House', mine: true });
+  assert.equal(sent.status, 200, JSON.stringify(sent.data));
+  const mine = async () => { await live.call('GET', '/api/splitit/matches?fresh=1'); return (await live.call('GET', '/api/state')).data.state.txns.filter(x => x.id === t.id || x.splitOf === t.id).map(x => x.a); };
+  assert.deepEqual(await mine(), [-30, -60]);
+  assert.deepEqual(await mine(), [-30, -60], 'nothing changes while Split it has it the same');
+  // Jo is taken off it in Split it: half is mine now, and Mo owes back $45
+  Object.assign(live.split.entries[0], { yourShareCents: 4500 });
+  assert.deepEqual(await mine(), [-45, -45]);
+  // deleted in Split it: all of it is mine again (it stayed $45, with $45 "owed back by housemates")
+  live.split.entries.shift();
+  assert.deepEqual(await mine(), [-90]);
+  const after = (await live.call('GET', '/api/state')).data.state.txns.find(x => x.id === t.id);
+  assert.deepEqual([after.sentTo, after.sentRef, after.split], [undefined, undefined, undefined], 'it can be sent again');
+});
+
+test('a bill can be marked paid by hand before the bank shows it, and the charge later is the same payment', () => {
+  const st = base(), O = ops('2026-12-10');
+  O['bill.add'](st, { n: 'Rogers', amount: 56.5, d: 14, by: 'Muse' });
+  const id = st.myBills[0].id;
+  let r = B.upcoming(st, '2026-12-10')[0]; assert.equal(r.paid, false); assert.equal(r.due, '2026-12-14');
+  O['bill.paid'](st, { id, ym: '2026-12' });
+  r = B.upcoming(st, '2026-12-10')[0]; assert.equal(r.paid, true); assert.equal(r.due, '2027-01-14');
+  assert.deepEqual(B.billNudges(st, '2026-12-13'), []);
+  // the charge comes in: still one payment for December
+  st.txns.push(T('2026-12-14', 'ROGERS', -56.5, 'phone'));
+  assert.deepEqual(B.monthBills(st, '2026-12-15', '2026-12').filter(x => x.n === 'Rogers').map(x => x.paid), [true]);
+  // every 2 weeks: the day marked counts like a charge on that day
+  const st2 = base(); O['bill.add'](st2, { n: 'Car loan', amount: 232.66, every: '2weeks', start: '2026-12-07' });
+  const lid = st2.myBills[0].id;
+  O['bill.paid'](st2, { id: lid, day: '2026-12-19' });
+  r = B.upcoming(st2, '2026-12-19')[0]; assert.equal(r.paid, true); assert.equal(r.due, '2027-01-04');
+  O['bill.paid'](st2, { id: lid, day: '2026-12-19', on: false });
+  assert.equal(B.upcoming(st2, '2026-12-19')[0].due, '2026-12-21');
+  assert.throws(() => O['bill.paid'](st2, { id: lid, day: '2026-02-30' }), /Pick a day/);
+});

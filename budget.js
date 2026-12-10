@@ -547,7 +547,12 @@
   function bills(st, today) {
     const since = ymd(new Date(new Date(today + 'T12:00:00').getTime() - 125 * 864e5));
     const by = new Map();
-    for (const t of mine(st)) {
+    // A charge where only my share counts (the house rent sent to Split it) still leaves the bank whole: it is the bill's
+    // full amount. (Rent counted as $550 of $1,650 one month didn't look like the same bill, so it dropped off the bills,
+    // safe to spend and the reminders.)
+    const owed = new Map(); for (const t of st.txns || []) if (t.splitOf && t.owed) owed.set(t.splitOf, round2((owed.get(t.splitOf) || 0) + t.a));
+    for (const t0 of mine(st)) {
+      const t = owed.has(t0.id) ? { ...t0, a: round2(t0.a + owed.get(t0.id)) } : t0;
       if (t.a >= 0 || t.date < since || NOT_SPENDING.includes(t.c) || t.manual) continue;
       const k = norm(t.m); if (!k) continue;
       if (!by.has(k)) by.set(k, []);
@@ -620,7 +625,7 @@
       || (okEvery(o.every) === okEvery(x.every) && nameLike(o.n, x.n) && Math.abs(o.a - x.a) <= Math.max(o.a, x.a) * 0.25);
     const subToo = new Set(), kept = out.filter(x => { const o = own.find(o => sameBill(o, x)); if (!o) return true; also.set(o.id, [...(also.get(o.id) || []), x.key]); if (x.sub) subToo.add(o.id); return false; });
     for (const b of own) kept.push({ m: b.n, key: 'my:' + b.id, id: b.id, n: b.n, a: b.a, d: b.d, acct: b.acct || null, c: b.c || 'home', varies: false, sub: !!b.sub || subToo.has(b.id), mine: true, every: okEvery(b.every), month: b.month || null, start: b.start || null, end: b.end != null && okEvery(b.every) === 'month' ? b.end : null,
-      ...(b.match ? { match: b.match } : {}), ...(b.since ? { since: b.since } : {}), ...(b.by ? { by: b.by } : {}), ...(Array.isArray(b.paidMonths) && b.paidMonths.length ? { paidMonths: b.paidMonths } : {}), ...(also.has(b.id) ? { also: also.get(b.id) } : {}) });
+      ...(b.match ? { match: b.match } : {}), ...(b.since ? { since: b.since } : {}), ...(b.by ? { by: b.by } : {}), ...(Array.isArray(b.paidMonths) && b.paidMonths.length ? { paidMonths: b.paidMonths } : {}), ...(Array.isArray(b.paidDays) && b.paidDays.length ? { paidDays: b.paidDays } : {}), ...(also.has(b.id) ? { also: also.get(b.id) } : {}) });
     return kept.sort((a, b) => a.d - b.d);
   }
   // Has this bill been charged in month ym?
@@ -649,7 +654,7 @@
     const ym = ymOf(today), d = dayOf(today), dim = daysIn(ym);
     const T = new Date(today + 'T12:00:00');
     let idx = null; const isPaid = (b, ym) => paidIn(st, b, ym, idx = idx || paidIndex(st));
-    const nameCharged = (b, from, to) => { const ks = billNames(b); return mine(st).some(t => t.a < 0 && t.date >= from && t.date <= to && ks.includes(norm(t.m))); };
+    const nameCharged = (b, from, to) => { const ks = billNames(b); return (b.paidDays || []).some(d => d >= from && d <= to) || mine(st).some(t => t.a < 0 && t.date >= from && t.date <= to && ks.includes(norm(t.m))); };
     return bills(st, today).map(b => {
       if (GAP[b.every]) {
         // Every week or 2 weeks. A charge pays the due day it is nearest to: up to 6 days early for one every 2 weeks

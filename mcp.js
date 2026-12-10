@@ -714,7 +714,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), ym = B.ymOf(t);
         const fresh = s.txns.filter(x => x.fresh && !x.other), over = B.budgetStatus(s, ym, t).filter(b => !B.isHome(b.cat) && b.state !== 'ok');
-        const al = B.alerts(s, t), soon = B.upcoming(s, t).filter(b => !b.paid && (b.late || b.days <= 3));
+        // A bill marked paid was paid for this time: its day is the next one, which isn't paid. (Rent paid Dec 1 and due
+        // again Jan 1 was left out on Dec 29 to 31, while the evening reminder still came.)
+        const al = B.alerts(s, t), soon = B.upcoming(s, t).filter(b => b.late || b.days <= 3);
         const lines = [];
         if (fresh.length) lines.push(`${fresh.length} new charge${fresh.length === 1 ? '' : 's'} from the bank to check (new_charges lists them).`);
         for (const b of over) lines.push(b.state === 'over' ? `${b.name} is over budget by ${$(-b.left)}.` : `${b.name} is ${Math.round(b.spent / b.limit * 100)}% used, ${$(b.left)} left.`);
@@ -880,6 +882,26 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         if (!b) throw new Error('No bill called that. Bills: ' + (up.map(x => said(x.n)).join(', ') || 'none yet'));
         if (b.mine) h.applyOp(uid, 'bill.delete', { id: b.id }); else h.applyOp(uid, 'bill.hide', { m: b.m });
         return b.mine ? `Removed ${said(b.n)}.` : `${said(b.n)} won’t show as a bill any more. Its charges are still in Activity.`;
+      } },
+    { name: 'mark_bill_paid', title: 'Mark a bill paid', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Marks a bill the person added as paid now, before the bank shows the charge (paid by phone, in cash, or auto-pay that went through). When the charge comes in later it is the same payment, not a second one. paid: false takes the mark off. Bills Budget it found from repeat charges are paid when their charge comes in. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' }, paid: { type: 'boolean', default: true } }, required: ['name'] },
+      run(uid, a) {
+        const q = norm(a.name), up = B.upcoming(h.stateOf(uid), h.today());
+        const b = up.find(x => norm(x.n) === q) || up.find(x => q && norm(x.n).includes(q));
+        if (!b) throw new Error('No bill called that. Bills: ' + (up.map(x => said(x.n)).join(', ') || 'none yet'));
+        if (!b.mine) return `${said(b.n)} was found from its charges, so it is marked paid when the charge comes in. Nothing to mark by hand.`;
+        const off = a.paid === false;
+        if (B.GAP[b.every]) {
+          h.applyOp(uid, 'bill.paid', { id: b.id, day: h.today(), on: !off });
+        } else {
+          // the month it is for: the one due now (or late), or this month's when it was marked paid already
+          const ym = off ? (b.paid ? h.today().slice(0, 7) : b.due.slice(0, 7)) : b.paid ? null : b.due.slice(0, 7);
+          if (!ym) return `${said(b.n)} is already paid. Next one: ${b.due}.`;
+          h.applyOp(uid, 'bill.paid', { id: b.id, ym, on: !off });
+        }
+        const now = B.upcoming(h.stateOf(uid), h.today()).find(x => x.id === b.id);
+        return off ? `${said(b.n)} isn’t marked paid any more.` : `${said(b.n)} is marked paid.${now ? ' Next one: ' + now.due + '.' : ''} When the bank shows the charge it counts as this payment, not a second one.`;
       } },
     { name: 'bill_reminders', title: 'When bill reminders come', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Sets how early the phone hears about a bill: 1 (the evening before), 2, 3 or 7 days before. Anything earlier than the evening before still gets a last nudge the evening before. Confirm with the user first.',

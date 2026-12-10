@@ -4,6 +4,9 @@
 
 **Bills you can trust.** A loan paid early counts as paid, takeout is no longer a bill, and a bill your assistant added says so.
 
+### New
+- **Mark a bill paid by hand.** Paid Rogers by phone and the bank hasn't shown it yet? Your assistant can mark the bill paid now (mark_bill_paid), so it leaves your reminders and safe to spend. When the charge comes in it counts as the same payment, not a second one.
+
 ### Fixed
 - **A bill every 2 weeks paid a few days early is paid.** The car loan due on the 21st and sent on the 19th stayed "due in 2 days". The reminder still came the evening before, and safe to spend held the money back a second time. Sent 5 days early, it read late after the due day. A payment now counts for the due day it is nearest to, up to 6 days early (3 for a weekly bill).
 - **Takeout isn't a bill.** Pizza bought twice on about the same day of the month showed among your bills, was held back in safe to spend and got a reminder. Outside Home & bills, Streaming & apps, Fitness, Education and Fees, a charge now has to be a known subscription, or the same price for three months or more, before it counts as a bill.
@@ -13,6 +16,9 @@
 - **A return on a card isn't a card payment.** A $59.99 return at Winners on the card and a $59.99 e-Transfer for a gift from chequing the same week became one transfer, so both dropped out of spending. Money back from a place you bought from on that card now stays a return.
 - **A new budget starts fresh.** A budget set with rollover took last month's leftover as if it had a budget then ($500 for groceries read $900), and one with "carry overspending" took last month's spending off (dining set to $300 read $0). The month a budget is set has nothing carried in; the month after rolls over as before.
 - **How the month ends, on its last day.** Asked on Dec 31, it counted the next six weeks instead, with January's and February's rent, and said chequing would end the month below zero. It now answers for today, with rent on the 1st still taken out of what is free before the next pay.
+- **Rent you share is still a bill.** After December's rent went to Split it and only your third of it counted, Rent dropped off your bills, out of safe to spend and the reminders, because $550 didn't look like the $1,650 of other months. A bill now counts what leaves the bank, so January's $1,650 is still planned for.
+- **A charge sent to Split it follows the expense there.** You sent a $90 Costco run to the House group with only your share counted, then deleted it in Split it (or took Jo off it). Budget it kept counting $30 as yours and $60 as owed back by housemates. Now, once Split it is checked again (every 10 minutes), a deleted expense makes the whole charge yours again and a changed split changes what is owed back, the same as for a charge divided from To split.
+- **"What needs me" warns about rent due on the 1st.** On Dec 29 to 31 your assistant's list left out the rent due Jan 1 because December's was paid, though the reminder still came the evening before. A bill due in the next 3 days is listed even when the last one was paid.
 
 ## v1.11.0 · December 8, 2026
 

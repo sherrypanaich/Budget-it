@@ -744,6 +744,7 @@ async function checkSplitLinks(uid, force) {
     const { result } = await splitItCall(uid, 'recent_expenses', { since: B.addDays(t, -HM.LOOK_BACK - 7), limit: 50 });
     const sc = result?.structuredContent;
     now.entries = Array.isArray(sc?.entries) && (!sc.currency || sc.currency === home) ? sc.entries.slice(0, 50) : [];
+    if (Array.isArray(sc?.entries) && (!sc.currency || sc.currency === home)) followSent(uid, sc.entries, B.addDays(t, -HM.LOOK_BACK - 7));
   } catch (e) { if (force) throw e; }
   try {
     const { result } = await splitItCall(uid, 'list_bills', {});
@@ -751,6 +752,33 @@ async function checkSplitLinks(uid, force) {
     if (JSON.stringify(s.splitBills) !== JSON.stringify(next)) { s.splitBills = next; saveDb(); changed(householdOf(uid)); }
   } catch (e) { if (force) throw e; }
   return now;
+}
+// A charge sent to Split it with "count only my share" follows the expense there, the same as one divided from To split:
+// deleted there, all of it counts again; its split changed there, the part owed back is worked out again. (It used to
+// keep "owed back by housemates" after the expense was deleted in Split it, so $60 of a $90 Costco run counted as
+// nothing and as money still to come back.) entries: Split it's recent_expenses since `since`, newest first, at most 50.
+function followSent(uid, entries, since) {
+  const s = stateOf(uid), full = entries.length < 50, oldest = entries.length ? entries[entries.length - 1].date : since;
+  let n = 0;
+  for (const u of s.txns.filter(x => x.sentRef && !x.other && !x.splitOf && !x.inbox && !x.wasInbox && x.date >= since)) {
+    const part = s.txns.find(x => x.splitOf === u.id && x.owed); if (!part) continue;   // none of it, or all of it, was counted as mine
+    const e = entries.find(x => x && (x.id === u.sentRef || x.id === 'p-' + u.sentRef));
+    if (!e) {
+      // not in the list: deleted there, unless the list was cut off at 50 before this charge's day
+      if (!full && !(u.date > oldest)) continue;
+      applyOp(uid, 'txn.inboxBack', { id: u.id }, true); n++; continue;
+    }
+    if (e.kind !== 'expense' || !e.paidByYou || !Number.isInteger(e.amountCents) || !Number.isInteger(e.yourShareCents)) continue;
+    const back = B.round2((e.amountCents - e.yourShareCents) / 100);
+    if (Math.abs(back - -part.a) < 0.005) continue;
+    const to = text(e.group || u.sentTo || 'Split it', 60), whole = B.round2(-(u.a + part.a));
+    applyOp(uid, 'txn.inboxBack', { id: u.id, keep: true }, true);
+    if (back > 0 && back < whole) applyOp(uid, 'txn.share', { id: u.id, amount: back, to }, true);
+    else if (back > 0) applyOp(uid, 'txn.update', { id: u.id, c: 'transfer' });
+    n++;
+  }
+  if (n) { undo.delete(uid); saveDb(); changed([uid]); }
+  return n;
 }
 // The suggestions as they stand now (the bank lines may have changed since Split it was asked)
 const splitMatches = uid => HM.matches(stateOf(uid), splitSeen.get(uid)?.entries || [], today(), B.homeCur(stateOf(uid)));
