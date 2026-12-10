@@ -474,9 +474,11 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const s = h.stateOf(uid), t = h.today(), ym = ymArg(a.month, t), prev = B.prevYm(ym);
         // Main categories, each with the smaller ones inside it (Coffee under Dining out) that had spending
         const row = c => ({ c, now: B.spent(s, c.id, ym), was: B.spent(s, c.id, prev) });
+        // a category where money back (a refund, a deposit returned) was more than what went out reads "$120.00 back", not "-$120.00"
+        const back = v => v < 0 ? $(-v) + ' back' : $(v), net = v => v < 0 ? back(v) + ', more came back than went out' : $(v);
         const lines = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id) && !c.parent).map(row).filter(x => x.now || x.was)
-          .sort((x, y) => y.now - x.now).flatMap(x => [`${x.c.name}: ${$(x.now)} (${prev}: ${$(x.was)})`,
-            ...B.kids(x.c.id).map(k => row(B.CATS.find(c => c.id === k))).filter(y => y.now || y.was).sort((p, q) => q.now - p.now).map(y => `  - ${y.c.name}: ${$(y.now)} (${prev}: ${$(y.was)})`)]);
+          .sort((x, y) => y.now - x.now).flatMap(x => [`${x.c.name}: ${net(x.now)} (${prev}: ${back(x.was)})`,
+            ...B.kids(x.c.id).map(k => row(B.CATS.find(c => c.id === k))).filter(y => y.now || y.was).sort((p, q) => q.now - p.now).map(y => `  - ${y.c.name}: ${net(y.now)} (${prev}: ${back(y.was)})`)]);
         const top = B.topMerchants(s, ym, 5).map(m => `${said(m.name)} ${$(m.total)} (${m.count} charge${m.count === 1 ? '' : 's'})`).join(', ');
         return `${ym}${ym === B.ymOf(t) ? ' so far' : ''}\nMoney in: ${$(B.moneyIn(s, ym))}\nMoney out: ${$(B.moneyOut(s, ym))} (transfers left out)\n\n${lines.join('\n') || 'No spending.'}${top ? '\n\nMost money went to: ' + top : ''}`;
       } },
@@ -636,7 +638,10 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return `${ym}: money in ${$(inc)}, money out ${$(out)}, ${inc - out >= 0 ? 'kept ' + $(inc - out) : 'short ' + $(out - inc)}.` +
           (T.limit ? `\nBudgets: ${$(T.spent)} of ${$(T.limit)} (${T.left >= 0 ? $(T.left) + ' under' : $(-T.left) + ' over'}). Over: ${B.budgetStatus(s, ym, t).filter(b => b.state === 'over').map(b => b.name).join(', ') || 'none'}.` : '') +
           (usual != null ? `\nA usual month (last ${prior.length}): ${$(usual)}.` : '') +
-          (changes.length ? '\nBiggest changes: ' + changes.map(x => `${x.c.name} ${x.ch >= 0 ? '+' : ''}${Math.round(x.ch * 100)}% (${$(x.now)} vs usually ${$(x.was)})`).join('; ') + '.' : '');
+          (changes.length ? '\nBiggest changes: ' + changes.map(x => x.now < 0
+            // money back (a refund, a deposit returned) bigger than what went out: "-140%" read like nonsense
+            ? `${x.c.name}: ${$(-x.now)} more came back than went out (usually ${$(x.was)} spent)`
+            : `${x.c.name} ${x.ch >= 0 ? '+' : ''}${Math.round(x.ch * 100)}% (${$(x.now)} vs usually ${$(x.was)})`).join('; ') + '.' : '');
       } },
     { name: 'set_budget', title: 'Set a monthly budget', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Sets the monthly budget for a category (0 removes it). Confirm the amount with the user first.',

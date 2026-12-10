@@ -25,6 +25,9 @@ before(async () => {
   // a second card, with no statement dates set
   const file = path.join(DIR, 'data', 'db.json'), db = JSON.parse(fs.readFileSync(file, 'utf8')), p = Object.values(db.people)[0];
   p.accounts.push({ id: 'mc', name: 'Store Mastercard', type: 'Credit card', bal: -212.4, inst: 'Some Bank', mask: '4242' });
+  // last month a deposit came back that was bigger than the rent and bills that month
+  const t = new Date(), last = B.prevYm(t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0'));
+  p.txns.push({ id: 'depback', date: last + '-20', acct: 'chq', m: 'Deposit back · Property Co.', a: 4000, c: 'rent', note: '' });
   fs.writeFileSync(file, JSON.stringify(db));
   proc = spawn(process.execPath, [SERVER], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((res, rej) => { proc.stdout.on('data', d => /running at/.test(d) && res()); proc.on('exit', c => rej(new Error('server exited ' + c))); });
@@ -74,4 +77,17 @@ test('a card named after its holder reads as the bank; "VISA CAD" gets its bank 
   assert.equal(B.niceAcct('Triangle Mastercard', { inst: 'Canadian Tire Bank', mask: '1748' }), 'Triangle Mastercard');
   assert.equal(B.niceAcct('Cash', { inst: 'Wealthsimple', mask: '7812' }), 'Cash');
   assert.equal(B.niceAcct('Visa'), 'Visa');
+});
+
+test('a month when more came back than went out says so, not "-140%"', async () => {
+  const text = (await call('month_report')).content[0].text;
+  assert.match(text, /Home & bills: \$[\d,]+\.\d\d more came back than went out \(usually \$[\d,]+\.\d\d spent\)/, text);
+  assert.doesNotMatch(text, /Home & bills -\d+%/);
+});
+
+test('spending by category says "back" for a category where more came back than went out', async () => {
+  const t = new Date(), last = B.prevYm(t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0'));
+  const text = (await call('spending_summary', { month: last })).content[0].text;
+  assert.match(text, /\nHome & bills: \$[\d,]+\.\d\d back, more came back than went out \(\d{4}-\d\d: \$[\d,]+\.\d\d\)/, text);
+  assert.match(text, /\n  - Rent or mortgage: \$[\d,]+\.\d\d back, more came back than went out/, text);
 });
