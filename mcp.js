@@ -568,9 +568,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), x = B.safeToSpend(s, t);
         if (!x) return 'Budget it hasn’t spotted a paycheque yet (it needs two pay deposits from the same place in the last 100 days).';
-        const text = `Safe to spend until ${x.payday.next} (${x.payday.days === 0 ? 'pay is due today' : x.payday.days === 1 ? '1 day' : x.payday.days + ' days'}): ${$(x.amount)}, about ${$(x.perDay)} a day.\nChequing ${$(x.cash)}, credit cards ${$(x.cards)}, bills before payday ${$(x.billsTotal)}${x.bills.length ? ' (' + x.bills.map(b => `${said(b.n)} ${$(b.a)} on ${b.due}`).join(', ') + ')' : ''}.\nPay: ${said(x.payday.name)}, about ${$(x.payday.amount)}, ${x.payday.every}.`;
+        const text = `Safe to spend until ${x.payday.next} (${x.payday.days === 0 ? 'pay is due today' : x.payday.days === 1 ? '1 day' : x.payday.days + ' days'}): ${$(x.amount)}, about ${$(x.perDay)} a day.\nChequing ${$(x.cash)}, credit cards ${$(x.cards)}, bills before payday ${$(x.billsTotal)}${x.bills.length ? ' (' + x.bills.map(b => b.inFlight ? `${said(b.n)} ${$(b.a)}: the card shows it paid, it leaves chequing in the next day or two` : `${said(b.n)} ${$(b.a)} on ${b.due}`).join(', ') + ')' : ''}.\nPay: ${said(x.payday.name)}, about ${$(x.payday.amount)}, ${x.payday.every}.`;
         // the same numbers as data, in home currency, for apps that show them (Home it's screen)
-        return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due, ...(b.house ? { house: true } : {}) })),
+        return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), cash: x.cash, cards: x.cards, billsTotal: x.billsTotal, bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due, ...(b.house ? { house: true } : {}), ...(b.inFlight ? { inFlight: true } : {}) })),
           payday: { next: x.payday.next, days: x.payday.days, last: x.payday.last || null, amount: x.payday.amount, every: x.payday.every } } };
       } },
     { name: 'list_bills', title: 'Bills and subscriptions', annotations: { readOnlyHint: true },
@@ -1033,7 +1033,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const out = cards.map(c => { const y = B.cardCycle(s, c, t);
           if (!y) return `${said(c.name)}: owes ${$(Math.max(0, -B.inHome(s, c)))}. No statement dates set (set_card_dates).`;
           return `${said(c.name)}: closes ${y.nextClose} (in ${y.closesIn} days) at about ${$(y.owe)}, due ${y.nextDue}. ${y.left >= 0.5 ? `${$(y.left)} left on the last statement, due ${y.lastDue}${y.late ? ' — LATE' : ''}.` : 'Last statement paid.'}`; });
-        return { text: out.join('\n'), data: { currency: B.homeCur(s), cards: B.cardCycles(s, t) } };
+        // cards with no statement day are in the data too (they were only in the sentence), so an assistant can offer set_card_dates
+        const noDates = cards.filter(c => !B.cardCycle(s, c, t)).map(c => ({ id: c.id, name: c.name, owe: Math.round(Math.max(0, -B.inHome(s, c)) * 100) / 100 }));
+        return { text: out.join('\n'), data: { currency: B.homeCur(s), cards: B.cardCycles(s, t), noDates } };
       } },
     { name: 'set_card_dates', title: 'Set a card’s statement dates', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Saves the day of the month a credit card’s statement closes and the day its payment is due (from the statement). The statement day alone is enough: the payment is then taken as due 21 days later. Safe to spend then takes off only what is due before payday, and the person gets a reminder before the due date. Confirm with the user first.',
@@ -1183,10 +1185,17 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const res = await out, data = res && typeof res === 'object' ? res.data : undefined;
         if (!t.annotations.readOnlyHint && h.afterWrite) h.afterWrite(uid);
         let text = String(res && typeof res === 'object' ? res.text : res); if (home === 'CAD' && /\$\d/.test(text) && !/\bCAD\b/.test(text)) text += '\n(Amounts are in CAD.)';
-        return ok({ content: [{ type: 'text', text }], ...(data ? { structuredContent: data } : {}) }); }
+        return ok({ content: [{ type: 'text', text }], ...(data ? { structuredContent: withSummary(text, data) } : {}) }); }
       catch (e) { return ok({ content: [{ type: 'text', text: e.message }], isError: true }); }
     }
     return fail(-32601, 'Method not found: ' + method);
+  }
+  // Some assistants (Claude among them) read only structuredContent when a tool sends it, and never see the sentence.
+  // The sentence carries what the numbers don't (a card with no statement dates, "a guess", "confirm with the person"),
+  // so it goes first in the data too, as summary. Apps that read the numbers (Home it, Split it) are unaffected.
+  function withSummary(text, data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data) || 'summary' in data) return data;
+    return { summary: text, ...data };
   }
   // A header value may come base64-encoded as =?base64?...?= (for names that aren't plain ASCII)
   const unwrap = v => { const m = /^=\?base64\?(.*)\?=$/.exec(String(v ?? '')); if (!m) return v === undefined ? undefined : String(v); try { return Buffer.from(m[1], 'base64').toString('utf8'); } catch { return ''; } };

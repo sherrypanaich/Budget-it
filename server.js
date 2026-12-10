@@ -23,7 +23,7 @@ const dns = require('dns');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const VERSION = '1.11.0';
+const VERSION = '1.11.2';
 const STARTED = Date.now();
 
 // Optional settings file next to this one: KEY=value per line (see budget-it.env.example).
@@ -359,7 +359,7 @@ async function syncOnce(itemId, opts = {}) {
       if (x.disconnected) { delete x.disconnected; delete x.disconnectedOn; x.carry = true; }
       // Plaid gives what you owe on a card as a positive balance; we show it as money owed (negative).
       const cur = a.balances.current ?? a.balances.available ?? 0;
-      Object.assign(x, { item: itemId, name: x.renamed ? x.name : B.niceAcct(a.name || a.official_name || 'Account'), bankName: a.name || a.official_name || undefined, inst: it.inst, type, mask: a.mask || '',
+      Object.assign(x, { item: itemId, name: x.renamed ? x.name : B.niceAcct(a.name || a.official_name || 'Account', { inst: it.inst, mask: a.mask }), bankName: a.name || a.official_name || undefined, inst: it.inst, type, mask: a.mask || '',
         bal: B.round2(['credit', 'loan'].includes(a.type) ? -cur : cur), limit: a.balances.limit || undefined, synced: Date.now() });
       if (it.instId) x.instId = it.instId;
       if (a.persistent_account_id) x.pid = a.persistent_account_id;

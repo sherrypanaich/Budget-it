@@ -1,5 +1,18 @@
 # What's new in Budget it
 
+## v1.11.2 · December 10, 2026
+
+**Card payment days add up.** A card payment counts once while it travels between chequing and the card, your assistant hears the whole answer, and cards read like cards.
+
+### Fixed
+- **A card payment counts once while it is on its way.** American Express takes a pre-authorized payment off the card two to four days before it leaves chequing. For those days the card looked paid while the money was still in chequing, so safe to spend and the money calendar were too high by the whole payment. It now counts as a payment leaving chequing until chequing shows it. When chequing pays first and the card shows it days later, the payment was counted twice; the card now counts as paid, and its statement is no longer reminded or called late. Only a payment like the ones before it counts (the same card, paid from the same chequing line), so a refund or a payment from another bank is left alone.
+- **Your assistant hears the whole answer.** Some assistants, Claude among them, read only the numbers of an answer when it has numbers, so they never saw the sentence that came with them. A card with no statement dates was in the sentence only, so the assistant was told there were no cards at all. Every answer with numbers now carries its sentence first.
+- **Cards with no statement dates are in the numbers too**, so an assistant can offer to set them.
+
+### Improved
+- **Cards read like cards.** An American Express card that the bank names after the card holder ("Jane Doe -81005") reads "American Express", and a card the bank calls "VISA CAD" reads "CIBC Visa". A name you typed yourself is kept. The new names show after the bank's next update.
+- **Safe to spend tells your assistant what it is made of:** chequing, what the cards take, and the bills before payday.
+
 ## v1.11.0 · December 8, 2026
 
 **Accounts that add up at a glance.** Totals on Accounts, pop-ups that end like your other apps, and a sign-in page with the new look.
