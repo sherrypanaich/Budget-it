@@ -122,21 +122,23 @@ test('Plans shows every bill of the month you pick, Settings is in named groups,
       await page.click('[data-tab="plans"]'); await page.waitForSelector('.mpick');
       assert.deepEqual(await sideways(page), [], `Plans at ${width}px`);
       const month = () => page.$eval('.mpick [aria-live]', e => e.innerText);
-      const list = () => page.evaluate(() => { const s = document.querySelector('.billsum'); return { sum: s ? s.innerText : '', rows: s ? s.parentElement.querySelectorAll('[data-bill]').length : 0 }; });
+      // v1.12.0: what is left sits in groups (cards, bills, subscriptions), each with its total; paid ones fold under them
+      const list = () => page.evaluate(() => ({ rows: document.querySelectorAll('.col-main [data-bill], .bgrp [data-bill], .paidbox [data-bill]').length, togo: document.querySelectorAll('.bgrp [data-bill], .bgrp [data-acct]').length, paid: document.querySelectorAll('.paidbox [data-bill]').length, heads: [...document.querySelectorAll('.sec-h h2')].map(h => h.innerText.trim().toLowerCase()) }));
       const now = await list(), m0 = await month();
-      const n = +/^(\d+) (bills?|payments?)/.exec(now.sum)[1];
-      assert.equal(now.rows, n, 'the total line counts every payment listed: ' + now.sum);
-      assert.match(await page.$eval('header.top + .hero', e => e.innerText), /\$[\d,]+/, 'the month\'s hero shows its amount, right under the title');
+      const hero = await page.$eval('header.top + .hero', e => e.innerText);
+      assert.match(hero, /\$[\d,]+/, 'the month\'s hero shows its amount, right under the title');
+      const n = +/(\d+) of (\d+) payments? left/.exec(hero)[2];
+      assert.equal(now.togo + now.paid, n, 'every payment the hero counts is listed, to go or paid');
+      assert.ok(now.heads.includes('bills') && now.heads.includes('subscriptions'), 'groups: ' + now.heads.join(', '));
       assert.ok(await page.$('header.top .mpick'), 'the month picker sits beside the title, as on Budgets and Activity');
-      const gap = await page.evaluate(() => { const h = document.querySelector('header.top + .hero'), c = h.nextElementSibling; return c.getBoundingClientRect().top - h.getBoundingClientRect().bottom; });
-      assert.ok(gap >= 12, `the bills total and the calendar under it are two cards with space between them, not touching (${gap}px)`);
-      assert.equal(await page.$eval('.billsum', e => e.parentElement.lastElementChild.innerText.trim()), 'Add a bill', 'the list of bills ends with Add a bill');
+      assert.ok(await page.$('details.paidbox:not([open])'), 'paid bills are folded away while something is left to pay');
+      assert.equal(await page.$eval('[data-act="addbill"]', e => e.innerText.trim()), 'Add a bill');
       // next month: a different month, every bill still listed (none drop off once paid)
       await page.click('.mpick [data-planm]:last-of-type'); await page.waitForTimeout(150);
       assert.notEqual(await month(), m0, 'the month changed');
       const next = await list();
-      assert.ok(next.rows >= n - 2 && next.rows > 0, `next month lists its bills too (${next.sum})`);
-      assert.match(next.sum, /Nothing paid yet/, 'a month ahead has nothing paid yet');
+      assert.ok(next.togo >= n - 2 && next.togo > 0, `next month lists its bills too (${next.togo})`);
+      assert.equal(next.paid, 0, 'a month ahead has nothing paid yet');
       assert.deepEqual(await sideways(page), [], `Plans next month at ${width}px`);
       // Settings: the same groups, in the same order, as every app
       await page.evaluate(() => settings()); await page.waitForSelector('.sheet .setg');
