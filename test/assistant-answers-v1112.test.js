@@ -107,5 +107,5 @@ test('below zero, safe to spend says there is nothing to spend and how short it 
   const short = '$' + (-d.safe).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   assert.ok(r.content[0].text.includes(`: nothing, ${short} short of what is due before then.\n`), r.content[0].text);
   assert.doesNotMatch(r.content[0].text, /about \$0\.00 a day/);
-  assert.ok((await call('what_needs_me')).content[0].text.includes(`Safe to spend until payday (${d.until}): nothing, ${short} short of what is due before then.`));
+  assert.ok((await call('spending_checkin')).content[0].text.includes(`Safe to spend until payday (${d.until}): nothing, ${short} short of what is due before then.`));
 });

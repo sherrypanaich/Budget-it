@@ -736,7 +736,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const sm = h.splitMatches && h.splitItLinked(uid) ? h.splitMatches(uid).length : 0;
         if (sm) lines.push(`${sm} bank line${sm === 1 ? ' is' : 's are'} already in Split it (shared charges, paybacks, payments to housemates): split_it_matches lists ${sm === 1 ? 'it' : 'them'}.`);
         const safe = B.safeToSpend(s, t);
-        const text = (lines.length ? lines.join('\n') : 'Nothing needs the person right now.') + (safe ? `\n\nSafe to spend until payday (${safe.payday.next}): ${safe.amount < 0 ? safeWords(safe) : $(safe.amount)}.` : '');
+        const text = (lines.length ? lines.join('\n') : 'Nothing needs the person right now.') + (safe ? `\n\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}.` : '');
         return { text, data: { newCharges: fresh.length, budgets: over.map(b => ({ name: b.name, state: b.state, left: b.left })), alerts: al.map(a => ({ kind: a.kind, title: a.title })),
           billsSoon: soon.map(b => ({ name: b.n, amount: b.a, due: b.due, late: !!b.late })), more: more.map(x => ({ kind: x.kind, title: x.title })), splitMatches: sm, safe: safe ? safe.amount : null, currency: B.homeCur(s) } };
       } },
