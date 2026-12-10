@@ -441,7 +441,7 @@ async function syncOnce(itemId, opts = {}) {
         if ((old.split || old.sentTo) && Math.abs(now - was) >= 0.005) old.changed = { was: old.changed ? old.changed.was : was, now, ...(old.orig ? { cur: old.orig.cur } : {}) };
         byPlaid.set(p.transaction_id, old);
       } else {
-        const c = B.pickCat(s, m, B.moneyInCat(s, m, fields.a, B.plaidCat(p.personal_finance_category, m, a), fields.date)), tap = B.tapFor(s, fields, m);
+        const c = B.pickCat(s, m, B.moneyInCat(s, m, fields.a, B.plaidCat(p.personal_finance_category, m, a), fields.date, null, fields.acct)), tap = B.tapFor(s, fields, m);
         // A purchase tapped on the phone already waits for this: the bank's copy goes into it, never beside it
         if (tap) { mergeTap(s, tap, { ...fields, m, c, id: '' }); byPlaid.set(p.transaction_id, tap); continue; }
         const t = { id: rid('t'), ...fields, m, c, note: '', fresh: fields.date >= freshFrom };

@@ -329,17 +329,21 @@
   // month's income was short by both; a store's refund came in as Income, so it looked like pay and Shopping kept the
   // whole purchase. Money from a person (an e-Transfer), card payments, interest and rewards are left as they are.
   const PAY_WORDS = /\b(direct deposit|payroll|pay ?roll|salary|wages?|pay ?cheque|paycheck|d[ée]p[ôo]t direct)\b/i;
-  const NOT_A_RETURN = /e-?transfer|interac|virement|payment|paiement|thank you|merci|interest|int[ée]r[êe]t|cash ?back|reward|bonus|transfer/i;
-  function moneyInCat(st, name, amount, c, today = ymd(new Date()), self = null) {
+  const NOT_A_RETURN = /e-?transfer|interac|virement|payment|paiement|thank you|merci|interest|int[ée]r[êe]t|cash ?back|reward|bonus|transfer|payout|earnings|deposit|d[ée]p[ôo]t|cash ?out/i;
+  function moneyInCat(st, name, amount, c, today = ymd(new Date()), self = null, acct = null) {
     if (!(amount > 0) || (c !== 'income' && c !== 'transfer')) return c;
     if (/e-?transfer|interac|virement/i.test(name)) return c;   // from a person: Split it says what it was
     if (PAY_WORDS.test(name)) return 'income';
     if (c === 'transfer' && lastCat(st, name) === 'income') return 'income';
     if (NOT_A_RETURN.test(name)) return c;
-    // a return: the same place, a purchase of at least this much in the last 120 days, under something you spend on
+    // a return: the same place, a purchase of at least this much in the last 120 days, under something you spend on,
+    // paid from the account the money came back to (a store refunds the card you paid with). Gig pay from a place you
+    // also order from ("UBER CANADA" pay into chequing, Uber Eats orders on a card) is not money back for an order.
     const since = addDays(today, -120);
-    const back = mine(st).filter(t => t !== self && t.a <= -amount + 0.005 && t.date >= since && t.date <= today && !NOT_SPENDING.includes(t.c) && nameLike(t.m, name))
-      .sort((x, y) => y.date.localeCompare(x.date))[0];
+    // the closest name first ("UBER CANADA EATS" back is an Uber Eats order, not the Uber trip after it), then the latest
+    const n = norm(name), close = t => { const m = norm(t.m); return m === n ? 2 : m.includes(n) || n.includes(m) ? 1 : 0; };
+    const back = mine(st).filter(t => t !== self && t.a <= -amount + 0.005 && t.date >= since && t.date <= today && !NOT_SPENDING.includes(t.c) && (!acct || t.acct === acct) && nameLike(t.m, name))
+      .sort((x, y) => close(y) - close(x) || y.date.localeCompare(x.date))[0];
     return back ? back.c : c;
   }
   // The same check over money that already came in (the last 120 days), for charges nobody put in a category by hand.
@@ -348,7 +352,7 @@
     let n = 0; const since = addDays(today, -120);
     for (const t of mine(st)) {
       if (!(t.a > 0) || t.set || t.pair || t.refundOf || t.split || t.splitOf || t.splitMatch || t.tap || t.date < since || t.date > today || ruleCat(st.rules, t.m)) continue;
-      const c = moneyInCat(st, t.m, t.a, t.c, t.date, t);
+      const c = moneyInCat(st, t.m, t.a, t.c, t.date, t, t.acct);
       if (c !== t.c) { t.c = c; n++; }
     }
     return n;
