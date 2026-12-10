@@ -709,17 +709,18 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       } },
     // ---------- v1.3.0: the rest of what the app does, so an assistant like Muse can do it too ----------
     { name: 'what_needs_me', title: 'What needs me', annotations: { readOnlyHint: true },
-      description: 'The same list as Needs you on the app’s Home: new bank charges to check, budgets that are over or nearly used up, alerts (a big charge, a new subscription, a price going up, chequing running low) and bills due in the next 3 days that aren’t paid. Start here when the person asks how things are or what to do.',
+      description: 'The same list as Needs you on the app’s Home: new bank charges to check, alerts (a big charge, a new subscription, a price going up, chequing running low) and bills due in the next 3 days that aren’t paid. Start here when the person asks how things are or what to do.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), ym = B.ymOf(t);
-        const fresh = s.txns.filter(x => x.fresh && !x.other), over = B.budgetStatus(s, ym, t).filter(b => !B.isHome(b.cat) && b.state !== 'ok');
+        const fresh = s.txns.filter(x => x.fresh && !x.other);
         // A bill marked paid was paid for this time: its day is the next one, which isn't paid. (Rent paid Dec 1 and due
         // again Jan 1 was left out on Dec 29 to 31, while the evening reminder still came.)
         const al = B.alerts(s, t), soon = B.upcoming(s, t).filter(b => b.late || b.days <= 3);
         const lines = [];
         if (fresh.length) lines.push(`${fresh.length} new charge${fresh.length === 1 ? '' : 's'} from the bank to check (new_charges lists them).`);
-        for (const b of over) lines.push(b.state === 'over' ? `${b.name} is over budget by ${$(-b.left)}.` : `${b.name} is ${Math.round(b.spent / b.limit * 100)}% used, ${$(b.left)} left.`);
+        // Over budget isn't something to do: overspending just carries over (Sherry, Dec 10), so the app's Needs you and
+        // Home it's leave it out. budget_status and spending_checkin still say it when asked.
         for (const a of al) lines.push(`${said(a.title)}: ${said(a.body)}`);
         for (const b of soon) lines.push(`${said(b.n)} ${$(b.a)} ${b.late ? 'looks late (was due ' + b.due + ')' : b.days === 0 ? 'is due today' : 'is due ' + b.due}.`);
         const more = B.needsYou(s, t); for (const x of more) lines.push(`${said(x.title)}: ${said(x.body)}`);
@@ -727,7 +728,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         if (sm) lines.push(`${sm} bank line${sm === 1 ? ' is' : 's are'} already in Split it (shared charges, paybacks, payments to housemates): split_it_matches lists ${sm === 1 ? 'it' : 'them'}.`);
         const safe = B.safeToSpend(s, t);
         const text = (lines.length ? lines.join('\n') : 'Nothing needs the person right now.') + (safe ? `\n\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}.` : '');
-        return { text, data: { newCharges: fresh.length, budgets: over.map(b => ({ name: b.name, state: b.state, left: b.left })), alerts: al.map(a => ({ kind: a.kind, title: a.title })),
+        return { text, data: { newCharges: fresh.length, alerts: al.map(a => ({ kind: a.kind, title: a.title })),
           billsSoon: soon.map(b => ({ name: b.n, amount: b.a, due: b.due, late: !!b.late })), more: more.map(x => ({ kind: x.kind, title: x.title })), splitMatches: sm, safe: safe ? safe.amount : null, currency: B.homeCur(s) } };
       } },
     { name: 'new_charges', title: 'New charges to check', annotations: { readOnlyHint: true },
