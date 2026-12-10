@@ -860,14 +860,14 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       inputSchema: { type: 'object', properties: { name: { type: 'string' }, amount: { type: 'number', exclusiveMinimum: 0, description: AMOUNT }, day: { type: 'integer', minimum: 1, maximum: 31, description: 'Day of the month it’s due (monthly and yearly bills)' },
         every: { type: 'string', enum: ['month', 'year', '2weeks', 'week'], default: 'month', description: '2weeks is every two weeks (biweekly)' },
         start: { type: 'string', description: 'For a weekly or every-2-weeks bill: the day the next one is due, YYYY-MM-DD' }, month: { type: 'integer', minimum: 1, maximum: 12, description: 'For a yearly bill, the month it’s due (1 to 12)' }, days_before_month_end: { type: 'integer', minimum: 0, maximum: 9, description: 'For a monthly bill due near the end of the month instead of on a set day: 0 = the last day, 1 = the day before the last day (rent due on the 30th of a 31-day month, the 27th of February). Use instead of day.' }, category: { type: 'string', description: SPEND_HELP + ' Default home.' }, subscription: { type: 'boolean', default: false } }, required: ['name', 'amount'] },
-      run(uid, a) {
+      run(uid, a, ctx = {}) {
         const c = a.category ? findCat(a.category) : 'home'; if (!c) throw new Error('Unknown category. ' + catList(true));
         const amount = amountArg(a.amount); if (!(amount > 0)) throw new Error('amount has to be more than 0.');
         const every = B.okEvery(a.every);
         if (B.GAP[every] && !a.start) throw new Error('A weekly or every-2-weeks bill needs start: the day the next one is due, YYYY-MM-DD.');
         const end = every === 'month' && a.days_before_month_end != null ? a.days_before_month_end : null;
         if (!B.GAP[every] && a.day == null && end == null) throw new Error('A monthly or yearly bill needs day: the day of the month it’s due (or days_before_month_end).');
-        h.applyOp(uid, 'bill.add', { n: a.name, amount, d: end != null ? null : a.day, end, every, month: a.month, start: a.start, c, sub: !!a.subscription });
+        h.applyOp(uid, 'bill.add', { n: a.name, amount, d: end != null ? null : a.day, end, every, month: a.month, start: a.start, c, sub: !!a.subscription, by: ctx.via || 'an assistant' });
         const s = h.stateOf(uid), b = B.upcoming(s, h.today()).find(x => x.mine && x.n === String(a.name).trim().slice(0, 40));
         return `Added ${said(a.name)}: ${money(amount, s)} ${B.everyText({ every })}${b ? ', due ' + b.due : ''}.`;
       } },
@@ -1127,7 +1127,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     if (!p) return { error: 'Unknown prompt: ' + String(params.name).slice(0, 60) + '. Prompts: ' + PROMPTS.map(x => x.name).join(', ') };
     return { description: p.description, messages: [{ role: 'user', content: { type: 'text', text: p.text } }] };
   };
-  async function rpc(uid, msg, ro = false) {
+  async function rpc(uid, msg, ro = false, via = null) {
     const { id, method } = msg || {}, params = msg && msg.params && typeof msg.params === 'object' ? msg.params : {};
     const ok = result => ({ jsonrpc: '2.0', id, result });
     const fail = (code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
@@ -1176,7 +1176,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         }
         const same = SAME[t.name] && SAME[t.name](args, s), k = same && sha(JSON.stringify([uid, t.name, same.key])), was = k && added.get(k);
         if (was && Date.now() - was.at < SAME_MS && args.again !== true) return ok({ content: [{ type: 'text', text: `Already added a moment ago: ${same.what}. Nothing new was added. If the person really means a second one, call it again with again: true.` }] });
-        const out = t.run(uid, args);   // noted before waiting, so the same call twice in one batch adds once
+        const out = t.run(uid, args, { via });   // noted before waiting, so the same call twice in one batch adds once
         if (k) { for (const [x, v] of added) if (Date.now() - v.at >= SAME_MS) added.delete(x); added.set(k, { uid, at: Date.now() }); }
         // $ amounts are Canadian dollars: an answer that doesn't say so already says it once, at the end
         // A tool can answer { text, data }: data goes out as structuredContent for apps (like Home it) that read numbers
@@ -1191,7 +1191,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   // A header value may come base64-encoded as =?base64?...?= (for names that aren't plain ASCII)
   const unwrap = v => { const m = /^=\?base64\?(.*)\?=$/.exec(String(v ?? '')); if (!m) return v === undefined ? undefined : String(v); try { return Buffer.from(m[1], 'base64').toString('utf8'); } catch { return ''; } };
   const LIST_CACHE = { ttlMs: 300000, cacheScope: 'private' };   // the tool descriptions carry this person's own categories
-  async function modern(req, uid, msg, ro, pv) {
+  async function modern(req, uid, msg, ro, pv, via = null) {
     const { id, method } = msg, params = msg.params || {};
     const err = (http, code, message, data) => [http, { jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data ? { data } : {}) } }];
     if (msg.jsonrpc !== '2.0' || typeof method !== 'string') return err(400, -32600, 'Invalid request');
@@ -1207,11 +1207,19 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     if (method === 'prompts/list') return done({ prompts: PROMPTS.map(promptInfo), ...LIST_CACHE });
     if (method === 'prompts/get') { const r = promptGet(params); return r.error ? err(400, -32602, r.error) : done(r); }
     if (method === 'tools/list' || method === 'tools/call') {
-      const r = await rpc(uid, { jsonrpc: '2.0', id, method, params }, ro);
+      const r = await rpc(uid, { jsonrpc: '2.0', id, method, params }, ro, via);
       if (r.error) return err(400, r.error.code === -32002 ? -32602 : r.error.code, r.error.message);
       return done(method === 'tools/list' ? { ...r.result, ...LIST_CACHE } : r.result);
     }
     return err(404, -32601, 'Method not found: ' + method.slice(0, 60));
+  }
+  // Who is calling, for "Added by Muse" on what an assistant adds: the name the assistant gave when it connected, or
+  // the key's label. The key your other apps use counts as them. (Bills Muse added said "Added by you".)
+  function viaOf(who) {
+    if (!who) return null;
+    if (who.kind === 'key') return who.apps ? 'your other apps' : String(who.label || '').trim().slice(0, 40) || 'an assistant';
+    const c = Object.hasOwn(store.clients, who.client || '') ? store.clients[who.client] : null;
+    return (c && String(c.name || '').trim().slice(0, 40)) || 'an assistant';
   }
   async function mcp(req, res, url) {
     if (req.method === 'OPTIONS') return json(res, 204);
@@ -1225,9 +1233,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     try { body = JSON.parse(await readText(req)); } catch { return json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
     // 2026-07-28 and later: one request per POST, named in params._meta (see modern below)
     const pv = body && !Array.isArray(body) && typeof body === 'object' && body.params && typeof body.params === 'object' && body.params._meta && typeof body.params._meta === 'object' ? body.params._meta[META + 'protocolVersion'] : undefined;
-    if (pv !== undefined) { const [code, out] = await modern(req, uid, body, !!who.ro, pv); return out === undefined ? json(res, code) : json(res, code, out); }
+    if (pv !== undefined) { const [code, out] = await modern(req, uid, body, !!who.ro, pv, viaOf(who)); return out === undefined ? json(res, code) : json(res, code, out); }
     if (Array.isArray(body) && body.length > MAX_BATCH) return json(res, 200, { jsonrpc: '2.0', id: null, error: { code: -32600, message: `Too many calls in one batch (${MAX_BATCH} at most). Send them in smaller groups.` } });
-    const out = Array.isArray(body) ? (await Promise.all(body.map(m => rpc(uid, m, !!who.ro)))).filter(Boolean) : await rpc(uid, body, !!who.ro);
+    const out = Array.isArray(body) ? (await Promise.all(body.map(m => rpc(uid, m, !!who.ro, viaOf(who))))).filter(Boolean) : await rpc(uid, body, !!who.ro, viaOf(who));
     if (!out || (Array.isArray(out) && !out.length)) return json(res, 202);
     return json(res, 200, out);
   }

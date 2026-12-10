@@ -160,7 +160,9 @@ test('the same purchase twice in a row is added once', async () => {
   assert.match((await tool(key, 'plan_purchase', { name: 'Winter tires', amount: 900, date: 'in 10 days' })).content[0].text, /^Planned: Winter tires/);
   assert.match((await tool(key, 'plan_purchase', { name: 'Winter tires', amount: 900, date: 'in 10 days' })).content[0].text, /^Already added a moment ago: the planned purchase "Winter tires"/);
   const st = (await call('GET', '/api/state', undefined, sherry)).body.state;
-  assert.equal(st.myBills.filter(b => b.n === 'Gym').length, 1); assert.equal((st.planned || []).filter(x => x.n === 'Winter tires').length, 1);
+  assert.equal(st.myBills.filter(b => b.n === 'Gym').length, 1);
+  // a bill an assistant added says so (Sherry's bills from Muse read "Added by you"); this key has no name
+  assert.equal(st.myBills.find(b => b.n === 'Gym').by, 'an assistant'); assert.equal((st.planned || []).filter(x => x.n === 'Winter tires').length, 1);
   assert.match((await tool(key, 'plan_purchase', { name: 'Winter tires', amount: 900, date: 'in 10 days', again: true })).content[0].text, /^Planned: Winter tires/);
   const mk = keyFor('Mika');
   assert.ok(!/Already/.test((await tool(mk, 'create_goal', { name: 'Bike', target: 900 })).content[0].text));

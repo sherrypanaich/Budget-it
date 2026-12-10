@@ -41,6 +41,8 @@
   // Home & bills and the smaller ones inside it (rent, utilities, phone...) are fixed costs. Everyday spending is
   // everything else that is spending: the weekly number, the day-by-day chart, alerts and top places leave the rest out.
   const isHome = id => topOf(id) === 'home';
+  // Categories where a charge that comes every month is a bill (rent, phone, a gym, a course, a card fee)
+  const BILLISH = id => !id || !BASE.some(c => c.id === id) || ['home', 'fees', 'education'].includes(topOf(id)) || ['subs', 'fitness', 'insurance', 'carcare'].includes(id);
   const everyday = id => !isHome(id) && !NOT_SPENDING.includes(id);
   // Not everyday spending: kept out of budgets' "left to spend", the per-day amount and the chart.
   const NOT_SPENDING = ['income', 'transfer'];
@@ -567,6 +569,11 @@
       const settled = (n >= 2 && eq(amts[n - 2], amts[n - 1])) || (n >= 3 && amts.slice(0, n - 1).every(a => eq(a, amts[0])));
       const varies = amts.some(a => !eq(a, amts[0])) && !settled;
       const d = Math.round(days.reduce((s, x) => s + x, 0) / days.length);
+      // Takeout, groceries, shopping and the like are not bills because they came twice on about the same day: "Pizza,
+      // about $24.19" showed among the bills, was held back in safe to spend and reminded the evening before. Outside
+      // Home & bills, Streaming & apps, Fitness, Education and Fees it takes a known subscription, or the same amount in
+      // three months or more.
+      if (!BILLISH(last.c) && !SUBS.test(last.m) && (varies || months.size < 3)) continue;
       out.push({ m: baseName(last.m), key: k, n: showName(last.m), a: round2(varies ? avg : -last.a), d: d > 31 ? d - 31 : d, acct: last.acct, c: last.c, varies, sub: SUBS.test(last.m) });
     }
     // A known subscription (Netflix, Spotify...) shows up from its first charge in the last 35 days.
@@ -590,7 +597,7 @@
       || (okEvery(o.every) === okEvery(x.every) && nameLike(o.n, x.n) && Math.abs(o.a - x.a) <= Math.max(o.a, x.a) * 0.25);
     const subToo = new Set(), kept = out.filter(x => { const o = own.find(o => sameBill(o, x)); if (!o) return true; also.set(o.id, [...(also.get(o.id) || []), x.key]); if (x.sub) subToo.add(o.id); return false; });
     for (const b of own) kept.push({ m: b.n, key: 'my:' + b.id, id: b.id, n: b.n, a: b.a, d: b.d, acct: b.acct || null, c: b.c || 'home', varies: false, sub: !!b.sub || subToo.has(b.id), mine: true, every: okEvery(b.every), month: b.month || null, start: b.start || null, end: b.end != null && okEvery(b.every) === 'month' ? b.end : null,
-      ...(b.match ? { match: b.match } : {}), ...(b.since ? { since: b.since } : {}), ...(Array.isArray(b.paidMonths) && b.paidMonths.length ? { paidMonths: b.paidMonths } : {}), ...(also.has(b.id) ? { also: also.get(b.id) } : {}) });
+      ...(b.match ? { match: b.match } : {}), ...(b.since ? { since: b.since } : {}), ...(b.by ? { by: b.by } : {}), ...(Array.isArray(b.paidMonths) && b.paidMonths.length ? { paidMonths: b.paidMonths } : {}), ...(also.has(b.id) ? { also: also.get(b.id) } : {}) });
     return kept.sort((a, b) => a.d - b.d);
   }
   // Has this bill been charged in month ym?
@@ -621,12 +628,22 @@
     let idx = null; const isPaid = (b, ym) => paidIn(st, b, ym, idx = idx || paidIndex(st));
     const nameCharged = (b, from, to) => { const ks = billNames(b); return mine(st).some(t => t.a < 0 && t.date >= from && t.date <= to && ks.includes(norm(t.m))); };
     return bills(st, today).map(b => {
-      if (GAP[b.every]) {   // every week or 2 weeks: the last one is paid when it came out (up to 3 days early), late for 3 days after
-        const g = GAP[b.every], prev = dueDays(b, addDays(today, 1 - g), today)[0];
-        if (!prev) { const due = dueDays(b, today, addDays(today, 400))[0] || today; return { ...b, paid: false, late: false, due, days: daysFrom(today, due) }; }
-        const paid = nameCharged(b, addDays(prev, -3), today), ago = daysFrom(prev, today);
+      if (GAP[b.every]) {
+        // Every week or 2 weeks. A charge pays the due day it is nearest to: up to 6 days early for one every 2 weeks
+        // (3 for a weekly one), or a few days late. The last one is "just paid" for 3 days, late for 3 days if nothing
+        // came. One paid early (the car loan due the 21st, sent on the 19th) is paid: it used to stay "due in 2 days",
+        // with a reminder the evening before and the money held back a second time, and sent 5 days early it read late.
+        const g = GAP[b.every], near = g >= 14 ? NEAR_DUE : 3, prev = dueDays(b, addDays(today, 1 - g), today)[0];
+        if (!prev) {
+          const first = dueDays(b, today, addDays(today, 400))[0] || today;
+          if (first > today && nameCharged(b, addDays(first, -near), today)) { const due = addDays(first, g); return { ...b, paid: true, late: false, due, days: daysFrom(today, due) }; }
+          return { ...b, paid: false, late: false, due: first, days: daysFrom(today, first) };
+        }
+        const next = addDays(prev, g), ago = daysFrom(prev, today), early = addDays(next, -near);
+        if (today >= early && nameCharged(b, early, today)) { const due = addDays(next, g); return { ...b, paid: true, late: false, due, days: daysFrom(today, due) }; }
+        const paid = nameCharged(b, addDays(prev, -near), today < early ? today : addDays(early, -1));
         if (!paid && ago <= 3 && ago > 0) return { ...b, paid: false, late: true, due: prev, days: -ago };
-        const due = paid || ago > 0 ? addDays(prev, g) : prev;
+        const due = paid || ago > 0 ? next : prev;
         return { ...b, paid: paid && ago <= 3, late: false, due, days: daysFrom(today, due) };
       }
       if (b.every === 'year') {   // a yearly bill you added: due once a year, in its month
@@ -677,7 +694,7 @@
       const gap = !!GAP[b.every];
       const dates = gap ? dueDays(b, ym + '-01', last) : b.every === 'year' ? (b.due.slice(5, 7) === ym.slice(5) ? [`${ym}-${pad(Math.min(+b.due.slice(8), dim))}`] : []) : [`${ym}-${pad(billDom(b, ym))}`];
       dates.forEach((x, i) => {
-        const paid = gap ? x < b.due && x <= today : (ym === cur && b.paid) || (b.every !== 'year' || ym <= cur ? billPaid(st, b, ym) : false), days = daysFrom(today, x);
+        const paid = gap ? x < b.due : (ym === cur && b.paid) || (b.every !== 'year' || ym <= cur ? billPaid(st, b, ym) : false), days = daysFrom(today, x);
         // A bill you added isn't late for a day before you added it: the months before it don't list it at all, and
         // the month you added it shows it without the late mark. (It read "Late?" in every month back to last year.)
         const before = !gap && !paid && b.since && x < b.since;

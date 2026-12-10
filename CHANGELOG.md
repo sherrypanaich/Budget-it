@@ -1,5 +1,14 @@
 # What's new in Budget it
 
+## v1.11.1 · December 10, 2026
+
+**Bills you can trust.** A loan paid early counts as paid, takeout is no longer a bill, and a bill your assistant added says so.
+
+### Fixed
+- **A bill every 2 weeks paid a few days early is paid.** The car loan due on the 21st and sent on the 19th stayed "due in 2 days". The reminder still came the evening before, and safe to spend held the money back a second time. Sent 5 days early, it read late after the due day. A payment now counts for the due day it is nearest to, up to 6 days early (3 for a weekly bill).
+- **Takeout isn't a bill.** Pizza bought twice on about the same day of the month showed among your bills, was held back in safe to spend and got a reminder. Outside Home & bills, Streaming & apps, Fitness, Education and Fees, a charge now has to be a known subscription, or the same price for three months or more, before it counts as a bill.
+- **A bill an assistant added says who added it.** Bills Muse added read "Added by you". A bill added through an assistant now keeps the assistant's name, for example "Added by Muse". Bills added before this update have no record of who added them.
+
 ## v1.11.0 · December 8, 2026
 
 **Accounts that add up at a glance.** Totals on Accounts, pop-ups that end like your other apps, and a sign-in page with the new look.
