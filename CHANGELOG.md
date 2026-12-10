@@ -12,7 +12,7 @@
 - **A month when more came back than went out reads right.** When money back in a category (a deposit returned, a big refund) was more than what went out that month, the month report said "Home & bills -140%" and the summary "-$120.00". They now say "$120.00 more came back than went out".
 
 ### Improved
-- **Cards read like cards.** An American Express card that the bank names after the card holder ("Jane Doe -81005") reads "American Express", and a card the bank calls "VISA CAD" reads "CIBC Visa". A name you typed yourself is kept. The new names show after the bank's next update.
+- **Cards read like cards.** An American Express card that the bank names after the card holder ("Jane Doe -40213") reads "American Express", and a card the bank calls "VISA CAD" reads "CIBC Visa". A name you typed yourself is kept. The new names show after the bank's next update.
 - **Safe to spend tells your assistant what it is made of:** chequing, what the cards take, and the bills before payday.
 
 ## v1.11.0 · December 8, 2026

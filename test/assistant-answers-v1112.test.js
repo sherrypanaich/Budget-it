@@ -64,11 +64,11 @@ test('safe to spend sends what it is made of', async () => {
 });
 
 test('a card named after its holder reads as the bank; "VISA CAD" gets its bank in front', () => {
-  assert.equal(B.niceAcct('Jane Q Doe -81005', { inst: 'American Express (Canada)', mask: '1005' }), 'American Express');
-  assert.equal(B.niceAcct('Jane Doe -81005', { inst: 'American Express (Canada)', mask: '1005' }), 'American Express');
+  assert.equal(B.niceAcct('Jane Q Doe -40213', { inst: 'American Express (Canada)', mask: '0213' }), 'American Express');
+  assert.equal(B.niceAcct('Jane Doe -40213', { inst: 'American Express (Canada)', mask: '0213' }), 'American Express');
   // only when the number is the card's own, and the bank is known
-  assert.equal(B.niceAcct('Jane Doe -81005', { inst: 'American Express (Canada)', mask: '2222' }), 'Jane Doe -81005');
-  assert.equal(B.niceAcct('Jane Doe -81005'), 'Jane Doe -81005');
+  assert.equal(B.niceAcct('Jane Doe -40213', { inst: 'American Express (Canada)', mask: '2222' }), 'Jane Doe -40213');
+  assert.equal(B.niceAcct('Jane Doe -40213'), 'Jane Doe -40213');
   assert.equal(B.niceAcct('VISA CAD', { inst: 'CIBC', mask: '7423' }), 'CIBC Visa');
   assert.equal(B.niceAcct('Visa Cad', { inst: 'CIBC' }), 'CIBC Visa');
   assert.equal(B.niceAcct('MASTERCARD USD', { inst: 'BMO' }), 'BMO Mastercard USD');
