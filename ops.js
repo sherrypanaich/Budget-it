@@ -21,6 +21,14 @@
     const tagsOf = v => [...new Set((Array.isArray(v) ? v : String(v || '').split(/[\s,]+/)).map(x => String(x).trim().replace(/^#/, '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').slice(0, 24)).filter(Boolean))].slice(0, 8);
     const find = (s, id) => { const t = s.txns.find(x => x.id === id && !x.other) || bad('That transaction isn’t there any more.'); return t; };
     const day = v => { const d = Math.round(num(v)); return d >= 1 && d <= 31 ? d : bad('Pick a day from 1 to 31.'); };
+    // A budget's amount, and the month it started: a new budget doesn't roll over (or carry) the month before it, when
+    // there was no budget. Dining set to $300 with "carry overspending" on the 2nd read $0 for the month, because last
+    // month's $600 of dining counted as $300 over; with rollover a new $500 groceries budget read $900.
+    const setBudget = (s, c, v) => {
+      if (v === 0) { delete s.budgets[c]; if (s.budgetSince) delete s.budgetSince[c]; return; }
+      if (!(s.budgets[c] > 0)) { s.budgetSince = s.budgetSince || {}; s.budgetSince[c] = B.ymOf(today()); }
+      s.budgets[c] = v;
+    };
     // A transfer pair stops being one when either side gets another category.
     const unpair = (s, t) => { if (!t.pair) return; const u = s.txns.find(x => x.id === t.pair); if (u) delete u.pair; delete t.pair; };
     const isDate = v => /^\d{4}-\d\d-\d\d$/.test(v || '') && B.toDate(v) === v;
@@ -164,7 +172,7 @@
       'budget.set'(s, a) {
         okCat(a.c) && !B.NOT_SPENDING.includes(a.c) || bad('Pick a spending category.');
         const v = num(a.amount); if (!(v >= 0)) bad('Enter an amount of $0 or more.');
-        if (v === 0) delete s.budgets[a.c]; else s.budgets[a.c] = v;
+        setBudget(s, a.c, v);
         if (a.rollover !== undefined) s.rollover[a.c] = !!a.rollover;
         if (a.carry !== undefined) { s.carry = s.carry || {}; s.carry[a.c] = !!a.carry; }
         return v ? 'Budget saved' : 'Budget removed';
@@ -196,7 +204,7 @@
         let n = 0; for (const t of s.txns) if (t.c === c.id && !t.other) { t.c = to; n++; }
         s.rules.forEach(r => { if (r.cat === c.id) r.cat = to; });
         (s.myBills || []).forEach(b => { if (b.c === c.id) b.c = to; });
-        delete s.budgets[c.id]; if (s.rollover) delete s.rollover[c.id]; if (s.carry) delete s.carry[c.id];
+        delete s.budgets[c.id]; if (s.rollover) delete s.rollover[c.id]; if (s.carry) delete s.carry[c.id]; if (s.budgetSince) delete s.budgetSince[c.id];
         s.cats = s.cats.filter(x => x !== c); s.cats.forEach(x => { if (x.parent === c.id) delete x.parent; }); B.useCats(s);
         return `Removed ${c.name}.${n ? ` ${n} transaction${n === 1 ? '' : 's'} moved to ${B.catName(to)}.` : ''}`;
       },
@@ -301,7 +309,7 @@
           okCat(b.c) && !B.NOT_SPENDING.includes(b.c) || bad('Pick spending categories.');
           const v = num(b.amount); if (!(v >= 0)) bad('Enter amounts of $0 or more.');
         }
-        for (const b of list) { const v = num(b.amount); if (v === 0) delete s.budgets[b.c]; else s.budgets[b.c] = v; }
+        for (const b of list) setBudget(s, b.c, num(b.amount));
         return `Saved ${list.length} budget${list.length === 1 ? '' : 's'}`;
       },
       'goal.edit'(s, a) {
@@ -459,7 +467,7 @@
         for (const c of B.CAT_IDS) {
           if (B.NOT_SPENDING.includes(c) || s.budgets[c] || B.parentOf(c)) continue;   // main categories: smaller ones are inside them
           const v = B.spent(s, c, last);
-          if (v > 0) { s.budgets[c] = Math.ceil(v / 10) * 10; n++; }
+          if (v > 0) { setBudget(s, c, Math.ceil(v / 10) * 10); n++; }
         }
         return n ? `Suggested ${n} budget${n === 1 ? '' : 's'} from last month. Tap one to change it.` : 'Nothing to suggest yet. Budgets come from last month’s spending.';
       },

@@ -58,3 +58,72 @@ test('a bill says who added it: an assistant’s name, none when you added it on
   assert.equal(st.myBills[0].by, 'Muse');
   assert.equal(B.bills(st, '2026-11-20').find(b => b.n === 'Hydro One').by, 'Muse');
 });
+
+test('pay split in two deposits is one payday: the whole pay, and only the chequing part on the money calendar', () => {
+  const st = base({ accounts: [{ id: 'chk', name: 'Chequing', type: 'Chequing', bal: 1000 }, { id: 'sav', name: 'Savings', type: 'Savings', bal: 5000 }] });
+  for (const d of ['2026-09-04', '2026-09-18', '2026-10-02', '2026-10-16', '2026-10-30', '2026-11-13', '2026-11-27'])
+    st.txns.push(T(d, 'PAYROLL ACME', 1500, 'income'), { ...T(d, 'PAYROLL ACME', 500, 'income'), acct: 'sav' });
+  const p = B.payday(st, '2026-12-01');
+  assert.equal(p.amount, 2000, 'it read about $1,000'); assert.equal(p.toChq, 1500);
+  const pay = B.forecast(st, '2026-12-01', { days: 14 }).days.flatMap(d => d.items).filter(x => x.kind === 'pay');
+  assert.deepEqual(pay.map(x => [x.a]), [[1500]]);
+});
+
+test('pay every 2 weeks that came a day early for Christmas keeps its Friday', () => {
+  const st = base();
+  for (const d of ['2026-10-02', '2026-10-16', '2026-10-30', '2026-11-13', '2026-11-27', '2026-12-11', '2026-12-24']) st.txns.push(T(d, 'PAYROLL ACME', 2000, 'income'));
+  for (const day of ['2026-12-24', '2026-12-26', '2027-01-07']) {
+    const p = B.payday(st, day);
+    assert.equal(p.next, '2027-01-08', day); assert.equal(p.late, undefined, day);
+    assert.deepEqual(p.coming.slice(0, 3), ['2027-01-08', '2027-01-22', '2027-02-05'], day);
+  }
+  // pay that moved to Thursdays for good is followed after two of them
+  st.txns.push(T('2027-01-07', 'PAYROLL ACME', 2000, 'income'));
+  assert.equal(B.payday(st, '2027-01-08').next, '2027-01-21');
+});
+
+test('a return on a card is not the other side of a transfer from chequing', () => {
+  const day = n => B.ymd(new Date(Date.now() - n * 864e5));
+  const st = base({ accounts: [{ id: 'chk', name: 'Chequing', type: 'Chequing', bal: 3000 }, { id: 'amex', name: 'Amex', type: 'Credit card', bal: -400 }] });
+  st.txns.push({ ...T(day(9), 'WINNERS #412', -59.99, 'clothes'), id: 'buy', acct: 'amex' }, { ...T(day(3), 'E-TRANSFER SENT JANE', -59.99, 'gifts'), id: 'gift' },
+    { ...T(day(2), 'WINNERS #412', 59.99, 'clothes'), id: 'back', acct: 'amex' },
+    { ...T(day(1), 'AMEX PAYMENT', -300, 'shopping'), id: 'out' }, { ...T(day(0), 'PAYMENT RECEIVED THANK YOU', 300, 'shopping'), id: 'in', acct: 'amex' });
+  assert.equal(B.matchTransfers(st), 1);
+  const by = id => st.txns.find(t => t.id === id);
+  assert.equal(by('gift').c, 'gifts'); assert.equal(by('back').c, 'clothes'); assert.equal(by('gift').pair, undefined);
+  assert.equal(by('out').pair, 'in'); assert.equal(by('in').c, 'transfer');
+});
+
+test('a new budget doesn’t roll over or carry the month before it, when there was no budget', () => {
+  const st = base({ carry: {} });
+  st.txns.push(T('2026-11-10', 'Uber Eats', -480, 'dining'), T('2026-11-12', 'Pho', -120, 'dining'), T('2026-11-05', 'Loblaws', -100, 'groceries'), T('2026-12-05', 'Loblaws', -350, 'groceries'));
+  const O = ops('2026-12-02');
+  O['budget.set'](st, { c: 'dining', amount: 300, rollover: true, carry: true });
+  O['budget.setMany'](st, { budgets: [{ c: 'groceries', amount: 500 }] }); st.rollover.groceries = true;
+  assert.equal(B.limit(st, 'dining', '2026-12'), 300, 'it read $0');
+  assert.equal(B.limit(st, 'groceries', '2026-12'), 500, 'it read $900');
+  // the month after, it rolls over as before; changing the amount keeps when it started
+  O['budget.set'](st, { c: 'groceries', amount: 450 });
+  assert.equal(B.limit(st, 'groceries', '2027-01'), 550);
+  assert.equal(B.limit(st, 'groceries', '2026-12'), 450);
+  // removed and set again, it starts again
+  ops('2027-01-03')['budget.set'](st, { c: 'groceries', amount: 0 }); assert.equal(st.budgetSince.groceries, undefined);
+  ops('2027-01-03')['budget.set'](st, { c: 'groceries', amount: 450, rollover: true }); assert.equal(B.limit(st, 'groceries', '2027-01'), 450);
+  // budgets from before this update have no start month and roll over as they did
+  const old = base({ budgets: { groceries: 500 }, rollover: { groceries: true }, txns: [T('2026-11-05', 'Loblaws', -100, 'groceries')] });
+  assert.equal(B.limit(old, 'groceries', '2026-12'), 900);
+});
+
+test('how the month ends, asked on its last day, is about today only', () => {
+  const st = base({ accounts: [{ id: 'chk', name: 'Chequing', type: 'Chequing', bal: 2000 }] });
+  ops('2026-10-01')['bill.add'](st, { n: 'Rent', amount: 1400, d: 1 });
+  st.txns.push(T('2026-11-01', 'Rent', -1400), T('2026-12-01', 'Rent', -1400));
+  const x = B.monthEnd(st, '2026-12-31');
+  assert.equal(x.days, 0); assert.equal(x.end, 2000, 'it counted January and February’s rent'); assert.equal(x.bills, 0);
+  assert.deepEqual(x.low, { date: '2026-12-31', bal: 2000 });
+  // with pay after the month ends, rent on the 1st still comes out of what is free
+  for (const d of ['2026-11-08', '2026-12-08']) st.txns.push(T(d, 'PAYROLL ACME', 2500, 'income'));
+  const y = B.monthEnd(st, '2026-12-31');
+  assert.equal(y.end, 2000); assert.equal(y.after.bal, 600); assert.equal(y.free, 400);
+  assert.equal(B.forecast(st, '2026-12-31').days.length, 43, 'no days asked is still six weeks');
+});

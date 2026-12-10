@@ -97,6 +97,8 @@
     if (!b) return 0;
     const roll = (st.rollover || {})[cat], carry = (st.carry || {})[cat];
     if (!roll && !carry) return b;
+    // The month the budget started has nothing to roll over: last month had no budget (see setBudget in ops.js)
+    const since = (st.budgetSince || {})[cat]; if (since && prevYm(ym) < since) return b;
     // Rollover adds last month's leftover. "Carry overspending" also takes last month's overspend off this month.
     const left = b - spent(st, cat, prevYm(ym));
     return round2(Math.max(0, b + (left > 0 ? (roll ? left : 0) : (carry ? left : 0))));
@@ -320,11 +322,15 @@
     const since = ymd(new Date(Date.now() - 150 * 864e5));
     const pool = mine(st).filter(t => own.has(t.acct) && !t.tap && !t.pair && !t.set && !t.split && !t.splitOf && t.date >= since && t.a !== 0);
     const ins = pool.filter(t => t.a > 0);
+    // Money coming back to a card from a place it was spent at (in a spending category) is a return, not a payment: a
+    // $59.99 return at Winners on the card and a $59.99 e-Transfer for a gift from chequing the same week used to
+    // become one "transfer", so the gift and the return both dropped out of spending.
+    const cardReturn = x => card.has(x.acct) && isSpending(x) && mine(st).some(y => y.acct === x.acct && y.a < 0 && y.date <= x.date && nameLike(y.m, x.m));
     let n = 0;
     for (const t of pool) {
       if (t.a >= 0 || t.pair || card.has(t.acct)) continue;
       const days = d => Math.abs(new Date(d + 'T12:00:00') - new Date(t.date + 'T12:00:00')) / 864e5;
-      const u = ins.find(x => !x.pair && x.acct !== t.acct && Math.abs(x.a + t.a) < 0.005 && days(x.date) <= 4);
+      const u = ins.find(x => !x.pair && x.acct !== t.acct && Math.abs(x.a + t.a) < 0.005 && days(x.date) <= 4 && !cardReturn(x));
       if (!u) continue;
       t.pair = u.id; u.pair = t.id; t.c = 'transfer'; u.c = 'transfer'; n++;
     }
@@ -341,7 +347,12 @@
     let list = null; for (const l of by.values()) if (repeats(l) && (!list || l.reduce((s, t) => s + t.a, 0) > list.reduce((s, t) => s + t.a, 0))) list = l;
     if (!list) return null;
     list.sort((a, b) => a.date.localeCompare(b.date));
-    const dates = [...new Set(list.map(t => t.date))], amount = round2(list.reduce((s, t) => s + t.a, 0) / list.length);
+    // What one payday brings, all its deposits together. Pay split in two (most of it to chequing, some straight to
+    // savings) used to be averaged per deposit, so $2,000 every 2 weeks read "about $1,000" and the money calendar
+    // added half the pay. toChq is the part that lands in chequing, which is what the money calendar adds.
+    const dates = [...new Set(list.map(t => t.date))], amount = round2(list.reduce((s, t) => s + t.a, 0) / dates.length);
+    const notChq = new Set((st.accounts || []).filter(a => a.type && a.type !== 'Chequing').map(a => a.id));
+    const toChq = round2(list.filter(t => !notChq.has(t.acct)).reduce((s, t) => s + t.a, 0) / dates.length);
     const doms = [...new Set(dates.map(dayOf))].sort((a, b) => a - b), clusters = [];
     // Pay on the 30th one month and the 1st the next (weekends, short months) is the same payday.
     const near = (x, d) => Math.min(Math.abs(x - d), 31 - Math.abs(x - d)) <= 3;
@@ -381,7 +392,19 @@
       const gaps = []; for (let i = 1; i < dates.length; i++) gaps.push(Math.round((new Date(dates[i]) - new Date(dates[i - 1])) / 864e5));
       gaps.sort((a, b) => a - b); const g = Math.max(7, gaps[Math.floor(gaps.length / 2)]);
       every = g === 14 ? 'every 2 weeks' : g === 7 ? 'every week' : `every ${g} days`;
-      next = add(last, g); while (next < add(today, -GRACE)) next = add(next, g);
+      // Pay every week or 2 weeks keeps its weekday: one that came a day early for a holiday (Christmas on a Friday,
+      // paid the Thursday) used to move every payday after it to Thursdays, so the next one read late on the Friday.
+      // The paydays are counted from the day most of the last three came on, and a slot that pay already came a few
+      // days early for has come.
+      let from = last;
+      if (g === 7 || g === 14) {
+        const ph = d => ((daysFrom(dates[0], d) % g) + g) % g, recent = dates.slice(-3), n = {};
+        for (const d of recent) n[ph(d)] = (n[ph(d)] || 0) + 1;
+        const best = Object.keys(n).find(k => n[k] * 2 > recent.length);
+        if (best != null) from = recent.filter(d => ph(d) === +best).pop();
+      }
+      const early = Math.min(4, Math.floor(g / 3)), came = c => dates.some(x => { const k = daysFrom(x, c); return k >= -GRACE && k <= early; });
+      next = add(from, g); while (next < add(today, -GRACE) || came(next)) next = add(next, g);
       for (let i = 0, d = next; i < 30; i++, d = add(d, g)) coming.push(d);
     }
     // Pay that is due today, or was due in the last 2 days and hasn't shown up yet (a holiday, or the bank hasn't sent it
@@ -389,7 +412,7 @@
     // the morning of payday, so safe to spend held back two more weeks of bills until the deposit arrived.
     const due = next < today ? next : null; if (due) next = today;
     coming[0] = next;   // the paydays to come, the next one first (the money calendar)
-    return { name: showName(list[list.length - 1].m), amount, every, next, last: list[list.length - 1].date, days: Math.round((new Date(next + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5),
+    return { name: showName(list[list.length - 1].m), amount, toChq, every, next, last: list[list.length - 1].date, days: Math.round((new Date(next + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5),
       ...(due ? { late: true, due } : {}), coming,
       // how the paydays after the next one fall (the money calendar): days of the month, or a number of days apart
       ...(/month/.test(every) ? { doms: payDoms } : { gap: every === 'every 2 weeks' ? 14 : every === 'every week' ? 7 : +every.replace(/\D/g, '') || 14 }) };
@@ -1058,14 +1081,16 @@
   function forecast(st, today, { days = 42, extra = [] } = {}) {
     const own = (st.accounts || []).filter(a => !a.other && !a.csv && !a.disconnected);
     const chq = own.filter(a => a.type === 'Chequing'), chqIds = new Set(chq.map(a => a.id));
-    days = Math.max(1, Math.min(FAR, Math.round(+days) || 42));
+    // 0 days is today only: the month's end asked on its last day. (0 used to mean the 42-day default, so on Dec 31
+    // "how the month ends" counted January's rent, the February one too, and said chequing ends the month below zero.)
+    days = days === 0 ? 0 : Math.max(1, Math.min(FAR, Math.round(+days) || 42));
     // every month the calendar reaches (it used to stop after three, so a 90-day calendar could miss its last bills)
     const start = round2(chq.reduce((s, a) => s + inHome(st, a), 0)), end = addDays(today, days), months = Math.ceil(days / 28) + 1;
     const ev = new Map(), add = (date, n, a, kind, more = {}) => { if (date < today || date > end || !a) return; if (!ev.has(date)) ev.set(date, []); ev.get(date).push({ n, a: round2(a), kind, ...more }); };
     // Pay: the next payday, then the ones after it
     const p = payday(st, today);
     // (payday() lists them, so a payday that a weekend moves to the Friday is drawn once, on the Friday)
-    if (p) for (const d of p.coming.slice(0, 40)) { if (d > end) break; add(d, p.name, p.amount, 'pay'); }
+    if (p) for (const d of p.coming.slice(0, 40)) { if (d > end) break; add(d, p.name, p.toChq != null ? p.toChq : p.amount, 'pay'); }
     // Bills paid from chequing (or from an account Budget it can't tell), month after month. Card bills are in the card payment.
     const cardIds = new Set(own.filter(a => a.type === 'Credit card').map(a => a.id)), billKeys = new Set();
     for (const b of upcoming(st, today)) {
