@@ -1126,7 +1126,7 @@
     // Pay: the next payday, then the ones after it
     const p = payday(st, today);
     // (payday() lists them, so a payday that a weekend moves to the Friday is drawn once, on the Friday)
-    if (p) for (const d of p.coming.slice(0, 40)) { if (d > end) break; add(d, p.name, p.toChq != null ? p.toChq : p.amount, 'pay'); }
+    if (p) for (const d of p.coming.slice(0, 40)) { if (d > end) break; add(d, p.name, p.toChq > 0 ? p.toChq : p.amount, 'pay');   // none of it into a chequing-type account (pay kept in a savings one you spend from): the whole pay, as before }
     // Bills paid from chequing (or from an account Budget it can't tell), month after month. Card bills are in the card payment.
     const cardIds = new Set(own.filter(a => a.type === 'Credit card').map(a => a.id)), billKeys = new Set();
     for (const b of upcoming(st, today)) {
