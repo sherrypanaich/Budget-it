@@ -839,8 +839,12 @@ async function nudge(uid, before) {
   for (const k of Object.keys(s.nudged)) if (!k.startsWith(ym)) delete s.nudged[k];
 }
 // Big or unusual charges, new subscriptions, price increases, low chequing. Each one goes to the phone once.
-async function headsUp(uid) {
-  const s = stateOf(uid), sent = new Set(s.alerted || []), fresh = B.alerts(s, today()).filter(a => !sent.has(a.key));
+async function headsUp(uid, t = today()) {
+  const s = stateOf(uid);
+  // the day chequing went low, until it isn't: the low heads-up's key, so one low spell sends it once (budget.js alerts)
+  const low = B.lowChequing(s, t);
+  if (low && !s.lowFrom) { s.lowFrom = t; saveDb(); } else if (!low && s.lowFrom) { delete s.lowFrom; saveDb(); }
+  const sent = new Set(s.alerted || []), fresh = B.alerts(s, t).filter(a => !sent.has(a.key));
   if (!fresh.length) return;
   s.alerted = [...sent, ...fresh.map(a => a.key)].slice(-300); saveDb();
   for (const a of fresh) await notify(uid, { title: a.title, body: a.body, tag: 'alert-' + a.kind, url: a.id ? '/?do=review' : '/' });
@@ -1436,10 +1440,13 @@ async function moneyReminders(uid, s, t) {
   s.alerted = [...sent, ...todo.map(x => x.key)].slice(-300); saveDb();
   for (const x of todo) await notify(uid, { title: x.title, body: x.body, tag: x.tag, url: '/' });
 }
-// On the 1st, in the morning: how last month went, in one notification.
-async function monthlyRecap() {
-  const now = new Date(); if (now.getDate() !== 1 || now.getHours() < 9) return;
-  const last = B.prevYm(B.ymOf(today()));
+// On the 1st, in the morning: how last month went, in one notification. A laptop that was off on the 1st sends it the
+// first morning it runs in the first week instead (recapFor remembers it went), as Split it does with its statement.
+// It used to go on the 1st only, so with the laptop off on New Year's Day December's recap never came.
+const RECAP_DAYS = 7;
+async function monthlyRecap(now = new Date()) {
+  if (now.getDate() > RECAP_DAYS || now.getHours() < 9) return;
+  const last = B.prevYm(B.ymOf(B.ymd(now)));
   for (const [uid, s] of Object.entries(db.people)) {
     if (!pushes.subs[uid]?.length || s.recapOff || s.recapFor === last || !s.txns?.length) continue;
     s.recapFor = last; saveDb();
@@ -2170,4 +2177,4 @@ if (require.main === module) {
       .listen(PORT, HOST, () => { console.log(`Budget it ${VERSION} running at http://${HOST}:${PORT}, time zone ${TIME_ZONE}`); if (/^(UTC|Etc\/(UTC|GMT)|GMT)$/.test(TIME_ZONE)) console.log('The time zone is UTC, so reminders come at the wrong hour. Set TZ (for example TZ=America/Toronto) and restart.'); });
   }
 }
-module.exports = { OPS, applyOp, viewFor, syncAll, connectItem, removeItem, _db: () => db, zipWrite, zipRead, lock, unlock, isLocked, newerThan, myShareFrom, splitGroupsFrom, handle, restoreBackup, latestRelease, receiptsBackup };
+module.exports = { monthlyRecap, headsUp, OPS, applyOp, viewFor, syncAll, connectItem, removeItem, _db: () => db, zipWrite, zipRead, lock, unlock, isLocked, newerThan, myShareFrom, splitGroupsFrom, handle, restoreBackup, latestRelease, receiptsBackup };

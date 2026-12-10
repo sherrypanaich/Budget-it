@@ -905,13 +905,20 @@
       if (b.sub && ts.length >= 2) { const a = -ts[ts.length - 1].a, p = -ts[ts.length - 2].a;
         if (a - p >= 0.5 && a > p * 1.03 && ts[ts.length - 1].date >= back(35)) out.push({ key: `up:${key}:${ts[ts.length - 1].date}`, kind: 'priceup', title: `${b.n} went up ${fmt(a - p)}`, body: `It's ${fmt(a)} now, was ${fmt(p)}. That's ${fmt((a - p) * perYear(b))} more a year.` }); }
     }
-    const chq = (st.accounts || []).filter(a => !a.other && a.type === 'Chequing' && !a.csv && !a.disconnected);
-    if (chq.length) {
-      const bal = chq.reduce((s, a) => s + inHome(st, a), 0), ids = new Set(chq.map(a => a.id));
-      const soon = upcoming(st, today).filter(b => (!b.paid || GAP[b.every]) && !b.late && b.days <= 7 && (!b.acct || ids.has(b.acct))).reduce((s, b) => s + b.a, 0);
-      if (bal - soon < 100) out.push({ key: 'low:' + ymOf(today) + ':' + Math.floor(dayOf(today) / 7), kind: 'low', title: 'Chequing is running low', body: `${fmt(bal)} in chequing and ${fmt(soon)} of bills due this week.` });
-    }
+    const low = lowChequing(st, today);
+    // One heads-up for each time chequing runs low: the key is the day it went low (st.lowFrom, kept by the server).
+    // It used to be the month and the week of the month, so one low spell from the 26th to the 2nd sent it on the
+    // 26th, again on the 28th and again on the 1st. Without lowFrom (the server hasn't seen this one yet) it keeps that key.
+    if (low) out.push({ key: 'low:' + (st.lowFrom && st.lowFrom <= today ? st.lowFrom : ymOf(today) + ':' + Math.floor(dayOf(today) / 7)), kind: 'low', title: 'Chequing is running low', body: `${fmt(low.bal)} in chequing and ${fmt(low.soon)} of bills due this week.` });
     return out.filter(a => !seen.has(a.key));
+  }
+  // Chequing under $100 once this week's bills are out -> { bal, soon }, or null when it isn't
+  function lowChequing(st, today) {
+    const chq = (st.accounts || []).filter(a => !a.other && a.type === 'Chequing' && !a.csv && !a.disconnected);
+    if (!chq.length) return null;
+    const bal = chq.reduce((s, a) => s + inHome(st, a), 0), ids = new Set(chq.map(a => a.id));
+    const soon = upcoming(st, today).filter(b => (!b.paid || GAP[b.every]) && !b.late && b.days <= 7 && (!b.acct || ids.has(b.acct))).reduce((s, b) => s + b.a, 0);
+    return bal - soon < 100 ? { bal, soon } : null;
   }
 
   // ---------- export ----------
@@ -1293,7 +1300,7 @@
   }
 
   const api = { dollars, niceDay, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
-    parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
+    parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, lowChequing, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, nice, niceAcct, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Budget = api;

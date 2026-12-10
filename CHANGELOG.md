@@ -30,6 +30,8 @@
 - **A bill the bank hasn't shown yet is still held back.** Fido due on the 20th that hadn't come through by the 21st dropped out of safe to spend, which went up $55, then down again when the charge came in. The car loan did the same the day after its due day. A bill up to 3 days late now stays held back, as the money calendar already had it. Late for longer, it was most likely paid under another name, and isn't held back twice.
 - **The amount a day doesn't jump while a bill is a day late.** A weekly swim class in your Fun budget a day late took every class left that month off what was set aside, so "about $5.75 a day" read $11.22 for three days. Spotify a day late did the same with its $12. A bill a few days late, and the payments after it this month, stay set aside.
 - **Your share of a house bill stays spoken for until you pay it.** On Jan 1, once Split it posted the rent Jo pays, its next due day moved to February, so your $1,100 share dropped out of safe to spend and the money calendar until you sent it. It now stays held back for a week after Split it posts it, or until a settle-up to Jo comes through. This needs Split it 2.10.1.
+- **December's recap comes even if the laptop was off on New Year's Day.** The "how last month went" notification only went on the 1st, so with the laptop off on Jan 1 December's never came. It now goes the first morning the laptop is on in the first week of the month, once.
+- **"Chequing is running low" comes once each time it runs low.** One low stretch from Dec 26 to Jan 9 sent it on Dec 26, again on the 28th, on Jan 1 and on Jan 7, because it was tied to the month and the week of the month. It now comes once until chequing is back up, and comes again the next time it runs low.
 
 ## v1.11.0 · December 8, 2026
 

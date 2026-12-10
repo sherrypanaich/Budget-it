@@ -329,3 +329,47 @@ test('your share of a house bill stays spoken for on the day Split it posts it, 
   // an older Split it that doesn't send the last posting: as before
   assert.equal(B.safeToSpend(st('2027-01-01', { due: '2027-02-01' }), '2027-01-01').amount, 3000);
 });
+
+// ---------- the laptop's own notifications (server.js, push stubbed: what would go to the phone is kept in a list) ----------
+let phone;
+function serverWithPhone() {   // one server for this file (require keeps the first); each test starts with an empty list
+  if (phone) { phone.sent.length = 0; return phone; }
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'budget-it-push-'));
+  fs.writeFileSync(path.join(dir, 'push.json'), JSON.stringify({ subs: { u1: [{ endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys: { p256dh: 'a', auth: 'b' } }] } }));
+  process.env.DATA_DIR = dir;
+  const sent = [], push = require('../push');
+  push.sendOne = async (k, sub, m) => { sent.push(m.title); return 'ok'; };
+  const S = require('../server');
+  return (phone = { S, db: S._db(), sent });
+}
+
+test('December’s recap still comes when the laptop was off on Jan 1: once, the first morning it runs that week', async () => {
+  const { S, db, sent } = serverWithPhone();
+  db.people.u1 = base({ txns: [T('2026-12-05', 'PAYROLL ACME', 2000, 'income'), T('2026-12-08', 'Loblaws', -150, 'groceries')] });
+  await S.monthlyRecap(new Date(2027, 0, 2, 8, 0));
+  assert.deepEqual(sent, [], 'not before 9 in the morning');
+  await S.monthlyRecap(new Date(2027, 0, 2, 9, 30));
+  assert.deepEqual(sent, ['December: $2,000 in, $150 out'], 'it waited for a Jan 1 that had passed');
+  await S.monthlyRecap(new Date(2027, 0, 2, 12, 0)); await S.monthlyRecap(new Date(2027, 0, 3, 10, 0));
+  assert.equal(sent.length, 1, 'once');
+  // later than the first week it is left for good; on the 1st it goes as before
+  db.people.u1.txns.push(T('2027-01-05', 'Loblaws', -80, 'groceries'), T('2027-02-05', 'Loblaws', -90, 'groceries'));
+  await S.monthlyRecap(new Date(2027, 1, 8, 10, 0)); assert.equal(sent.length, 1);
+  await S.monthlyRecap(new Date(2027, 2, 1, 9, 15)); assert.equal(sent.length, 2); assert.match(sent[1], /^February/);
+});
+
+test('"Chequing is running low" comes once a low spell, not again at the month change or each week', async () => {
+  const { S, db, sent } = serverWithPhone();
+  db.people.u1 = base({ accounts: [{ id: 'chk', name: 'Chequing', type: 'Chequing', bal: 60 }] });
+  const days = (from, n) => Array.from({ length: n }, (_, i) => B.ymd(new Date(new Date(from + 'T12:00:00').getTime() + i * 864e5)));
+  for (const d of days('2026-12-26', 15)) await S.headsUp('u1', d);   // Dec 26 to Jan 9, a bank update a day
+  assert.deepEqual(sent, ['Chequing is running low'], 'it came Dec 26, again Dec 28, Jan 1 and Jan 7');
+  // the page keeps the same heads-up for the whole spell, so dismissing it once is enough
+  assert.equal(B.alerts(db.people.u1, '2027-01-09').find(a => a.kind === 'low').key, 'low:2026-12-26');
+  // pay came in: the spell is over. Low again later is a new heads-up
+  db.people.u1.accounts[0].bal = 2000; await S.headsUp('u1', '2027-01-10');
+  assert.equal(db.people.u1.lowFrom, undefined);
+  db.people.u1.accounts[0].bal = 40; await S.headsUp('u1', '2027-01-20'); await S.headsUp('u1', '2027-01-21');
+  assert.deepEqual(sent, ['Chequing is running low', 'Chequing is running low']);
+});
