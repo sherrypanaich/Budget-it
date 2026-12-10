@@ -382,3 +382,73 @@ test('a loan with no payment saved uses its loan payment bill for the payoff pla
   assert.equal(lb.a, 232.66); assert.equal(lb.every, '2weeks'); assert.equal(lb.monthly, Math.round(232.66 * 26 / 12 * 100) / 100);
   assert.equal(B.loanBill(st, st.accounts[0], '2026-12-10'), null, 'only for a loan');
 });
+
+// ---------- notifications at the right hour, once (Dec 10, later) ----------
+test('a bank update at 3 AM sends nothing: its heads-ups wait in the database for the morning', async () => {
+  const crypto = require('crypto'), DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'budget-it-night-')), DATA = path.join(DIR, 'data'), LOG = path.join(DIR, 'push.log'), SERVER = path.join(__dirname, '..', 'server.js');
+  const AT = '2026-12-11T03:10:00-05:00', day = n => B.ymd(new Date(new Date('2026-12-11T12:00:00').getTime() - n * 864e5));
+  // the laptop's clock at 3:10 AM, and the phone a list in a file
+  const pre = path.join(DIR, 'pre.js');
+  fs.writeFileSync(pre, `const R = Date, off = ${Date.parse(AT)} - R.now();
+globalThis.Date = class extends R { constructor(...a) { if (a.length) super(...a); else super(R.now() + off); } static now() { return R.now() + off; } };
+const push = require(${JSON.stringify(path.join(__dirname, '..', 'push.js'))}); push.sendOne = async (k, s, m) => { require('fs').appendFileSync(${JSON.stringify(LOG)}, m.title + '\\n'); return 'ok'; };`);
+  const plaidFake = http.createServer((req, res) => { let b = ''; req.on('data', c => b += c); req.on('end', () => {
+    const j = JSON.parse(b || '{}'), send = x => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(x)); };
+    if (req.url === '/accounts/get') return send({ accounts: [{ account_id: 'chk', mask: '0000', type: 'depository', subtype: 'checking', name: 'Chequing', balances: { current: 900 } }] });
+    if (req.url === '/transactions/sync') return send({ added: j.cursor === 'c9' ? [{ transaction_id: 'n1', account_id: 'chk', amount: 520, name: 'Best Buy', merchant_name: 'Best Buy', date: day(0), pending: false }] : [], modified: [], removed: [], next_cursor: 'c10', has_more: false });
+    send({});
+  }); });
+  await new Promise(r => plaidFake.listen(0, '127.0.0.1', r));
+  const env = { ...process.env, TZ: 'America/Toronto', DATA_DIR: DATA, PORT: '0', HOST: '127.0.0.1', UPDATE_CHECK: 'off', PUBLIC_URL: '', BACKUP_COPY_DIR: '', BACKUP_PASSPHRASE: '', RESEND_API_KEY: '', GOOGLE_CLIENT_ID: '', SPLIT_IT_URL: '',
+    PLAID_CLIENT_ID: 'id', PLAID_SECRET: 's', PLAID_ENV: 'sandbox', PLAID_URL: 'http://127.0.0.1:' + plaidFake.address().port, PLAID_WEBHOOK_URL: '', PLAID_START_SYNC_MS: '300', BUDGET_IT_KEY: 'k', NODE_OPTIONS: `--require ${pre}` };
+  spawnSync(process.execPath, [SERVER, 'add-user', 'Robin'], { env, input: 'robin-password\n' });
+  const uid = Object.keys(JSON.parse(fs.readFileSync(path.join(DATA, 'users.json'))).users)[0];
+  const k = crypto.createHash('sha256').update('k').digest(), iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', k, iv), enc = Buffer.concat([c.update('acc'), c.final()]);
+  fs.writeFileSync(path.join(DATA, 'db.json'), JSON.stringify({ people: { [uid]: base({ accounts: [{ id: 'chk', name: 'Chequing', type: 'Chequing', bal: 900, item: 'item1', pid: 'chk' }], txns: [T(day(20), 'Loblaws', -120, 'groceries')] }) },
+    items: { item1: { uid, token: 'v1:' + Buffer.concat([iv, c.getAuthTag(), enc]).toString('base64'), cursor: 'c9', inst: 'Maple Bank', at: 1, syncedAt: Date.parse(AT) - 2 * 864e5, every: 24, hook: '' } } }));
+  fs.writeFileSync(path.join(DATA, 'push.json'), JSON.stringify({ subs: { [uid]: [{ endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys: { p256dh: 'a', auth: 'b' } }] } }));
+  const proc = spawn(process.execPath, [SERVER], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    let st = null;
+    for (let i = 0; i < 60 && !st?.heldNews; i++) { await new Promise(r => setTimeout(r, 100)); try { st = JSON.parse(fs.readFileSync(path.join(DATA, 'db.json'), 'utf8')).people[uid]; } catch {} }
+    assert.ok(st.txns.some(t => t.m === 'Best Buy'), 'the update came in');
+    assert.deepEqual(st.heldNews, { before: [] }, 'kept for the morning');
+    assert.equal(fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8') : '', '', '"$520.00 at Best Buy" went to the phone at 3:10 AM');
+  } finally { const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone; plaidFake.close(); fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test('what waited for the morning goes after 8, once; more than 3 at once is one notification', async () => {
+  const { S, db, sent } = serverWithPhone();
+  const days = n => B.ymd(new Date(Date.now() - n * 864e5));
+  db.people.u1 = base({ budgets: { groceries: 300 }, txns: [T(days(40), 'Netflix', -16.49, 'subs'), T(days(70), 'Netflix', -16.49, 'subs'), T(days(1), 'Netflix', -18.99, 'subs'),
+    T(days(0), 'Best Buy', -520, 'shopping'), T(days(1), 'Ikea', -450, 'shopping'), T(days(0), 'Spotify', -12.99, 'subs'), T(days(0), 'Loblaws', -260, 'groceries')], heldNews: { before: [{ cat: 'groceries', state: 'ok' }] } });
+  await S.morningNews(new Date(2026, 11, 11, 3, 10));
+  assert.deepEqual(sent, [], 'still the night');
+  await S.morningNews(new Date(2026, 11, 11, 8, 20));
+  assert.deepEqual(sent, ['Groceries is at 87%', '4 things to look at in Budget it']);
+  assert.equal(db.people.u1.heldNews, undefined);
+  await S.morningNews(new Date(2026, 11, 11, 8, 35)); await S.headsUp('u1');
+  assert.equal(sent.length, 2, 'once');
+  // 3 or fewer stay one notification each, as before
+  db.people.u1.txns.push(T(days(0), 'The Brick', -900, 'shopping')); await S.headsUp('u1');
+  assert.deepEqual(sent.slice(2), ['$900.00 at The Brick']);
+});
+
+test('no evening "due tomorrow" for a bill she pays in Split it when Split it’s own reminders reach her', async () => {
+  const { S, db, sent } = serverWithPhone();
+  const HM = require('../housemates')(B);
+  const data = remindsYou => ({ currency: 'CAD', remindsYou, bills: [{ title: 'Internet', group: 'House', every: 'month', due: '2026-12-16', paused: false, variable: false, amountCents: 9000, yourShareCents: 4500, paidBy: 'Robin', paidByYou: true },
+    { title: 'Rent', group: 'House', every: 'month', due: '2027-01-01', paused: false, variable: false, amountCents: 330000, yourShareCents: 110000, paidBy: 'Jo', paidByYou: false }] });
+  assert.deepEqual(HM.remindedThere(data(true), 'CAD'), [{ title: 'Internet', due: '2026-12-16' }]);
+  assert.deepEqual(HM.remindedThere(data(false), 'CAD'), [], 'Split it’s reminders don’t reach her phone');
+  const st = (reminded, day = '2026-12-15') => base({ myBills: [{ id: 'net', n: 'Internet', a: 90, d: 16, c: 'home', since: '2026-10-01' }, { id: 'gym', n: 'Gym', a: 30, d: 16, c: 'fitness', since: '2026-10-01' }],
+    splitBills: { day, list: [], ...(reminded.length ? { reminded } : {}) } });
+  db.people.u1 = st(HM.remindedThere(data(true), 'CAD'));
+  await S.billReminders(new Date(2026, 11, 15, 18, 5));
+  assert.deepEqual(sent, ['Gym is due tomorrow'], 'Internet came from Budget it at 6 PM after Split it’s at 9 AM');
+  // Split it not heard from today, or its reminders off: Budget it reminds as before
+  for (const s of [st(HM.remindedThere(data(true), 'CAD'), '2026-12-13'), st(HM.remindedThere(data(false), 'CAD'))]) {
+    sent.length = 0; db.people.u1 = s; await S.billReminders(new Date(2026, 11, 15, 18, 5));
+    assert.deepEqual(sent, ['2 bills due tomorrow']);
+  }
+});

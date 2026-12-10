@@ -483,7 +483,10 @@ async function syncOnce(itemId, opts = {}) {
     if (added || drop.size) B.matchRefunds(s);   // money coming back that just arrived
     saveDb();
     // The update itself worked: a notification that can't be sent is no reason to show the bank as broken
-    try { await nudge(it.uid, before); await headsUp(it.uid); } catch (e) { console.error(`Notifications after a bank update (${it.inst}):`, e.message); }
+    // In the night (banks post overnight) what it found waits for the morning (morningNews): "$520 at Best Buy" and
+    // "Groceries is at 80%" used to buzz the phone at 3 AM. An update she asked for herself tells her as before.
+    if (nightNow() && !opts.manual) { if (!s.heldNews) { s.heldNews = { before: before.map(b => ({ cat: b.cat, state: b.state })) }; saveDb(); } }
+    else try { await nudge(it.uid, before); await headsUp(it.uid); } catch (e) { console.error(`Notifications after a bank update (${it.inst}):`, e.message); }
     return { added };
   } catch (e) {
     it.error = plaid.needsLogin(e.code) ? 'login' : e.message;
@@ -748,7 +751,7 @@ async function checkSplitLinks(uid, force) {
   } catch (e) { if (force) throw e; }
   try {
     const { result } = await splitItCall(uid, 'list_bills', {});
-    const list = HM.houseBillsFrom(result?.structuredContent, home, t), s = stateOf(uid), next = { day: t, list };
+    const list = HM.houseBillsFrom(result?.structuredContent, home, t), s = stateOf(uid), mine = HM.remindedThere(result?.structuredContent, home), next = { day: t, list, ...(mine.length ? { reminded: mine } : {}) };
     if (JSON.stringify(s.splitBills) !== JSON.stringify(next)) { s.splitBills = next; saveDb(); changed(householdOf(uid)); }
   } catch (e) { if (force) throw e; }
   return now;
@@ -847,7 +850,22 @@ async function headsUp(uid, t = today()) {
   const sent = new Set(s.alerted || []), fresh = B.alerts(s, t).filter(a => !sent.has(a.key));
   if (!fresh.length) return;
   s.alerted = [...sent, ...fresh.map(a => a.key)].slice(-300); saveDb();
+  // More than 3 at once (the laptop was off for a few days, or a night's worth in the morning) is one notification
+  // that lists them, not a row of buzzes. Each is still on the page to look at.
+  if (fresh.length > 3) return notify(uid, { title: `${fresh.length} things to look at in Budget it`, body: fresh.map(a => a.title).join(', '), tag: 'alert-many', url: fresh.some(a => a.id) ? '/?do=review' : '/' });
   for (const a of fresh) await notify(uid, { title: a.title, body: a.body, tag: 'alert-' + a.kind, url: a.id ? '/?do=review' : '/' });
+}
+// Midnight to 8 in the morning: a bank update's heads-ups and budget nudges wait (s.heldNews, kept in the database so
+// a restart doesn't lose them) and go out the first look after 8.
+const MORNING = 8;
+const nightNow = (now = new Date()) => now.getHours() < MORNING;
+async function morningNews(now = new Date()) {
+  if (nightNow(now)) return;
+  for (const [uid, s] of Object.entries(db.people)) {
+    const h = s.heldNews; if (!h) continue;
+    delete s.heldNews; saveDb();
+    try { await nudge(uid, Array.isArray(h.before) ? h.before : []); await headsUp(uid); } catch (e) { console.error('Morning heads-ups:', e.message); }
+  }
 }
 // Sunday evening: how the week went.
 async function weeklyCheckIn() {
@@ -867,15 +885,18 @@ async function weeklyCheckIn() {
 }
 // Bill reminders, in the evening: the evening before a bill is due, and earlier too if the person picked
 // 2, 3 or 7 days ahead (Plans, under the bills). Dates count from today's date, not 24-hour steps, so clock changes don't skip a day.
-async function billReminders() {
-  const t = today(), h = new Date().getHours();
+async function billReminders(now = new Date()) {
+  const t = B.ymd(now), h = now.getHours();
   if (h < 18) return;
   const when = (b, n) => n === 1 ? 'tomorrow' : n < 7 ? new Date(b.due + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' }) : 'in a week';
   for (const [uid, s] of Object.entries(db.people)) {
     if (!pushes.subs[uid]?.length || s.remindedOn === t) continue;
     s.remindedOn = t; saveDb();
     try {   // one budget that can't be worked out never keeps the others from their reminders
-      const due = B.billNudges(s, t);
+      // A bill she pays in Split it, which Split it already reminds her of the morning before and on the day (its list
+      // as of today says so), has no evening "due tomorrow" from here too: she had the same Internet bill twice in one day.
+      const there = s.splitBills && s.splitBills.day === t && Array.isArray(s.splitBills.reminded) ? s.splitBills.reminded : [];
+      const due = B.billNudges(s, t).filter(x => !(x.days === 1 && there.some(r => r.due === (x.b.next || x.b.due) && B.nameLike(r.title, x.b.n))));
       const one = due[0], same = due.every(x => x.days === one.days);
       if (due.length) await notify(uid, { title: due.length === 1 ? `${one.b.n} is due ${when(one.b, one.days)}` : same ? `${due.length} bills due ${when(one.b, one.days)}` : `${due.length} bills coming up`,
         body: due.map(x => `${x.b.n} ${B.dollars(x.b.a)}${same ? '' : ' ' + when(x.b, x.days)}`).join(', '), tag: 'bills' });
@@ -2161,6 +2182,7 @@ if (require.main === module) {
     setInterval(() => { for (const uid of Object.keys(db.splitit || {})) checkSplitLinks(uid, false).catch(e => console.error('Split it check:', e.message)); }, 10 * 60e3);
     setInterval(() => billReminders().catch(e => console.error('Bill reminders:', e.message)), 15 * 60e3);
     setInterval(() => weeklyCheckIn().catch(e => console.error('Weekly check-in:', e.message)), 15 * 60e3);
+    setInterval(() => morningNews().catch(e => console.error('Morning heads-ups:', e.message)), 15 * 60e3);
     setInterval(() => monthlyRecap().catch(e => console.error('Monthly recap:', e.message)), 15 * 60e3);
     setInterval(() => dailyRates().catch(e => console.error('Daily rates:', e.message)), 15 * 60e3);
     setTimeout(() => dailyRates().catch(e => console.error('Daily rates:', e.message)), 60e3).unref?.();
@@ -2177,4 +2199,4 @@ if (require.main === module) {
       .listen(PORT, HOST, () => { console.log(`Budget it ${VERSION} running at http://${HOST}:${PORT}, time zone ${TIME_ZONE}`); if (/^(UTC|Etc\/(UTC|GMT)|GMT)$/.test(TIME_ZONE)) console.log('The time zone is UTC, so reminders come at the wrong hour. Set TZ (for example TZ=America/Toronto) and restart.'); });
   }
 }
-module.exports = { monthlyRecap, headsUp, OPS, applyOp, viewFor, syncAll, connectItem, removeItem, _db: () => db, zipWrite, zipRead, lock, unlock, isLocked, newerThan, myShareFrom, splitGroupsFrom, handle, restoreBackup, latestRelease, receiptsBackup };
+module.exports = { monthlyRecap, headsUp, morningNews, billReminders, OPS, applyOp, viewFor, syncAll, connectItem, removeItem, _db: () => db, zipWrite, zipRead, lock, unlock, isLocked, newerThan, myShareFrom, splitGroupsFrom, handle, restoreBackup, latestRelease, receiptsBackup };

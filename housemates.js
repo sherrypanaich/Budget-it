@@ -93,5 +93,14 @@ module.exports = B => {
     return out;
   }
 
-  return { CAT, DAYS, LOOK_BACK, matches, houseBillsFrom };
+  // The bills the person pays themselves in Split it, when Split it's own bill reminders reach their phone (remindsYou):
+  // [{ title, due }]. Split it says "due tomorrow" the morning before and "due today" on the day, so Budget it's evening
+  // "due tomorrow" for the same bill is left out (server.js billReminders).
+  function remindedThere(data, home) {
+    if (!data || data.remindsYou !== true || !Array.isArray(data.bills) || (data.currency && data.currency !== home)) return [];
+    return data.bills.slice(0, 60).filter(b => b && b.paidByYou && !b.paused && /^\d{4}-\d\d-\d\d$/.test(b.due || ''))
+      .map(b => ({ title: String(b.title || 'Bill').slice(0, 60), due: b.due }));
+  }
+
+  return { CAT, DAYS, LOOK_BACK, matches, houseBillsFrom, remindedThere };
 };
