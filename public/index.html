@@ -836,7 +836,7 @@ function payRow(b, thisMonth, tags = true) {
   const when = b.paid ? 'Paid ' + wdName(b.due) : b.late ? 'Late? Was due ' + wdName(b.due) : near || (b.days > 0 && b.days <= 31 ? `${wdName(b.due)} · in ${b.days} days` : wdName(b.due));
   const nth = b.of > 1 && (thisMonth || B.ymOf(b.due) === CUR) ? ` · ${b.nth} of ${b.of}` : '';
   const how = b.card ? (b.stmtLeft ? 'Card · left on the statement' : b.paid ? 'Card · statement' : 'Card · about this, until the statement closes')
-    : [({ year: 'Once a year', '2weeks': 'Every 2 weeks' + nth, week: 'Every week' + nth })[b.every], tags && b.early ? 'New' : null].filter(Boolean).join(' · ');
+    : [({ year: 'Once a year', '2weeks': 'Every 2 weeks' + nth, week: 'Every week' + nth })[b.every], tags && b.by ? 'Added by ' + esc(b.by) : tags && b.early ? 'New' : null].filter(Boolean).join(' · ');
   return `<button class="row bill" type="button" ${b.card ? `data-acct="${esc(b.card)}"` : `data-bill="${esc(b.key)}"`}>${dateTile(b.due, b.paid ? 'paid' : b.late ? 'late' : '')}<span class="rt"><b>${esc(billName(b.n))}</b><small${b.late && !b.paid ? ' class="late"' : ''}>${when}</small>${how ? `<small>${how}</small>` : ''}</span><span class="amt">${b.varies ? '<small class="abt">about</small>' : ''}${money(b.a)}</span></button>`;
 }
 // How often a bank updates by itself: one small picker under each bank, and a line with how many times Budget it asked Plaid.
