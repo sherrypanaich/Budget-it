@@ -302,10 +302,12 @@
         if (g.acct) bad('This goal follows an account’s balance, so it updates by itself.');
         if (g.debt) bad('This goal follows what you owe, so it updates by itself.');
         const v = num(a.amount); if (!v) bad('Enter an amount.');
-        const was = g.saved < g.target;
+        const was = g.saved < g.target, from = g.saved;
         g.saved = B.round2(Math.max(0, g.saved + v));
         if (was && g.saved >= g.target) g.doneAt = Date.now();
-        return `${v > 0 ? 'Added' : 'Took out'} ${B.dollars(Math.abs(v))} ${v > 0 ? 'to' : 'from'} ${g.n}`;
+        // what really came out: taking $500 from a goal with $150 in it takes the $150 (it said "Took out $500")
+        const moved = B.round2(Math.abs(g.saved - from));
+        return `${v > 0 ? 'Added' : 'Took out'} ${B.dollars(moved)} ${v > 0 ? 'to' : 'from'} ${g.n}${v < 0 && moved < -v ? ', all that was in it' : ''}`;
       },
       // Several budgets at once (an assistant's plan): one change, so one Undo puts them all back
       'budget.setMany'(s, a) {

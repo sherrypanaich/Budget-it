@@ -437,6 +437,10 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   const pickGoal = (s, v) => { const q = String(v || '').toLowerCase().trim();
     const g = q ? s.goals.find(x => x.n.toLowerCase() === q) || s.goals.find(x => x.n.toLowerCase().includes(q)) : null;
     if (!g) throw new Error('No goal called that. Goals: ' + (s.goals.map(x => said(x.n)).join(', ') || 'none yet')); return g; };
+  // A card or loan by what the person calls it: its name, then part of its name or bank. "Amex" is American Express
+  // (Budget it names that card "American Express card", so "pay off my Amex" found nothing). "My" is left off.
+  const findAcct = (list, v) => { const q = norm(v).replace(/^(my|the) /, '').replace(/\bamex\b/g, 'american express'); if (!q) return undefined;
+    return list.find(x => norm(x.name) === q) || list.find(x => norm(x.name).includes(q) || norm(x.inst || '').includes(q)); };
   const tools = [
     { name: 'get_balances', title: 'Balances and net worth', annotations: { readOnlyHint: true },
       description: 'Shows each of the person’s own accounts in Budget it (from their banks through Plaid, imported or added by hand) with its balance, and their net worth. Accounts someone else shares with them are left out. Credit cards show what is owed. Investment accounts list their holdings with value and gain. Says the home currency.',
@@ -461,7 +465,12 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         // budget and its total count them. (It used to list only charges filed under the main category itself.)
         const group = c ? B.groupOf(c) : null, inCat = id => group.includes(id);
         const tag = q.startsWith('#') ? q.slice(1) : null;
-        let list = s.txns.filter(x => (ym ? B.ymOf(x.date) === ym : tag || x.date >= since) && (!c || inCat(x.c)) && (!q || (tag ? (x.tags || []).includes(tag) : x.m.toLowerCase().includes(q) || (x.note || '').toLowerCase().includes(q) || (/^\$?\d+(\.\d+)?$/.test(q) && Math.abs(x.a).toFixed(2).includes(q.replace('$', ''))))));
+        // An amount is that amount: "90" is $90.00 to $90.99 and "64.20" is $64.20. ("90" used to find every $1,636.90
+        // paycheque, and "12" anything with 12 in it.) A charge where only your share counts is found by its whole too.
+        const amt = /^\$?\d[\d,]*(\.\d{1,2})?$/.test(q) ? q.replace(/[$,]/g, '') : null;
+        const whole = new Map(); for (const x of s.txns) if (x.splitOf && x.owed) whole.set(x.splitOf, (whole.get(x.splitOf) || 0) + x.a);
+        const isAmt = x => [x.a, x.a + (whole.get(x.id) || 0)].some(v => amt.includes('.') ? Math.abs(v).toFixed(2) === (+amt).toFixed(2) : Math.floor(Math.abs(v) + 0.001) === +amt);
+        let list = s.txns.filter(x => (ym ? B.ymOf(x.date) === ym : tag || x.date >= since) && (!c || inCat(x.c)) && (!q || (tag ? (x.tags || []).includes(tag) : x.m.toLowerCase().includes(q) || (x.note || '').toLowerCase().includes(q) || (amt !== null && isAmt(x)))));
         list.sort((x, y) => y.date.localeCompare(x.date));
         const n = list.length; list = list.slice(0, Math.min(200, Math.max(1, Math.round(+a.limit) || 40)));
         if (!n) return `No transactions match${ym ? ' in ' + ym : tag ? '' : ' in the last 60 days'}.${!ym && !tag ? ' Give a month to look further back.' : ''}`;
@@ -529,9 +538,11 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const g = q ? s.goals.find(x => x.n.toLowerCase() === q) || s.goals.find(x => x.n.toLowerCase().includes(q)) : null;
         if (!g) throw new Error('No goal called that. Goals: ' + (s.goals.map(x => said(x.n)).join(', ') || 'none yet'));
         const v = amountArg(a.amount); if (!v) throw new Error('amount can’t be 0.');
-        h.applyOp(uid, 'goal.fund', { id: g.id, amount: v });
-        const st = h.stateOf(uid), now = st.goals.find(x => x.id === g.id) || g;
-        return `${v > 0 ? 'Added' : 'Took out'} ${money(Math.abs(v), st)} ${v > 0 ? 'to' : 'from'} ${said(now.n)} (${money(now.saved, st)} of ${money(now.target, st)} saved).`;
+        if (v < 0 && !g.acct && !g.debt && !(g.saved > 0)) throw new Error(`Nothing is saved in ${said(g.n)} to take out.`);
+        const from = g.saved; h.applyOp(uid, 'goal.fund', { id: g.id, amount: v });
+        const st = h.stateOf(uid), now = st.goals.find(x => x.id === g.id) || g, moved = B.round2(Math.abs(now.saved - from));
+        // what really moved: a goal can't go below $0, so taking out $500 with $150 in it takes the $150
+        return `${v > 0 ? 'Added' : 'Took out'} ${money(moved, st)} ${v > 0 ? 'to' : 'from'} ${said(now.n)}${v < 0 && moved < -v ? ', all that was in it' : ''} (${money(now.saved, st)} of ${money(now.target, st)} saved).`;
       } },
     { name: 'month_end_outlook', title: 'How the month ends', annotations: { readOnlyHint: true },
       description: 'Where chequing is expected to end this month: money now, pay still coming, bills and card payments, usual everyday spending, the lowest point, and what is free to move after keeping a $200 cushion (bills that come after the month ends and before the next pay are counted). Also every loan (rate, what is owed, the monthly payment set) and every open goal with what it needs a month. Use it to decide how much the user can move to savings or debt, then set_savings_move.',
@@ -596,10 +607,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         // early January, asked without a year: say that last year is there (the answer used to be a dead end)
         if (!r.count) return `No spending in ${y} in Budget it yet.` + (!x && B.yearReview(s, String(+y - 1), t).count ? ` For last year, ask for ${+y - 1}.` : '');
         return [`${y}${y === t.slice(0, 4) ? ' so far' : ''}: earned ${$(r.earned)}, spent ${$(r.spent)}, kept ${$(r.kept)}${r.rate !== null ? ` (${r.rate}% of income)` : ''}.`,
-          'By category: ' + r.cats.map(c => `${c.name} ${$(c.spent)}`).join(', ') + '.',
+          // main categories with the smaller ones inside, as spending_report and spending_summary give them: "Transport"
+          // used to leave out Gas, listed on its own, so it read $307 less than the report for the same year
+          'By category: ' + (() => { const m = new Map(); for (const c of r.cats) { const k = B.topOf(c.cat), x = m.get(k) || { name: B.catName(k), spent: 0, kids: [] }; x.spent = B.round2(x.spent + c.spent); if (c.cat !== k) x.kids.push(c); m.set(k, x); }
+            return [...m.values()].sort((x, y) => y.spent - x.spent).map(x => `${x.name} ${$(x.spent)}${x.kids.length ? ' (' + x.kids.map(k => `${k.name} ${$(k.spent)}`).join(', ') + ')' : ''}`).join(', '); })() + '.',
           r.places.length ? 'Top places: ' + r.places.map(p => `${said(p.name)} ${$(p.total)} (${p.count}x)`).join(', ') + '.' : '',
           r.big ? `Biggest month: ${r.big.ym} at ${$(r.big.spent)}${r.small ? `; lightest: ${r.small.ym} at ${$(r.small.spent)}` : ''}.` : '',
-          r.subs ? `${r.subs} subscriptions cost about ${$(r.subsYear)} a year.` : ''].filter(Boolean).join('\n');
+          r.subs ? `${r.subs === 1 ? '1 subscription costs' : r.subs + ' subscriptions cost'} about ${$(r.subsYear)} a year.` : ''].filter(Boolean).join('\n');
       } },
     { name: 'payoff_plan', title: 'Pay off a card or loan', annotations: { readOnlyHint: true },
       description: 'How long a credit card or loan takes to pay off and the interest it costs, for a monthly payment, or the payment needed to clear it in a number of months. Uses the rate saved on the account unless one is given.',
@@ -607,7 +621,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid, a) {
         const s = h.stateOf(uid), debts = s.accounts.filter(x => !x.other && x.bal < 0).sort((x, y) => B.inHome(s, x) - B.inHome(s, y));
         if (!debts.length) return 'Nothing owing on any card or loan in Budget it.';
-        const acc = a.account ? debts.find(x => x.name.toLowerCase().includes(String(a.account).toLowerCase().trim())) : debts[0];
+        const acc = a.account ? findAcct(debts, a.account) : debts[0];
         if (!acc) return 'No card or loan with that name. Owing: ' + debts.map(x => said(x.name)).join(', ') + '.';
         const $ = n => cur$(n, acc.cur), name = said(acc.name);   // in the card's own currency
         const opt = (v, k) => v === undefined || v === null || v === '' ? undefined : amountArg(v, k);
@@ -667,7 +681,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
           const by = monthArg(a.by, undefined, 'by', true), now = B.ymOf(h.today()), q = norm(a.pay_off);
           if (by && by < now) throw new Error(`by has to be this month (${now}) or later.`);
           const ds = h.stateOf(uid).accounts.filter(x => !x.other && (x.type === 'Loan' || x.type === 'Credit card'));
-          const d = ds.find(x => norm(x.name) === q) || ds.find(x => norm(x.name).includes(q) || norm(x.inst || '').includes(q));
+          const d = findAcct(ds, q);
           if (!d) throw new Error('No loan or card called that. Loans and cards: ' + (ds.map(x => said(x.name)).join(', ') || 'none'));
           h.applyOp(uid, 'goal.add', { debt: d.id, n: String(a.name ?? '').trim(), by }); const s = h.stateOf(uid), g = s.goals[s.goals.length - 1];
           return `Goal created: ${said(g.n)}, ${money(g.target, s)} owed now. Paying about ${money(B.goalMonthly(g, h.today(), s), s)} a month clears it by ${g.by}.`;
@@ -1006,7 +1020,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), ym = B.ymOf(t), d = B.dayOf(t), dim = B.daysIn(ym);
         const prior = []; let m = ym; for (let i = 0; i < 6; i++) { m = B.prevYm(m); if (s.txns.some(x => B.ymOf(x.date) === m)) prior.push(m); }
-        const soFar = mm => B.round2(-s.txns.filter(x => !x.other && !x.hidden && B.ymOf(x.date) === mm && +x.date.slice(8) <= d && x.a < 0 && B.everyday(x.c)).reduce((y, x) => y + x.a, 0));
+        // money back (a return at Winners) comes off, as it does in the budgets: it used to count the top and not the return
+        const soFar = mm => Math.max(0, B.round2(-s.txns.filter(x => !x.other && !x.hidden && B.ymOf(x.date) === mm && +x.date.slice(8) <= d && B.everyday(x.c)).reduce((y, x) => y + x.a, 0)));
         const now = soFar(ym), usual = prior.length ? B.round2(prior.reduce((x, mm) => x + soFar(mm), 0) / prior.length) : null;
         const pace = B.budgetStatus(s, ym, t).filter(b => !B.isHome(b.cat)).map(b => ({ ...b, end: B.round2(b.spent / d * dim) })).filter(b => b.end > b.limit).sort((x, y) => (y.end - y.limit) - (x.end - x.limit));
         const safe = B.safeToSpend(s, t);
@@ -1062,7 +1077,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       description: 'Saves the day of the month a credit card’s statement closes and the day its payment is due (from the statement). The statement day alone is enough: the payment is then taken as due 21 days later. Safe to spend then takes off only what is due before payday, and the person gets a reminder before the due date. Confirm with the user first.',
       inputSchema: { type: 'object', properties: { card: { type: 'string', description: 'The card’s name' }, close_day: { type: 'number', description: '1 to 31, the statement day' }, due_day: { type: 'number', description: '1 to 31. Optional with close_day: then due 21 days after the statement.' } }, required: ['card'] },
       run(uid, a) { const s = h.stateOf(uid), q = norm(a.card), cards = s.accounts.filter(x => !x.other && x.type === 'Credit card');
-        const c = cards.find(x => norm(x.name) === q) || cards.find(x => norm(x.name).includes(q) || norm(x.inst).includes(q));
+        const c = findAcct(cards, q);
         if (!c) throw new Error('No credit card called that. Cards: ' + (cards.map(x => said(x.name)).join(', ') || 'none'));
         if (a.close_day == null && a.due_day == null) throw new Error('Give close_day (the statement day), due_day, or both.');
         return h.applyOp(uid, 'card.dates', { id: c.id, closeDay: a.close_day ?? null, dueDay: a.due_day ?? null }).msg; } },
@@ -1098,7 +1113,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         if (from > to) throw new Error('from has to be before to.');
         const r = B.report(s, from, to);
         const text = `${from} to ${to}: ${$(r.earned)} in, ${$(r.spent)} out, ${r.kept >= 0 ? 'kept ' + $(r.kept) : $(-r.kept) + ' more out than in'}.\nNeeds ${$(r.nww.needs)}, wants ${$(r.nww.wants)}, kept ${$(r.nww.savings)}${r.nww.pct.needs !== null ? ` (${r.nww.pct.needs}% / ${r.nww.pct.wants}% / ${r.nww.pct.savings}% of what came in)` : ''}.\n\nBy category:\n` +
-          r.byCat.map(c => `- ${said(c.name)} ${$(c.spent)}${c.kids.length ? ' (' + c.kids.map(k => `${said(k.name)} ${$(k.spent)}`).join(', ') + ')' : ''}`).join('\n') + '\n\nTop places:\n' + r.places.slice(0, 10).map(x => `- ${said(x.name)} ${$(x.total)} (${x.count}×)`).join('\n');
+          r.byCat.map(c => `- ${said(c.name)} ${$(c.spent)}${c.kids.length ? ' (' + c.kids.map(k => `${said(k.name)} ${$(k.spent)}`).join(', ') + ')' : ''}`).join('\n') +
+          // money back on things bought before these dates comes off the total, so the lines still add up to it
+          r.back.map(c => `\n- Money back on ${said(c.name)} bought before ${from}: -${$(c.amount)}`).join('') + '\n\nTop places:\n' + r.places.slice(0, 10).map(x => `- ${said(x.name)} ${$(x.total)} (${x.count}×)`).join('\n');
         return { text, data: { currency: B.homeCur(s), ...r, places: r.places.slice(0, 30) } };
       } },
     { name: 'undo_last_change', title: 'Undo the last change', annotations: { destructiveHint: true },

@@ -232,3 +232,45 @@ test('a bill can be marked paid by hand before the bank shows it, and the charge
   assert.equal(B.upcoming(st2, '2026-12-19')[0].due, '2026-12-21');
   assert.throws(() => O['bill.paid'](st2, { id: lid, day: '2026-02-30' }), /Pick a day/);
 });
+
+// ---------- an assistant's answers about money back, amounts, the year, goals and the Amex ----------
+test('money back comes off the top places and the report’s total, also for a top bought the month before', () => {
+  const st = base({ txns: [T('2026-12-05', 'WINNERS', -59.99, 'clothes'), T('2026-12-08', 'WINNERS', 59.99, 'clothes'), T('2026-12-02', 'LOBLAWS', -91.3, 'groceries')] });
+  // the top went back: Winners isn't where most money went (it read "Winners $59.99", with Shopping at $0)
+  assert.deepEqual(B.topMerchants(st, '2026-12', 5).map(x => x.name), ['Loblaws']);
+  assert.deepEqual(B.report(st, '2026-12-01', '2026-12-31').places.map(x => x.name), ['Loblaws']);
+  // bought in November, back in December: December's report says what December's money out says
+  st.txns[0].date = '2026-11-28';
+  const r = B.report(st, '2026-12-01', '2026-12-31');
+  assert.equal(r.spent, B.moneyOut(st, '2026-12')); assert.equal(r.spent, 31.31, 'it read $91.30');
+  assert.deepEqual(r.back.map(x => [x.name, x.amount]), [['Shopping', 59.99]]);
+  assert.equal(B.round2(r.byCat.reduce((s, c) => s + c.spent, 0) - r.back.reduce((s, c) => s + c.amount, 0)), r.spent);
+  assert.deepEqual([r.nww.needs, r.nww.wants], [31.31, 0]);
+});
+
+test('an assistant’s answers: a return in the check-in, an amount search, the year by main category, a goal emptied, the Amex', async () => {
+  const text = async (name, args) => { const r = await live.tool(name, args); assert.ok(!r.isError, name + ': ' + r.content[0].text); return r; };
+  // a top bought and taken back this month leaves everyday spending so far as it was (it counted the top, not the return)
+  const before = (await text('spending_checkin')).structuredContent.spentSoFar;
+  const imp = await live.call('POST', '/api/op', { op: 'csv.import', args: { text: 'Date,Description,Amount\n2026-12-20,ZARA TOP,-59.99\n2026-12-22,ZARA TOP,59.99\n2026-12-21,GIFT SHOP,-190.00\n', name: 'Old card' } });
+  assert.equal(imp.status, 200, JSON.stringify(imp.data));
+  for (const x of imp.data.state.txns.filter(t => /ZARA TOP|GIFT SHOP/.test(t.m))) await live.call('POST', '/api/op', { op: 'txn.update', args: { id: x.id, c: 'clothes' } });
+  assert.equal((await text('spending_checkin')).structuredContent.spentSoFar, B.round2(before + 190));
+  // "90" is $90 something, not $190.00 or a $1,636.90 paycheque
+  const amounts = s => [...s.matchAll(/\| -?\$([\d,]+\.\d\d) \|/g)].map(m => +m[1].replace(/,/g, ''));
+  const ninety = (await text('list_transactions', { search: '90', month: '2026-12' })).content[0].text;
+  assert.ok(amounts(ninety).every(v => Math.floor(v) === 90), ninety);
+  assert.deepEqual(amounts((await text('list_transactions', { search: '$190', month: '2026-12' })).content[0].text), [190]);
+  // the year's categories are main ones with the smaller ones inside, the same as the report for the year
+  const yr = (await text('year_review', { year: '2026' })).content[0].text, rep = (await text('spending_report', { from: '2026-01-01' })).structuredContent;
+  for (const c of rep.byCat) assert.ok(yr.includes(`${c.name} $${c.spent.toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`), `${c.name} ${c.spent}: ${yr}`);
+  // taking $500 from a goal with $150 in it took $150, but said $500
+  await text('create_goal', { name: 'Concert', target: 400, by: 'March' });
+  await text('add_to_goal', { goal: 'Concert', amount: 150 });
+  assert.match((await text('add_to_goal', { goal: 'Concert', amount: -500 })).content[0].text, /^Took out 150\.00 CAD from "Concert", all that was in it \(0\.00 CAD of 400\.00 CAD saved\)/);
+  assert.match((await live.tool('add_to_goal', { goal: 'Concert', amount: -20 })).content[0].text, /Nothing is saved in "Concert"/);
+  // "Amex" finds a card called American Express
+  await live.call('POST', '/api/op', { op: 'account.add', args: { name: 'American Express card', type: 'Credit card', bal: 820.55 } });
+  assert.match((await text('payoff_plan', { account: 'Amex', apr: 21.99, payment: 200 })).content[0].text, /^"American Express card": paying \$200\.00 a month clears \$820\.55 in 5 months/);
+  assert.match((await text('set_card_dates', { card: 'my amex', close_day: 3 })).content[0].text, /American Express/);
+});

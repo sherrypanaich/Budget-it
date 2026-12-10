@@ -915,14 +915,16 @@
   }
 
   // Top places money went this month, leaving out home & bills and transfers.
+  // Money back at a place comes off it: a $59.99 Winners top that went back read "Winners $59.99" among the places
+  // most money went, though Shopping showed $0. A place that only gave money back isn't listed.
   function topMerchants(st, ym, n = 3) {
     const m = new Map();
     for (const t of mine(st)) {
-      if (ymOf(t.date) !== ym || t.a >= 0 || !everyday(t.c)) continue;
+      if (ymOf(t.date) !== ym || !t.a || !everyday(t.c)) continue;
       const k = showName(t.m), x = m.get(k) || { name: k, total: 0, count: 0, cat: t.c };
-      x.total = round2(x.total - t.a); x.count++; m.set(k, x);
+      x.total = round2(x.total - t.a); if (t.a < 0) x.count++; m.set(k, x);
     }
-    return [...m.values()].sort((a, b) => b.total - a.total).slice(0, n);
+    return [...m.values()].filter(x => x.count && x.total > 0.005).sort((a, b) => b.total - a.total).slice(0, n);
   }
 
   // ---------- net worth over time ----------
@@ -1241,16 +1243,21 @@
     for (const t of out.concat(back)) {
       const top = topOf(t.c), x = cats.get(top) || { cat: top, name: catName(top), spent: 0, kids: new Map() };
       x.spent -= t.a; if (t.c !== top) x.kids.set(t.c, (x.kids.get(t.c) || 0) - t.a); cats.set(top, x);
-      if (t.a < 0) { const k = showName(t.m), y = places.get(k) || { name: k, total: 0, count: 0, cat: t.c }; y.total -= t.a; y.count++; places.set(k, y); }
+      // money back at a place comes off that place too (a top that went back isn't one of the top places)
+      const k = showName(t.m), y = places.get(k) || { name: k, total: 0, count: 0, cat: t.c }; y.total -= t.a; if (t.a < 0) y.count++; places.set(k, y);
     }
-    const byCat = [...cats.values()].map(x => ({ cat: x.cat, name: x.name, spent: round2(x.spent), need: needOf(x.cat), kids: [...x.kids].map(([c, v]) => ({ cat: c, name: catName(c), spent: round2(v) })).sort((a, b) => b.spent - a.spent) }))
-      .filter(x => x.spent > 0.005).sort((a, b) => b.spent - a.spent);
-    const spentAll = round2(byCat.reduce((s, x) => s + x.spent, 0)), needs = round2(byCat.filter(x => x.need).reduce((s, x) => s + x.spent, 0));
+    const all = [...cats.values()].map(x => ({ cat: x.cat, name: x.name, spent: round2(x.spent), need: needOf(x.cat), kids: [...x.kids].map(([c, v]) => ({ cat: c, name: catName(c), spent: round2(v) })).sort((a, b) => b.spent - a.spent) }));
+    const byCat = all.filter(x => x.spent > 0.005).sort((a, b) => b.spent - a.spent);
+    // Money back in these dates on something bought before them (a November top returned in December) still comes off
+    // what went out, as it does in the month's money out. It used to drop out, so December read $59.99 more here than
+    // in spending_summary. It is listed as back, so the categories still add up to the total.
+    const before = all.filter(x => x.spent < -0.005).map(x => ({ cat: x.cat, name: x.name, amount: round2(-x.spent) }));
+    const spentAll = round2(Math.max(0, all.reduce((s, x) => s + x.spent, 0))), needs = round2(Math.min(spentAll, Math.max(0, all.filter(x => x.need).reduce((s, x) => s + x.spent, 0))));
     earned = round2(earned);
     const kept = round2(earned - spentAll);
     const pct = v => earned > 0 ? Math.round(v / earned * 100) : null;
-    return { from, to, days: daysFrom(from, to) + 1, earned, spent: spentAll, kept, byCat,
-      places: [...places.values()].map(x => ({ ...x, total: round2(x.total) })).sort((a, b) => b.total - a.total),
+    return { from, to, days: daysFrom(from, to) + 1, earned, spent: spentAll, kept, byCat, back: before,
+      places: [...places.values()].filter(x => x.count).map(x => ({ ...x, total: round2(x.total) })).filter(x => x.total > 0.005).sort((a, b) => b.total - a.total),
       nww: { needs, wants: round2(spentAll - needs), savings: Math.max(0, kept), pct: { needs: pct(needs), wants: pct(spentAll - needs), savings: pct(Math.max(0, kept)) } } };
   }
   // A short recap of a month, for the 1st of the next one: how it went, and against the month before.
