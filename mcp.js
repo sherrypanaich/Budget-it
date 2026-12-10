@@ -370,6 +370,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   // it's CAD (each answer then says CAD once) and as 12.00 EUR otherwise, so a euro budget never reads as dollars.
   let HOME = 'CAD';
   const $ = n => HOME !== 'CAD' ? cur$(n, HOME) : (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // safe to spend in words: below zero there is nothing to spend, and "-$300.00, about $0.00 a day" said it badly
+  const safeWords = x => x.amount < 0 ? `nothing, ${$(-x.amount)} short of what is due before then` : `${$(x.amount)}, about ${$(x.perDay)} a day`;
   const cur$ = (n, c) => c ? (n < 0 ? '-' : '') + Math.abs(n).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + c : $(n);
   const $home = n => $(n) + (HOME === 'CAD' ? ' CAD' : '');   // home money next to money in another currency
   // What assistants send is often text ("12.50", "$1,200", "yesterday", "last month"). It becomes what the app takes,
@@ -570,7 +572,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), x = B.safeToSpend(s, t);
         if (!x) return 'Budget it hasn’t spotted a paycheque yet (it needs two pay deposits from the same place in the last 100 days).';
-        const text = `Safe to spend until ${x.payday.next} (${x.payday.days === 0 ? 'pay is due today' : x.payday.days === 1 ? '1 day' : x.payday.days + ' days'}): ${$(x.amount)}, about ${$(x.perDay)} a day.\nChequing ${$(x.cash)}, credit cards ${$(x.cards)}, bills before payday ${$(x.billsTotal)}${x.bills.length ? ' (' + x.bills.map(b => b.inFlight ? `${said(b.n)} ${$(b.a)}: the card shows it paid, it leaves chequing in the next day or two` : `${said(b.n)} ${$(b.a)} on ${b.due}`).join(', ') + ')' : ''}.\nPay: ${said(x.payday.name)}, about ${$(x.payday.amount)}, ${x.payday.every}.`;
+        const text = `Safe to spend until ${x.payday.next} (${x.payday.days === 0 ? 'pay is due today' : x.payday.days === 1 ? '1 day' : x.payday.days + ' days'}): ${safeWords(x)}.\nChequing ${$(x.cash)}, credit cards ${$(x.cards)}, bills before payday ${$(x.billsTotal)}${x.bills.length ? ' (' + x.bills.map(b => b.inFlight ? `${said(b.n)} ${$(b.a)}: the card shows it paid, it leaves chequing in the next day or two` : `${said(b.n)} ${$(b.a)} on ${b.due}`).join(', ') + ')' : ''}.\nPay: ${said(x.payday.name)}, about ${$(x.payday.amount)}, ${x.payday.every}.`;
         // the same numbers as data, in home currency, for apps that show them (Home it's screen)
         return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), cash: x.cash, cards: x.cards, billsTotal: x.billsTotal, bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due, ...(b.house ? { house: true } : {}), ...(b.inFlight ? { inFlight: true } : {}) })),
           payday: { next: x.payday.next, days: x.payday.days, last: x.payday.last || null, amount: x.payday.amount, every: x.payday.every } } };
@@ -734,7 +736,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const sm = h.splitMatches && h.splitItLinked(uid) ? h.splitMatches(uid).length : 0;
         if (sm) lines.push(`${sm} bank line${sm === 1 ? ' is' : 's are'} already in Split it (shared charges, paybacks, payments to housemates): split_it_matches lists ${sm === 1 ? 'it' : 'them'}.`);
         const safe = B.safeToSpend(s, t);
-        const text = (lines.length ? lines.join('\n') : 'Nothing needs the person right now.') + (safe ? `\n\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}.` : '');
+        const text = (lines.length ? lines.join('\n') : 'Nothing needs the person right now.') + (safe ? `\n\nSafe to spend until payday (${safe.payday.next}): ${safe.amount < 0 ? safeWords(safe) : $(safe.amount)}.` : '');
         return { text, data: { newCharges: fresh.length, budgets: over.map(b => ({ name: b.name, state: b.state, left: b.left })), alerts: al.map(a => ({ kind: a.kind, title: a.title })),
           billsSoon: soon.map(b => ({ name: b.n, amount: b.a, due: b.due, late: !!b.late })), more: more.map(x => ({ kind: x.kind, title: x.title })), splitMatches: sm, safe: safe ? safe.amount : null, currency: B.homeCur(s) } };
       } },
@@ -999,7 +1001,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const safe = B.safeToSpend(s, t);
         const text = `Day ${d} of ${dim}. Everyday spending so far: ${$(now)}` + (usual != null ? `, ${now > usual ? $(now - usual) + ' more' : $(usual - now) + ' less'} than by this day in a usual month (${$(usual)}).` : '.') +
           (pace.length ? '\nOn pace to go over: ' + pace.map(b => `${b.name} (${$(b.spent)} of ${$(b.limit)}, heading for ${$(b.end)})`).join('; ') + '.' : '\nNo budget is on pace to go over.') +
-          (safe && safe.payday ? `\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}, about ${$(safe.perDay)} a day.` : '');
+          (safe && safe.payday ? `\nSafe to spend until payday (${safe.payday.next}): ${safeWords(safe)}.` : '');
         return { text, data: { currency: B.homeCur(s), day: d, daysInMonth: dim, spentSoFar: now, usualSoFar: usual, overPace: pace.map(b => ({ category: b.cat, name: b.name, spent: b.spent, limit: b.limit, monthEnd: b.end })), safeToSpend: safe ? safe.amount : null } };
       } },
     // ---------- the money calendar ----------

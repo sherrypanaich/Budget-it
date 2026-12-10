@@ -25,6 +25,8 @@ before(async () => {
   // a second card, with no statement dates set
   const file = path.join(DIR, 'data', 'db.json'), db = JSON.parse(fs.readFileSync(file, 'utf8')), p = Object.values(db.people)[0];
   p.accounts.push({ id: 'mc', name: 'Store Mastercard', type: 'Credit card', bal: -212.4, inst: 'Some Bank', mask: '4242' });
+  // and next to nothing in chequing, so safe to spend is below zero
+  for (const a of p.accounts) if (a.type === 'Chequing') a.bal = 5;
   // last month a deposit came back that was bigger than the rent and bills that month
   const t = new Date(), last = B.prevYm(t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0'));
   p.txns.push({ id: 'depback', date: last + '-20', acct: 'chq', m: 'Deposit back · Property Co.', a: 4000, c: 'rent', note: '' });
@@ -97,4 +99,13 @@ test('spending by category says "back" for a category where more came back than 
   const text = (await call('spending_summary', { month: last })).content[0].text;
   assert.match(text, /\nHome & bills: \$[\d,]+\.\d\d back, more came back than went out \(\d{4}-\d\d: \$[\d,]+\.\d\d\)/, text);
   assert.match(text, /\n  - Rent or mortgage: \$[\d,]+\.\d\d back, more came back than went out/, text);
+});
+
+test('below zero, safe to spend says there is nothing to spend and how short it is', async () => {
+  const r = await call('safe_to_spend'), d = r.structuredContent;
+  assert.ok(d.safe < 0, JSON.stringify(d));
+  const short = '$' + (-d.safe).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  assert.ok(r.content[0].text.includes(`: nothing, ${short} short of what is due before then.\n`), r.content[0].text);
+  assert.doesNotMatch(r.content[0].text, /about \$0\.00 a day/);
+  assert.ok((await call('what_needs_me')).content[0].text.includes(`Safe to spend until payday (${d.until}): nothing, ${short} short of what is due before then.`));
 });
