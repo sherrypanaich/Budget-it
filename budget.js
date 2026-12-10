@@ -314,6 +314,37 @@
   const lastCats = st => { const idx = new Map(); for (const t of mine(st)) noteLast(idx, t); return idx; };
   const pickCat = (st, name, fallback, idx) => ruleCat(st.rules, name) || fallback || lastCat(st, name, idx) || guessCat(name) || 'shopping';
 
+  // ---------- money in from the bank ----------
+  // Pay the bank files as a transfer is pay, and money back from a place you bought from (a return) goes back under
+  // what you bought, not income. Two paycheques on one day came in as Transfer (the bank said TRANSFER_IN), so that
+  // month's income was short by both; a store's refund came in as Income, so it looked like pay and Shopping kept the
+  // whole purchase. Money from a person (an e-Transfer), card payments, interest and rewards are left as they are.
+  const PAY_WORDS = /\b(direct deposit|payroll|pay ?roll|salary|wages?|pay ?cheque|paycheck|d[ée]p[ôo]t direct)\b/i;
+  const NOT_A_RETURN = /e-?transfer|interac|virement|payment|paiement|thank you|merci|interest|int[ée]r[êe]t|cash ?back|reward|bonus|transfer/i;
+  function moneyInCat(st, name, amount, c, today = ymd(new Date()), self = null) {
+    if (!(amount > 0) || (c !== 'income' && c !== 'transfer')) return c;
+    if (/e-?transfer|interac|virement/i.test(name)) return c;   // from a person: Split it says what it was
+    if (PAY_WORDS.test(name)) return 'income';
+    if (c === 'transfer' && lastCat(st, name) === 'income') return 'income';
+    if (NOT_A_RETURN.test(name)) return c;
+    // a return: the same place, a purchase of at least this much in the last 120 days, under something you spend on
+    const since = addDays(today, -120);
+    const back = mine(st).filter(t => t !== self && t.a <= -amount + 0.005 && t.date >= since && t.date <= today && !NOT_SPENDING.includes(t.c) && nameLike(t.m, name))
+      .sort((x, y) => y.date.localeCompare(x.date))[0];
+    return back ? back.c : c;
+  }
+  // The same check over money that already came in (the last 120 days), for charges nobody put in a category by hand.
+  // Returns how many changed.
+  function recheckMoneyIn(st, today = ymd(new Date())) {
+    let n = 0; const since = addDays(today, -120);
+    for (const t of mine(st)) {
+      if (!(t.a > 0) || t.set || t.pair || t.refundOf || t.split || t.splitOf || t.splitMatch || t.tap || t.date < since || t.date > today || ruleCat(st.rules, t.m)) continue;
+      const c = moneyInCat(st, t.m, t.a, t.c, t.date, t);
+      if (c !== t.c) { t.c = c; n++; }
+    }
+    return n;
+  }
+
   // ---------- transfers ----------
   // Money leaving one of your accounts and the same amount arriving in another within 4 days is a transfer
   // (paying your card, moving money to savings), so neither side counts as spending or income.
@@ -1278,7 +1309,7 @@
     return out;
   }
 
-  const api = { dollars, niceDay, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, cardPaysInFlight, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { dollars, niceDay, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, cardPaysInFlight, moneyInCat, recheckMoneyIn, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, nice, niceAcct, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
