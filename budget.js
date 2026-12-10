@@ -118,8 +118,10 @@
     const free = ids.reduce((s, c) => s + Math.max(0, limit(st, c, ym) - spent(st, c, ym)), 0);
     // Bills still to come this month in those budgets (Netflix in Fun) are set aside first.
     const end = `${ym}-${pad(daysIn(ym))}`;   // a weekly or every-2-weeks bill can still come more than once
-    const later = upcoming(st, today).filter(b => (!b.paid || GAP[b.every]) && !b.late && (ids.includes(b.c) || ids.includes(parentOf(b.c))) && ymOf(b.due) === ym)
-      .reduce((s, b) => s + b.a * (GAP[b.every] ? dueDays(b, b.due, end).length : 1), 0);
+    // A bill a day or two late is still to come, as in safe to spend, and so are a weekly one's later days this month.
+    // (A swim class a day late dropped all of December's classes: "about $5.75 a day" read $11.22 for three days.)
+    const later = upcoming(st, today).filter(b => (!b.paid || GAP[b.every]) && (ids.includes(b.c) || ids.includes(parentOf(b.c))))
+      .reduce((s, b) => s + b.a * ((b.late && b.days >= -3 ? 1 : 0) + (GAP[b.every] ? dueDays(b, b.late ? addDays(b.due, 1) : b.due, end).length : ymOf(b.late ? b.next || '' : b.due) === ym ? 1 : 0)), 0);
     return round2(Math.max(0, free - later) / left);
   }
   // What went out in a month, with money that came back taken off: a $900 purchase that was returned is $0 out, the
@@ -433,6 +435,12 @@
     for (const b of h.list) {
       if (!b || !(b.share > 0) || !/^\d{4}-\d\d-\d\d$/.test(b.due || '') || mineToo.some(o => nameLike(o.n, b.title))) continue;
       const dom = +b.due.slice(8);
+      // Posted in Split it in the last week and not paid back yet: still yours to pay, today. On the day rent posted,
+      // Split it's next due day moved to next month, so your $1,100 share dropped out of safe to spend that morning.
+      const L = b.last;
+      if (L && /^\d{4}-\d\d-\d\d$/.test(L.date || '') && L.share > 0 && L.date <= today && L.date < b.due && daysFrom(L.date, today) <= 7
+        && !settled.some(t => (!b.by || t.splitMatch.who === b.by) && daysFrom(t.date, L.date) <= 7 && -t.a >= L.share - 0.01))
+        out.push({ n: b.title + ' (your share)', a: L.share, due: today, days: 0, posted: L.date, every: b.every, house: true, group: b.group || null, by: b.by || null, estimate: false, key: 'house:' + norm(b.title) });
       for (let d = b.due, i = 0; i < 60 && d < until; i++) {
         if (d >= today && !paidAhead(b, d)) out.push({ n: b.title + ' (your share)', a: b.share, due: d, days: daysFrom(today, d), every: b.every, house: true, group: b.group || null, by: b.by || null, estimate: !!b.estimate, key: 'house:' + norm(b.title) });
         d = b.every === 'week' ? addDays(d, 7) : b.every === 'year' ? onDom(String(+d.slice(0, 4) + 1) + d.slice(4, 7), dom) : onDom(nextYm(ymOf(d)), dom);
@@ -449,10 +457,13 @@
     const cycles = new Map(own.filter(a => a.type === 'Credit card').map(a => [a.id, cardCycle(st, a, today)]).filter(x => x[1]));
     const cards = round2(own.filter(a => a.type === 'Credit card').reduce((s, a) => { const c = cycles.get(a.id); return s - (c ? cardDueBy(c, p.next) : Math.max(0, -inHome(st, a))); }, 0));
     // A bill that is late right now is still due again: a weekly or every-2-weeks one on its next days after the one
-    // that was missed, a monthly one next month.
-    const due = upcoming(st, today).flatMap(b => GAP[b.every] ? dueDays(b, b.late ? addDays(b.due, 1) : b.due, addDays(p.next, -1)).map(d => ({ ...b, late: false, due: d, days: daysFrom(today, d) }))
-        : b.late && b.next ? [{ ...b, late: false, paid: false, due: b.next, days: daysFrom(today, b.next) }] : [b])
-      .filter(b => !b.late && b.due >= today && b.due < p.next && !(b.paid && !GAP[b.every] && ymOf(b.due) === ymOf(today)))
+    // that was missed, a monthly one next month. The late one itself is held back too for its first 3 days late, as the
+    // money calendar takes it today: the bank is often a day or two behind. (Fido due the 20th that hadn't shown up on
+    // the 21st dropped out, so safe to spend went up $55, then down again when the charge came in.) Late for longer, it
+    // was most likely paid under another name, so it isn't held back twice.
+    const due = upcoming(st, today).flatMap(b => (b.late && b.days >= -3 ? [{ ...b, paid: false }] : []).concat(GAP[b.every] ? dueDays(b, b.late ? addDays(b.due, 1) : b.due, addDays(p.next, -1)).map(d => ({ ...b, late: false, due: d, days: daysFrom(today, d) }))
+        : b.late ? (b.next ? [{ ...b, late: false, paid: false, due: b.next, days: daysFrom(today, b.next) }] : []) : [b]))
+      .filter(b => b.late || (b.due >= today && b.due < p.next && !(b.paid && !GAP[b.every] && ymOf(b.due) === ymOf(today))))
       // A bill charged to a card with its statement dates doesn't leave chequing the day it is charged: it is part of
       // that card's payment, and counts here only when the statement it lands on is due before payday. (Netflix on
       // the card was held back as a bill and again, a month later, in the card payment, while the money calendar

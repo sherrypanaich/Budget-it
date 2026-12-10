@@ -274,3 +274,58 @@ test('an assistant’s answers: a return in the check-in, an amount search, the 
   assert.match((await text('payoff_plan', { account: 'Amex', apr: 21.99, payment: 200 })).content[0].text, /^"American Express card": paying \$200\.00 a month clears \$820\.55 in 5 months/);
   assert.match((await text('set_card_dates', { card: 'my amex', close_day: 3 })).content[0].text, /American Express/);
 });
+
+// ---------------------------------------------------------------- walking the days around the holidays
+const payTo = (st, from, to) => { for (let d = from; d <= to; d = B.addDays(d, 14)) st.txns.push(T(d, 'Payroll Acme', 1800, 'income')); return st; };
+
+test('a bill the bank hasn’t shown yet the day after it was due is still held back in safe to spend', () => {
+  const st = payTo(base({ myBills: [{ id: 'fido', n: 'Fido', a: 55, d: 20, c: 'home', since: '2026-11-01' }, { id: 'car', n: 'Car loan', a: 232.66, every: '2weeks', start: '2026-12-07', d: 7, c: 'home', since: '2026-11-01' }] }), '2026-09-10', '2026-12-17');
+  st.txns.push(T('2026-12-07', 'Car loan', -232.66));
+  const on = d => B.safeToSpend(st, d);
+  assert.equal(on('2026-12-20').amount, 2712.34);
+  // Fido due the 20th and the car loan due the 21st, neither in yet: still held back, as the money calendar has them
+  for (const d of ['2026-12-21', '2026-12-22', '2026-12-23']) {
+    assert.equal(on(d).amount, 2712.34, d);
+    assert.ok(B.forecast(st, d, { days: 1 }).days[0].items.some(x => x.n === 'Fido' && x.late), d);
+  }
+  assert.deepEqual(on('2026-12-22').bills.map(b => [b.n, b.due, !!b.late]), [['Fido', '2026-12-20', true], ['Car loan', '2026-12-21', true]]);
+  // the charges come in: they are paid, and the money has left chequing, so nothing is held back twice
+  st.txns.push(T('2026-12-22', 'Fido', -55), T('2026-12-22', 'Car loan', -232.66)); st.accounts[0].bal = 3000 - 55 - 232.66;
+  assert.equal(on('2026-12-22').amount, 2712.34);
+  // late for more than 3 days it was most likely paid under another name: not held back (as before)
+  st.txns.splice(-2, 2); st.accounts[0].bal = 3000;
+  assert.ok(!on('2026-12-24').bills.some(b => b.n === 'Fido'));
+});
+
+test('the amount a day for everyday spending doesn’t jump while a bill in a budget is a day late', () => {
+  const st = base({ budgets: { fun: 300 }, myBills: [{ id: 'swim', n: 'Swim class', a: 30, every: 'week', start: '2026-12-01', d: 1, c: 'fun', since: '2026-11-20' }, { id: 'spot', n: 'Spotify', a: 12, d: 20, c: 'fun', since: '2026-11-20' }] });
+  st.txns.push(T('2026-12-01', 'Swim class', -30, 'fun'));
+  const left = d => B.round2(B.perDay(st, d) * (B.daysIn('2026-12') - B.dayOf(d) + 1));
+  // $300 less the $30 class, the four classes still to come and Spotify: $138 for the rest of December
+  for (const d of ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11']) assert.ok(Math.abs(left(d) - 138) < 0.1, d + ': ' + left(d));
+  assert.equal(B.perDay(st, '2026-12-09'), 6, 'it read $11.22 a day');
+  // Spotify a day late on the 21st still comes off
+  assert.ok(Math.abs(left('2026-12-21') - left('2026-12-20')) < 0.1);
+});
+
+test('your share of a house bill stays spoken for on the day Split it posts it, until you pay the housemate', () => {
+  const HM = require('../housemates')(B);
+  const data = d => ({ currency: 'CAD', bills: [{ title: 'Rent', group: 'House', every: 'month', due: d.due, paused: false, variable: false, amountCents: 330000, yourShareCents: 110000, paidBy: 'Jo', paidByYou: false, ...(d.last ? { lastDate: d.last, lastShareCents: 110000 } : {}) }] });
+  const st = (today, d) => payTo(base({ splitBills: { day: today, list: HM.houseBillsFrom(data(d), 'CAD', today) } }), '2026-09-10', today);
+  // Dec 31: rent due tomorrow is held back
+  assert.equal(B.safeToSpend(st('2026-12-31', { due: '2027-01-01', last: '2026-12-01' }), '2026-12-31').amount, 1900);
+  // Jan 1, after Split it posted it: its next due day is Feb 1, and January's $1,100 is still to pay Jo (it read $3,000)
+  for (const d of ['2027-01-01', '2027-01-05']) {
+    const s = st(d, { due: '2027-02-01', last: '2027-01-01' }), x = B.safeToSpend(s, d);
+    assert.equal(x.amount, 1900, d); assert.deepEqual(x.bills.map(b => [b.n, b.a]), [['Rent (your share)', 1100]]);
+    assert.ok(B.forecast(s, d, { days: 3 }).days[0].items.some(i => i.n === 'Rent (your share)'), d);
+  }
+  // paid Jo back (a settle-up Budget it matched): nothing held back
+  const paid = st('2027-01-02', { due: '2027-02-01', last: '2027-01-01' });
+  paid.txns.push({ ...T('2027-01-02', 'E-TRANSFER JO', -1100, 'transfer'), splitMatch: { kind: 'settle', who: 'Jo' } }); paid.accounts[0].bal = 1900;
+  assert.equal(B.safeToSpend(paid, '2027-01-02').amount, 1900);
+  // a week on, Budget it stops holding it back (paid some other way)
+  assert.equal(B.safeToSpend(st('2027-01-09', { due: '2027-02-01', last: '2027-01-01' }), '2027-01-09').amount, 3000);
+  // an older Split it that doesn't send the last posting: as before
+  assert.equal(B.safeToSpend(st('2027-01-01', { due: '2027-02-01' }), '2027-01-01').amount, 3000);
+});
