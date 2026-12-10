@@ -5,6 +5,7 @@
 **Bills you can read at a glance.** What is left to pay in three groups, and two columns on your laptop.
 
 ### Improved
+- **Trends says it in words.** When more money came back in a category than went out that month, the page says so instead of "down 166%".
 - **Plans: Cards to pay, Bills, Subscriptions.** What is left to pay this month sits in three groups, each with its total. Paid ones fold away under them ("3 paid"), so the list is what still needs money.
 - **All your cards are there.** Every credit card that owes money is under Cards to pay. A card with no statement day yet shows what is owing now and asks for the day, instead of being left out.
 - **Two columns on a small laptop.** A 14-inch laptop shows a page 960 wide, and every page there was one stretched column with the amount far from its name. From 880 wide, every page is two phone-wide columns: bills beside the calendar and goals, accounts beside the chart.

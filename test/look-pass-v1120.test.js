@@ -31,3 +31,8 @@ test('Needs you does not list a budget that is over, and a bill does not say who
   assert.doesNotMatch(h, /Move money from another budget, or raise it/);
   assert.doesNotMatch(PAGE, /'Added by you' : b\.early/);
 });
+
+test('Trends: a month where more came back than went out is said in words, not as "down 166%"', () => {
+  assert.ok(PAGE.includes('r.lastV < 0 ? `${esc(r.c.name)}: more came back than went out`'));
+  assert.ok(PAGE.includes('r.lastV < 0 ? ` · ${monName(last)} money back`'));
+});
