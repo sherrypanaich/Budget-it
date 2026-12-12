@@ -1,6 +1,6 @@
 # What's new in Budget it
 
-## v1.11.1 · December 10, 2026
+## v1.11.1 · December 11, 2026
 
 **Bills you can trust.** A loan paid early counts as paid, takeout is no longer a bill, and a bill your assistant added says so.
 
