@@ -370,6 +370,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   // it's CAD (each answer then says CAD once) and as 12.00 EUR otherwise, so a euro budget never reads as dollars.
   let HOME = 'CAD';
   const $ = n => HOME !== 'CAD' ? cur$(n, HOME) : (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // safe to spend in words: below zero there is nothing to spend, and "-$300.00, about $0.00 a day" said it badly
+  const safeWords = x => x.amount < 0 ? `nothing, ${$(-x.amount)} short of what is due before then` : `${$(x.amount)}, about ${$(x.perDay)} a day`;
   const cur$ = (n, c) => c ? (n < 0 ? '-' : '') + Math.abs(n).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + c : $(n);
   const $home = n => $(n) + (HOME === 'CAD' ? ' CAD' : '');   // home money next to money in another currency
   // What assistants send is often text ("12.50", "$1,200", "yesterday", "last month"). It becomes what the app takes,
@@ -437,6 +439,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   const pickGoal = (s, v) => { const q = String(v || '').toLowerCase().trim();
     const g = q ? s.goals.find(x => x.n.toLowerCase() === q) || s.goals.find(x => x.n.toLowerCase().includes(q)) : null;
     if (!g) throw new Error('No goal called that. Goals: ' + (s.goals.map(x => said(x.n)).join(', ') || 'none yet')); return g; };
+  // A card or loan by what the person calls it: its name, then part of its name or bank. "Amex" is American Express
+  // (Budget it names that card "American Express card", so "pay off my Amex" found nothing). "My" is left off.
+  // (What she typed is tried too: a card whose own name says "Amex", like "SimplyCash Amex", was found by "amex" before.)
+  const findAcct = (list, v) => { const q0 = norm(v).replace(/^(my|the) /, ''); if (!q0) return undefined;
+    const qs = [...new Set([q0.replace(/\bamex\b/g, 'american express'), q0])];
+    for (const q of qs) { const x = list.find(x => norm(x.name) === q); if (x) return x; }
+    for (const q of qs) { const x = list.find(x => norm(x.name).includes(q) || norm(x.inst || '').includes(q)); if (x) return x; } };
   const tools = [
     { name: 'get_balances', title: 'Balances and net worth', annotations: { readOnlyHint: true },
       description: 'Shows each of the person’s own accounts in Budget it (from their banks through Plaid, imported or added by hand) with its balance, and their net worth. Accounts someone else shares with them are left out. Credit cards show what is owed. Investment accounts list their holdings with value and gain. Says the home currency.',
@@ -461,7 +470,12 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         // budget and its total count them. (It used to list only charges filed under the main category itself.)
         const group = c ? B.groupOf(c) : null, inCat = id => group.includes(id);
         const tag = q.startsWith('#') ? q.slice(1) : null;
-        let list = s.txns.filter(x => (ym ? B.ymOf(x.date) === ym : tag || x.date >= since) && (!c || inCat(x.c)) && (!q || (tag ? (x.tags || []).includes(tag) : x.m.toLowerCase().includes(q) || (x.note || '').toLowerCase().includes(q) || (/^\$?\d+(\.\d+)?$/.test(q) && Math.abs(x.a).toFixed(2).includes(q.replace('$', ''))))));
+        // An amount is that amount: "90" is $90.00 to $90.99 and "64.20" is $64.20. ("90" used to find every $1,636.90
+        // paycheque, and "12" anything with 12 in it.) A charge where only your share counts is found by its whole too.
+        const amt = /^\$?\d[\d,]*(\.\d{1,2})?$/.test(q) ? q.replace(/[$,]/g, '') : null;
+        const whole = new Map(); for (const x of s.txns) if (x.splitOf && x.owed) whole.set(x.splitOf, (whole.get(x.splitOf) || 0) + x.a);
+        const isAmt = x => [x.a, x.a + (whole.get(x.id) || 0)].some(v => amt.includes('.') ? Math.abs(v).toFixed(2) === (+amt).toFixed(2) : Math.floor(Math.abs(v) + 0.001) === +amt);
+        let list = s.txns.filter(x => (ym ? B.ymOf(x.date) === ym : tag || x.date >= since) && (!c || inCat(x.c)) && (!q || (tag ? (x.tags || []).includes(tag) : x.m.toLowerCase().includes(q) || (x.note || '').toLowerCase().includes(q) || (amt !== null && isAmt(x)))));
         list.sort((x, y) => y.date.localeCompare(x.date));
         const n = list.length; list = list.slice(0, Math.min(200, Math.max(1, Math.round(+a.limit) || 40)));
         if (!n) return `No transactions match${ym ? ' in ' + ym : tag ? '' : ' in the last 60 days'}.${!ym && !tag ? ' Give a month to look further back.' : ''}`;
@@ -474,9 +488,11 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const s = h.stateOf(uid), t = h.today(), ym = ymArg(a.month, t), prev = B.prevYm(ym);
         // Main categories, each with the smaller ones inside it (Coffee under Dining out) that had spending
         const row = c => ({ c, now: B.spent(s, c.id, ym), was: B.spent(s, c.id, prev) });
+        // a category where money back (a refund, a deposit returned) was more than what went out reads "$120.00 back", not "-$120.00"
+        const back = v => v < 0 ? $(-v) + ' back' : $(v), net = v => v < 0 ? back(v) + ', more came back than went out' : $(v);
         const lines = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id) && !c.parent).map(row).filter(x => x.now || x.was)
-          .sort((x, y) => y.now - x.now).flatMap(x => [`${x.c.name}: ${$(x.now)} (${prev}: ${$(x.was)})`,
-            ...B.kids(x.c.id).map(k => row(B.CATS.find(c => c.id === k))).filter(y => y.now || y.was).sort((p, q) => q.now - p.now).map(y => `  - ${y.c.name}: ${$(y.now)} (${prev}: ${$(y.was)})`)]);
+          .sort((x, y) => y.now - x.now).flatMap(x => [`${x.c.name}: ${net(x.now)} (${prev}: ${back(x.was)})`,
+            ...B.kids(x.c.id).map(k => row(B.CATS.find(c => c.id === k))).filter(y => y.now || y.was).sort((p, q) => q.now - p.now).map(y => `  - ${y.c.name}: ${net(y.now)} (${prev}: ${back(y.was)})`)]);
         const top = B.topMerchants(s, ym, 5).map(m => `${said(m.name)} ${$(m.total)} (${m.count} charge${m.count === 1 ? '' : 's'})`).join(', ');
         return `${ym}${ym === B.ymOf(t) ? ' so far' : ''}\nMoney in: ${$(B.moneyIn(s, ym))}\nMoney out: ${$(B.moneyOut(s, ym))} (transfers left out)\n\n${lines.join('\n') || 'No spending.'}${top ? '\n\nMost money went to: ' + top : ''}`;
       } },
@@ -529,9 +545,11 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const g = q ? s.goals.find(x => x.n.toLowerCase() === q) || s.goals.find(x => x.n.toLowerCase().includes(q)) : null;
         if (!g) throw new Error('No goal called that. Goals: ' + (s.goals.map(x => said(x.n)).join(', ') || 'none yet'));
         const v = amountArg(a.amount); if (!v) throw new Error('amount can’t be 0.');
-        h.applyOp(uid, 'goal.fund', { id: g.id, amount: v });
-        const st = h.stateOf(uid), now = st.goals.find(x => x.id === g.id) || g;
-        return `${v > 0 ? 'Added' : 'Took out'} ${money(Math.abs(v), st)} ${v > 0 ? 'to' : 'from'} ${said(now.n)} (${money(now.saved, st)} of ${money(now.target, st)} saved).`;
+        if (v < 0 && !g.acct && !g.debt && !(g.saved > 0)) throw new Error(`Nothing is saved in ${said(g.n)} to take out.`);
+        const from = g.saved; h.applyOp(uid, 'goal.fund', { id: g.id, amount: v });
+        const st = h.stateOf(uid), now = st.goals.find(x => x.id === g.id) || g, moved = B.round2(Math.abs(now.saved - from));
+        // what really moved: a goal can't go below $0, so taking out $500 with $150 in it takes the $150
+        return `${v > 0 ? 'Added' : 'Took out'} ${money(moved, st)} ${v > 0 ? 'to' : 'from'} ${said(now.n)}${v < 0 && moved < -v ? ', all that was in it' : ''} (${money(now.saved, st)} of ${money(now.target, st)} saved).`;
       } },
     { name: 'month_end_outlook', title: 'How the month ends', annotations: { readOnlyHint: true },
       description: 'Where chequing is expected to end this month: money now, pay still coming, bills and card payments, usual everyday spending, the lowest point, and what is free to move after keeping a $200 cushion (bills that come after the month ends and before the next pay are counted). Also every loan (rate, what is owed, the monthly payment set) and every open goal with what it needs a month. Use it to decide how much the user can move to savings or debt, then set_savings_move.',
@@ -568,9 +586,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), x = B.safeToSpend(s, t);
         if (!x) return 'Budget it hasn’t spotted a paycheque yet (it needs two pay deposits from the same place in the last 100 days).';
-        const text = `Safe to spend until ${x.payday.next} (${x.payday.days === 0 ? 'pay is due today' : x.payday.days === 1 ? '1 day' : x.payday.days + ' days'}): ${$(x.amount)}, about ${$(x.perDay)} a day.\nChequing ${$(x.cash)}, credit cards ${$(x.cards)}, bills before payday ${$(x.billsTotal)}${x.bills.length ? ' (' + x.bills.map(b => `${said(b.n)} ${$(b.a)} on ${b.due}`).join(', ') + ')' : ''}.\nPay: ${said(x.payday.name)}, about ${$(x.payday.amount)}, ${x.payday.every}.`;
+        const text = `Safe to spend until ${x.payday.next} (${x.payday.days === 0 ? 'pay is due today' : x.payday.days === 1 ? '1 day' : x.payday.days + ' days'}): ${safeWords(x)}.\nChequing ${$(x.cash)}, credit cards ${$(x.cards)}, bills before payday ${$(x.billsTotal)}${x.bills.length ? ' (' + x.bills.map(b => b.inFlight ? `${said(b.n)} ${$(b.a)}: the card shows it paid, it leaves chequing in the next day or two` : `${said(b.n)} ${$(b.a)} ${b.late ? 'late, was due' : 'on'} ${b.due}`).join(', ') + ')' : ''}.\nPay: ${said(x.payday.name)}, about ${$(x.payday.amount)}, ${x.payday.every}.`;
         // the same numbers as data, in home currency, for apps that show them (Home it's screen)
-        return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due, ...(b.house ? { house: true } : {}) })),
+        return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), cash: x.cash, cards: x.cards, billsTotal: x.billsTotal, bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due, ...(b.house ? { house: true } : {}), ...(b.inFlight ? { inFlight: true } : {}) })),
           payday: { next: x.payday.next, days: x.payday.days, last: x.payday.last || null, amount: x.payday.amount, every: x.payday.every } } };
       } },
     { name: 'list_bills', title: 'Bills and subscriptions', annotations: { readOnlyHint: true },
@@ -596,10 +614,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         // early January, asked without a year: say that last year is there (the answer used to be a dead end)
         if (!r.count) return `No spending in ${y} in Budget it yet.` + (!x && B.yearReview(s, String(+y - 1), t).count ? ` For last year, ask for ${+y - 1}.` : '');
         return [`${y}${y === t.slice(0, 4) ? ' so far' : ''}: earned ${$(r.earned)}, spent ${$(r.spent)}, kept ${$(r.kept)}${r.rate !== null ? ` (${r.rate}% of income)` : ''}.`,
-          'By category: ' + r.cats.map(c => `${c.name} ${$(c.spent)}`).join(', ') + '.',
+          // main categories with the smaller ones inside, as spending_report and spending_summary give them: "Transport"
+          // used to leave out Gas, listed on its own, so it read $307 less than the report for the same year
+          'By category: ' + (() => { const m = new Map(); for (const c of r.cats) { const k = B.topOf(c.cat), x = m.get(k) || { name: B.catName(k), spent: 0, kids: [] }; x.spent = B.round2(x.spent + c.spent); if (c.cat !== k) x.kids.push(c); m.set(k, x); }
+            return [...m.values()].sort((x, y) => y.spent - x.spent).map(x => `${x.name} ${$(x.spent)}${x.kids.length ? ' (' + x.kids.map(k => `${k.name} ${$(k.spent)}`).join(', ') + ')' : ''}`).join(', '); })() + '.',
           r.places.length ? 'Top places: ' + r.places.map(p => `${said(p.name)} ${$(p.total)} (${p.count}x)`).join(', ') + '.' : '',
           r.big ? `Biggest month: ${r.big.ym} at ${$(r.big.spent)}${r.small ? `; lightest: ${r.small.ym} at ${$(r.small.spent)}` : ''}.` : '',
-          r.subs ? `${r.subs} subscriptions cost about ${$(r.subsYear)} a year.` : ''].filter(Boolean).join('\n');
+          r.subs ? `${r.subs === 1 ? '1 subscription costs' : r.subs + ' subscriptions cost'} about ${$(r.subsYear)} a year.` : ''].filter(Boolean).join('\n');
       } },
     { name: 'payoff_plan', title: 'Pay off a card or loan', annotations: { readOnlyHint: true },
       description: 'How long a credit card or loan takes to pay off and the interest it costs, for a monthly payment, or the payment needed to clear it in a number of months. Uses the rate saved on the account unless one is given.',
@@ -607,11 +628,13 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid, a) {
         const s = h.stateOf(uid), debts = s.accounts.filter(x => !x.other && x.bal < 0).sort((x, y) => B.inHome(s, x) - B.inHome(s, y));
         if (!debts.length) return 'Nothing owing on any card or loan in Budget it.';
-        const acc = a.account ? debts.find(x => x.name.toLowerCase().includes(String(a.account).toLowerCase().trim())) : debts[0];
+        const acc = a.account ? findAcct(debts, a.account) : debts[0];
         if (!acc) return 'No card or loan with that name. Owing: ' + debts.map(x => said(x.name)).join(', ') + '.';
         const $ = n => cur$(n, acc.cur), name = said(acc.name);   // in the card's own currency
         const opt = (v, k) => v === undefined || v === null || v === '' ? undefined : amountArg(v, k);
-        const owe = -acc.bal, apr = opt(a.apr, 'apr') ?? acc.apr, months = opt(a.months, 'months'), pay = opt(a.payment, 'payment') ?? acc.pay;
+        const lb = opt(a.payment, 'payment') === undefined && !(acc.pay > 0) ? B.loanBill(s, acc, h.today()) : null;
+        const owe = -acc.bal, apr = opt(a.apr, 'apr') ?? acc.apr, months = opt(a.months, 'months'), pay = opt(a.payment, 'payment') ?? (acc.pay > 0 ? acc.pay : lb ? lb.monthly : undefined);
+        const from = lb ? ` (your ${said(lb.n)} bill, ${$(lb.a)} ${B.everyText(lb)}${lb.every === 'month' ? '' : ', about ' + $(lb.monthly) + ' a month'})` : '';
         if (!(apr >= 0)) return `${name}: ${$(owe)} owing. Tell me its interest rate (APR) to work out a plan, or save it on the account in Budget it.`;
         if (months !== undefined) {
           const n = Math.round(months); if (!(n >= 1 && n <= 600)) throw new Error('months has to be a whole number from 1 to 600.');
@@ -619,8 +642,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         }
         if (!(pay > 0)) return `${name}: ${$(owe)} at ${apr}%. Paying ${$(B.payFor(owe, apr, 12))} a month clears it in a year, or ${$(B.payFor(owe, apr, 6))} in 6 months.`;
         const r = B.payoff(owe, apr, pay);
-        if (r.never) return `${$(pay)} a month doesn’t cover the interest on ${name}. Pay at least ${$(r.minimum)} a month to start bringing it down.`;
-        return `${name}: paying ${$(pay)} a month clears ${$(owe)} in ${r.months} month${r.months === 1 ? '' : 's'}, with ${$(r.interest)} of interest.`;
+        if (r.never) return `${$(pay)} a month${from} doesn’t cover the interest on ${name}. Pay at least ${$(r.minimum)} a month to start bringing it down.`;
+        return `${name}: paying ${$(pay)} a month${from} clears ${$(owe)} in ${r.months} month${r.months === 1 ? '' : 's'}, with ${$(r.interest)} of interest.`;
       } },
     { name: 'month_report', title: 'How did a month go', annotations: { readOnlyHint: true },
       description: 'A short report on a month (default last month): spending against budget, against a usual month, the categories that changed most, and money kept.',
@@ -636,7 +659,10 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return `${ym}: money in ${$(inc)}, money out ${$(out)}, ${inc - out >= 0 ? 'kept ' + $(inc - out) : 'short ' + $(out - inc)}.` +
           (T.limit ? `\nBudgets: ${$(T.spent)} of ${$(T.limit)} (${T.left >= 0 ? $(T.left) + ' under' : $(-T.left) + ' over'}). Over: ${B.budgetStatus(s, ym, t).filter(b => b.state === 'over').map(b => b.name).join(', ') || 'none'}.` : '') +
           (usual != null ? `\nA usual month (last ${prior.length}): ${$(usual)}.` : '') +
-          (changes.length ? '\nBiggest changes: ' + changes.map(x => `${x.c.name} ${x.ch >= 0 ? '+' : ''}${Math.round(x.ch * 100)}% (${$(x.now)} vs usually ${$(x.was)})`).join('; ') + '.' : '');
+          (changes.length ? '\nBiggest changes: ' + changes.map(x => x.now < 0
+            // money back (a refund, a deposit returned) bigger than what went out: "-140%" read like nonsense
+            ? `${x.c.name}: ${$(-x.now)} more came back than went out (usually ${$(x.was)} spent)`
+            : `${x.c.name} ${x.ch >= 0 ? '+' : ''}${Math.round(x.ch * 100)}% (${$(x.now)} vs usually ${$(x.was)})`).join('; ') + '.' : '');
       } },
     { name: 'set_budget', title: 'Set a monthly budget', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Sets the monthly budget for a category (0 removes it). Confirm the amount with the user first.',
@@ -667,7 +693,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
           const by = monthArg(a.by, undefined, 'by', true), now = B.ymOf(h.today()), q = norm(a.pay_off);
           if (by && by < now) throw new Error(`by has to be this month (${now}) or later.`);
           const ds = h.stateOf(uid).accounts.filter(x => !x.other && (x.type === 'Loan' || x.type === 'Credit card'));
-          const d = ds.find(x => norm(x.name) === q) || ds.find(x => norm(x.name).includes(q) || norm(x.inst || '').includes(q));
+          const d = findAcct(ds, q);
           if (!d) throw new Error('No loan or card called that. Loans and cards: ' + (ds.map(x => said(x.name)).join(', ') || 'none'));
           h.applyOp(uid, 'goal.add', { debt: d.id, n: String(a.name ?? '').trim(), by }); const s = h.stateOf(uid), g = s.goals[s.goals.length - 1];
           return `Goal created: ${said(g.n)}, ${money(g.target, s)} owed now. Paying about ${money(B.goalMonthly(g, h.today(), s), s)} a month clears it by ${g.by}.`;
@@ -691,7 +717,12 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       description: 'Each connected bank, how often Budget it asks Plaid for its news (every 2 days, once, twice or 3 times a day), when it last updated, and how many requests Budget it made to Plaid today and this month. Plaid charges by the month for each connected bank, not by the request, and more for a bank that has a paid extra (the bills Plaid finds, or investment holdings), which this lists.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
-        const r = h.bankUpdates(uid), at = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'never';
+        // in the laptop's own time, the way the person says it: "today at 2:41 PM" (it used to be "2026-12-10 19:41 UTC")
+        const r = h.bankUpdates(uid), t = h.today(), at = ms => {
+          if (!ms) return 'never';
+          const d = new Date(ms), day = B.ymd(d), clock = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+          return (day === t ? 'today' : day === B.addDays(t, -1) ? 'yesterday' : d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })) + ' at ' + clock;
+        };
         if (!r.banks.length) return { text: 'No banks are connected to Budget it.', data: r };
         return { text: r.banks.map(b => `${said(b.name)}: updates ${b.how}, last updated ${at(b.lastUpdate)}${b.needsSignIn ? ', waiting for a sign-in in the app' : ''}${b.extras && b.extras.length ? `. Paid extras at Plaid: ${b.extras.join(' and ')}` : ''}`).join('\n')
           + (r.requests ? `\nRequests to Plaid: ${r.requests.today} today, ${r.requests.month} this month.` : '')
@@ -709,15 +740,18 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       } },
     // ---------- v1.3.0: the rest of what the app does, so an assistant like Muse can do it too ----------
     { name: 'what_needs_me', title: 'What needs me', annotations: { readOnlyHint: true },
-      description: 'The same list as Needs you on the app’s Home: new bank charges to check, budgets that are over or nearly used up, alerts (a big charge, a new subscription, a price going up, chequing running low) and bills due in the next 3 days that aren’t paid. Start here when the person asks how things are or what to do.',
+      description: 'The same list as Needs you on the app’s Home: new bank charges to check, alerts (a big charge, a new subscription, a price going up, chequing running low) and bills due in the next 3 days that aren’t paid. Start here when the person asks how things are or what to do.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), ym = B.ymOf(t);
-        const fresh = s.txns.filter(x => x.fresh && !x.other), over = B.budgetStatus(s, ym, t).filter(b => !B.isHome(b.cat) && b.state !== 'ok');
-        const al = B.alerts(s, t), soon = B.upcoming(s, t).filter(b => !b.paid && (b.late || b.days <= 3));
+        const fresh = s.txns.filter(x => x.fresh && !x.other);
+        // A bill marked paid was paid for this time: its day is the next one, which isn't paid. (Rent paid Dec 1 and due
+        // again Jan 1 was left out on Dec 29 to 31, while the evening reminder still came.)
+        const al = B.alerts(s, t), soon = B.upcoming(s, t).filter(b => b.late || b.days <= 3);
         const lines = [];
         if (fresh.length) lines.push(`${fresh.length} new charge${fresh.length === 1 ? '' : 's'} from the bank to check (new_charges lists them).`);
-        for (const b of over) lines.push(b.state === 'over' ? `${b.name} is over budget by ${$(-b.left)}.` : `${b.name} is ${Math.round(b.spent / b.limit * 100)}% used, ${$(b.left)} left.`);
+        // Over budget isn't something to do: overspending just carries over (Sherry, Dec 10), so the app's Needs you and
+        // Home it's leave it out. budget_status and spending_checkin still say it when asked.
         for (const a of al) lines.push(`${said(a.title)}: ${said(a.body)}`);
         for (const b of soon) lines.push(`${said(b.n)} ${$(b.a)} ${b.late ? 'looks late (was due ' + b.due + ')' : b.days === 0 ? 'is due today' : 'is due ' + b.due}.`);
         const more = B.needsYou(s, t); for (const x of more) lines.push(`${said(x.title)}: ${said(x.body)}`);
@@ -725,7 +759,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         if (sm) lines.push(`${sm} bank line${sm === 1 ? ' is' : 's are'} already in Split it (shared charges, paybacks, payments to housemates): split_it_matches lists ${sm === 1 ? 'it' : 'them'}.`);
         const safe = B.safeToSpend(s, t);
         const text = (lines.length ? lines.join('\n') : 'Nothing needs the person right now.') + (safe ? `\n\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}.` : '');
-        return { text, data: { newCharges: fresh.length, budgets: over.map(b => ({ name: b.name, state: b.state, left: b.left })), alerts: al.map(a => ({ kind: a.kind, title: a.title })),
+        return { text, data: { newCharges: fresh.length, alerts: al.map(a => ({ kind: a.kind, title: a.title })),
           billsSoon: soon.map(b => ({ name: b.n, amount: b.a, due: b.due, late: !!b.late })), more: more.map(x => ({ kind: x.kind, title: x.title })), splitMatches: sm, safe: safe ? safe.amount : null, currency: B.homeCur(s) } };
       } },
     { name: 'new_charges', title: 'New charges to check', annotations: { readOnlyHint: true },
@@ -860,14 +894,14 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       inputSchema: { type: 'object', properties: { name: { type: 'string' }, amount: { type: 'number', exclusiveMinimum: 0, description: AMOUNT }, day: { type: 'integer', minimum: 1, maximum: 31, description: 'Day of the month it’s due (monthly and yearly bills)' },
         every: { type: 'string', enum: ['month', 'year', '2weeks', 'week'], default: 'month', description: '2weeks is every two weeks (biweekly)' },
         start: { type: 'string', description: 'For a weekly or every-2-weeks bill: the day the next one is due, YYYY-MM-DD' }, month: { type: 'integer', minimum: 1, maximum: 12, description: 'For a yearly bill, the month it’s due (1 to 12)' }, days_before_month_end: { type: 'integer', minimum: 0, maximum: 9, description: 'For a monthly bill due near the end of the month instead of on a set day: 0 = the last day, 1 = the day before the last day (rent due on the 30th of a 31-day month, the 27th of February). Use instead of day.' }, category: { type: 'string', description: SPEND_HELP + ' Default home.' }, subscription: { type: 'boolean', default: false } }, required: ['name', 'amount'] },
-      run(uid, a) {
+      run(uid, a, ctx = {}) {
         const c = a.category ? findCat(a.category) : 'home'; if (!c) throw new Error('Unknown category. ' + catList(true));
         const amount = amountArg(a.amount); if (!(amount > 0)) throw new Error('amount has to be more than 0.');
         const every = B.okEvery(a.every);
         if (B.GAP[every] && !a.start) throw new Error('A weekly or every-2-weeks bill needs start: the day the next one is due, YYYY-MM-DD.');
         const end = every === 'month' && a.days_before_month_end != null ? a.days_before_month_end : null;
         if (!B.GAP[every] && a.day == null && end == null) throw new Error('A monthly or yearly bill needs day: the day of the month it’s due (or days_before_month_end).');
-        h.applyOp(uid, 'bill.add', { n: a.name, amount, d: end != null ? null : a.day, end, every, month: a.month, start: a.start, c, sub: !!a.subscription });
+        h.applyOp(uid, 'bill.add', { n: a.name, amount, d: end != null ? null : a.day, end, every, month: a.month, start: a.start, c, sub: !!a.subscription, by: ctx.via || 'an assistant' });
         const s = h.stateOf(uid), b = B.upcoming(s, h.today()).find(x => x.mine && x.n === String(a.name).trim().slice(0, 40));
         return `Added ${said(a.name)}: ${money(amount, s)} ${B.everyText({ every })}${b ? ', due ' + b.due : ''}.`;
       } },
@@ -880,6 +914,26 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         if (!b) throw new Error('No bill called that. Bills: ' + (up.map(x => said(x.n)).join(', ') || 'none yet'));
         if (b.mine) h.applyOp(uid, 'bill.delete', { id: b.id }); else h.applyOp(uid, 'bill.hide', { m: b.m });
         return b.mine ? `Removed ${said(b.n)}.` : `${said(b.n)} won’t show as a bill any more. Its charges are still in Activity.`;
+      } },
+    { name: 'mark_bill_paid', title: 'Mark a bill paid', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Marks a bill the person added as paid now, before the bank shows the charge (paid by phone, in cash, or auto-pay that went through). When the charge comes in later it is the same payment, not a second one. paid: false takes the mark off. Bills Budget it found from repeat charges are paid when their charge comes in. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' }, paid: { type: 'boolean', default: true } }, required: ['name'] },
+      run(uid, a) {
+        const q = norm(a.name), up = B.upcoming(h.stateOf(uid), h.today());
+        const b = up.find(x => norm(x.n) === q) || up.find(x => q && norm(x.n).includes(q));
+        if (!b) throw new Error('No bill called that. Bills: ' + (up.map(x => said(x.n)).join(', ') || 'none yet'));
+        if (!b.mine) return `${said(b.n)} was found from its charges, so it is marked paid when the charge comes in. Nothing to mark by hand.`;
+        const off = a.paid === false;
+        if (B.GAP[b.every]) {
+          h.applyOp(uid, 'bill.paid', { id: b.id, day: h.today(), on: !off });
+        } else {
+          // the month it is for: the one due now (or late), or this month's when it was marked paid already
+          const ym = off ? (b.paid ? h.today().slice(0, 7) : b.due.slice(0, 7)) : b.paid ? null : b.due.slice(0, 7);
+          if (!ym) return `${said(b.n)} is already paid. Next one: ${b.due}.`;
+          h.applyOp(uid, 'bill.paid', { id: b.id, ym, on: !off });
+        }
+        const now = B.upcoming(h.stateOf(uid), h.today()).find(x => x.id === b.id);
+        return off ? `${said(b.n)} isn’t marked paid any more.` : `${said(b.n)} is marked paid.${now ? ' Next one: ' + now.due + '.' : ''} When the bank shows the charge it counts as this payment, not a second one.`;
       } },
     { name: 'bill_reminders', title: 'When bill reminders come', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Sets how early the phone hears about a bill: 1 (the evening before), 2, 3 or 7 days before. Anything earlier than the evening before still gets a last nudge the evening before. Confirm with the user first.',
@@ -983,13 +1037,14 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), ym = B.ymOf(t), d = B.dayOf(t), dim = B.daysIn(ym);
         const prior = []; let m = ym; for (let i = 0; i < 6; i++) { m = B.prevYm(m); if (s.txns.some(x => B.ymOf(x.date) === m)) prior.push(m); }
-        const soFar = mm => B.round2(-s.txns.filter(x => !x.other && !x.hidden && B.ymOf(x.date) === mm && +x.date.slice(8) <= d && x.a < 0 && B.everyday(x.c)).reduce((y, x) => y + x.a, 0));
+        // money back (a return at Winners) comes off, as it does in the budgets: it used to count the top and not the return
+        const soFar = mm => Math.max(0, B.round2(-s.txns.filter(x => !x.other && !x.hidden && B.ymOf(x.date) === mm && +x.date.slice(8) <= d && B.everyday(x.c)).reduce((y, x) => y + x.a, 0)));
         const now = soFar(ym), usual = prior.length ? B.round2(prior.reduce((x, mm) => x + soFar(mm), 0) / prior.length) : null;
         const pace = B.budgetStatus(s, ym, t).filter(b => !B.isHome(b.cat)).map(b => ({ ...b, end: B.round2(b.spent / d * dim) })).filter(b => b.end > b.limit).sort((x, y) => (y.end - y.limit) - (x.end - x.limit));
         const safe = B.safeToSpend(s, t);
         const text = `Day ${d} of ${dim}. Everyday spending so far: ${$(now)}` + (usual != null ? `, ${now > usual ? $(now - usual) + ' more' : $(usual - now) + ' less'} than by this day in a usual month (${$(usual)}).` : '.') +
           (pace.length ? '\nOn pace to go over: ' + pace.map(b => `${b.name} (${$(b.spent)} of ${$(b.limit)}, heading for ${$(b.end)})`).join('; ') + '.' : '\nNo budget is on pace to go over.') +
-          (safe && safe.payday ? `\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}, about ${$(safe.perDay)} a day.` : '');
+          (safe && safe.payday ? `\nSafe to spend until payday (${safe.payday.next}): ${safeWords(safe)}.` : '');
         return { text, data: { currency: B.homeCur(s), day: d, daysInMonth: dim, spentSoFar: now, usualSoFar: usual, overPace: pace.map(b => ({ category: b.cat, name: b.name, spent: b.spent, limit: b.limit, monthEnd: b.end })), safeToSpend: safe ? safe.amount : null } };
       } },
     // ---------- the money calendar ----------
@@ -1033,13 +1088,15 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const out = cards.map(c => { const y = B.cardCycle(s, c, t);
           if (!y) return `${said(c.name)}: owes ${$(Math.max(0, -B.inHome(s, c)))}. No statement dates set (set_card_dates).`;
           return `${said(c.name)}: closes ${y.nextClose} (in ${y.closesIn} days) at about ${$(y.owe)}, due ${y.nextDue}. ${y.left >= 0.5 ? `${$(y.left)} left on the last statement, due ${y.lastDue}${y.late ? ' — LATE' : ''}.` : 'Last statement paid.'}`; });
-        return { text: out.join('\n'), data: { currency: B.homeCur(s), cards: B.cardCycles(s, t) } };
+        // cards with no statement day are in the data too (they were only in the sentence), so an assistant can offer set_card_dates
+        const noDates = cards.filter(c => !B.cardCycle(s, c, t)).map(c => ({ id: c.id, name: c.name, owe: Math.round(Math.max(0, -B.inHome(s, c)) * 100) / 100 }));
+        return { text: out.join('\n'), data: { currency: B.homeCur(s), cards: B.cardCycles(s, t), noDates } };
       } },
     { name: 'set_card_dates', title: 'Set a card’s statement dates', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Saves the day of the month a credit card’s statement closes and the day its payment is due (from the statement). The statement day alone is enough: the payment is then taken as due 21 days later. Safe to spend then takes off only what is due before payday, and the person gets a reminder before the due date. Confirm with the user first.',
       inputSchema: { type: 'object', properties: { card: { type: 'string', description: 'The card’s name' }, close_day: { type: 'number', description: '1 to 31, the statement day' }, due_day: { type: 'number', description: '1 to 31. Optional with close_day: then due 21 days after the statement.' } }, required: ['card'] },
       run(uid, a) { const s = h.stateOf(uid), q = norm(a.card), cards = s.accounts.filter(x => !x.other && x.type === 'Credit card');
-        const c = cards.find(x => norm(x.name) === q) || cards.find(x => norm(x.name).includes(q) || norm(x.inst).includes(q));
+        const c = findAcct(cards, q);
         if (!c) throw new Error('No credit card called that. Cards: ' + (cards.map(x => said(x.name)).join(', ') || 'none'));
         if (a.close_day == null && a.due_day == null) throw new Error('Give close_day (the statement day), due_day, or both.');
         return h.applyOp(uid, 'card.dates', { id: c.id, closeDay: a.close_day ?? null, dueDay: a.due_day ?? null }).msg; } },
@@ -1075,7 +1132,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         if (from > to) throw new Error('from has to be before to.');
         const r = B.report(s, from, to);
         const text = `${from} to ${to}: ${$(r.earned)} in, ${$(r.spent)} out, ${r.kept >= 0 ? 'kept ' + $(r.kept) : $(-r.kept) + ' more out than in'}.\nNeeds ${$(r.nww.needs)}, wants ${$(r.nww.wants)}, kept ${$(r.nww.savings)}${r.nww.pct.needs !== null ? ` (${r.nww.pct.needs}% / ${r.nww.pct.wants}% / ${r.nww.pct.savings}% of what came in)` : ''}.\n\nBy category:\n` +
-          r.byCat.map(c => `- ${said(c.name)} ${$(c.spent)}${c.kids.length ? ' (' + c.kids.map(k => `${said(k.name)} ${$(k.spent)}`).join(', ') + ')' : ''}`).join('\n') + '\n\nTop places:\n' + r.places.slice(0, 10).map(x => `- ${said(x.name)} ${$(x.total)} (${x.count}×)`).join('\n');
+          r.byCat.map(c => `- ${said(c.name)} ${$(c.spent)}${c.kids.length ? ' (' + c.kids.map(k => `${said(k.name)} ${$(k.spent)}`).join(', ') + ')' : ''}`).join('\n') +
+          // money back on things bought before these dates comes off the total, so the lines still add up to it
+          r.back.map(c => `\n- Money back on ${said(c.name)} bought before ${from}: -${$(c.amount)}`).join('') + '\n\nTop places:\n' + r.places.slice(0, 10).map(x => `- ${said(x.name)} ${$(x.total)} (${x.count}×)`).join('\n');
         return { text, data: { currency: B.homeCur(s), ...r, places: r.places.slice(0, 30) } };
       } },
     { name: 'undo_last_change', title: 'Undo the last change', annotations: { destructiveHint: true },
@@ -1127,7 +1186,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     if (!p) return { error: 'Unknown prompt: ' + String(params.name).slice(0, 60) + '. Prompts: ' + PROMPTS.map(x => x.name).join(', ') };
     return { description: p.description, messages: [{ role: 'user', content: { type: 'text', text: p.text } }] };
   };
-  async function rpc(uid, msg, ro = false) {
+  async function rpc(uid, msg, ro = false, via = null) {
     const { id, method } = msg || {}, params = msg && msg.params && typeof msg.params === 'object' ? msg.params : {};
     const ok = result => ({ jsonrpc: '2.0', id, result });
     const fail = (code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
@@ -1176,22 +1235,29 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         }
         const same = SAME[t.name] && SAME[t.name](args, s), k = same && sha(JSON.stringify([uid, t.name, same.key])), was = k && added.get(k);
         if (was && Date.now() - was.at < SAME_MS && args.again !== true) return ok({ content: [{ type: 'text', text: `Already added a moment ago: ${same.what}. Nothing new was added. If the person really means a second one, call it again with again: true.` }] });
-        const out = t.run(uid, args);   // noted before waiting, so the same call twice in one batch adds once
+        const out = t.run(uid, args, { via });   // noted before waiting, so the same call twice in one batch adds once
         if (k) { for (const [x, v] of added) if (Date.now() - v.at >= SAME_MS) added.delete(x); added.set(k, { uid, at: Date.now() }); }
         // $ amounts are Canadian dollars: an answer that doesn't say so already says it once, at the end
         // A tool can answer { text, data }: data goes out as structuredContent for apps (like Home it) that read numbers
         const res = await out, data = res && typeof res === 'object' ? res.data : undefined;
         if (!t.annotations.readOnlyHint && h.afterWrite) h.afterWrite(uid);
         let text = String(res && typeof res === 'object' ? res.text : res); if (home === 'CAD' && /\$\d/.test(text) && !/\bCAD\b/.test(text)) text += '\n(Amounts are in CAD.)';
-        return ok({ content: [{ type: 'text', text }], ...(data ? { structuredContent: data } : {}) }); }
+        return ok({ content: [{ type: 'text', text }], ...(data ? { structuredContent: withSummary(text, data) } : {}) }); }
       catch (e) { return ok({ content: [{ type: 'text', text: e.message }], isError: true }); }
     }
     return fail(-32601, 'Method not found: ' + method);
   }
+  // Some assistants (Claude among them) read only structuredContent when a tool sends it, and never see the sentence.
+  // The sentence carries what the numbers don't (a card with no statement dates, "a guess", "confirm with the person"),
+  // so it goes first in the data too, as summary. Apps that read the numbers (Home it, Split it) are unaffected.
+  function withSummary(text, data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data) || 'summary' in data) return data;
+    return { summary: text, ...data };
+  }
   // A header value may come base64-encoded as =?base64?...?= (for names that aren't plain ASCII)
   const unwrap = v => { const m = /^=\?base64\?(.*)\?=$/.exec(String(v ?? '')); if (!m) return v === undefined ? undefined : String(v); try { return Buffer.from(m[1], 'base64').toString('utf8'); } catch { return ''; } };
   const LIST_CACHE = { ttlMs: 300000, cacheScope: 'private' };   // the tool descriptions carry this person's own categories
-  async function modern(req, uid, msg, ro, pv) {
+  async function modern(req, uid, msg, ro, pv, via = null) {
     const { id, method } = msg, params = msg.params || {};
     const err = (http, code, message, data) => [http, { jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data ? { data } : {}) } }];
     if (msg.jsonrpc !== '2.0' || typeof method !== 'string') return err(400, -32600, 'Invalid request');
@@ -1207,11 +1273,19 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     if (method === 'prompts/list') return done({ prompts: PROMPTS.map(promptInfo), ...LIST_CACHE });
     if (method === 'prompts/get') { const r = promptGet(params); return r.error ? err(400, -32602, r.error) : done(r); }
     if (method === 'tools/list' || method === 'tools/call') {
-      const r = await rpc(uid, { jsonrpc: '2.0', id, method, params }, ro);
+      const r = await rpc(uid, { jsonrpc: '2.0', id, method, params }, ro, via);
       if (r.error) return err(400, r.error.code === -32002 ? -32602 : r.error.code, r.error.message);
       return done(method === 'tools/list' ? { ...r.result, ...LIST_CACHE } : r.result);
     }
     return err(404, -32601, 'Method not found: ' + method.slice(0, 60));
+  }
+  // Who is calling, for "Added by Muse" on what an assistant adds: the name the assistant gave when it connected, or
+  // the key's label. The key your other apps use counts as them. (Bills Muse added said "Added by you".)
+  function viaOf(who) {
+    if (!who) return null;
+    if (who.kind === 'key') return who.apps ? 'your other apps' : String(who.label || '').trim().slice(0, 40) || 'an assistant';
+    const c = Object.hasOwn(store.clients, who.client || '') ? store.clients[who.client] : null;
+    return (c && String(c.name || '').trim().slice(0, 40)) || 'an assistant';
   }
   async function mcp(req, res, url) {
     if (req.method === 'OPTIONS') return json(res, 204);
@@ -1225,9 +1299,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     try { body = JSON.parse(await readText(req)); } catch { return json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
     // 2026-07-28 and later: one request per POST, named in params._meta (see modern below)
     const pv = body && !Array.isArray(body) && typeof body === 'object' && body.params && typeof body.params === 'object' && body.params._meta && typeof body.params._meta === 'object' ? body.params._meta[META + 'protocolVersion'] : undefined;
-    if (pv !== undefined) { const [code, out] = await modern(req, uid, body, !!who.ro, pv); return out === undefined ? json(res, code) : json(res, code, out); }
+    if (pv !== undefined) { const [code, out] = await modern(req, uid, body, !!who.ro, pv, viaOf(who)); return out === undefined ? json(res, code) : json(res, code, out); }
     if (Array.isArray(body) && body.length > MAX_BATCH) return json(res, 200, { jsonrpc: '2.0', id: null, error: { code: -32600, message: `Too many calls in one batch (${MAX_BATCH} at most). Send them in smaller groups.` } });
-    const out = Array.isArray(body) ? (await Promise.all(body.map(m => rpc(uid, m, !!who.ro)))).filter(Boolean) : await rpc(uid, body, !!who.ro);
+    const out = Array.isArray(body) ? (await Promise.all(body.map(m => rpc(uid, m, !!who.ro, viaOf(who))))).filter(Boolean) : await rpc(uid, body, !!who.ro, viaOf(who));
     if (!out || (Array.isArray(out) && !out.length)) return json(res, 202);
     return json(res, 200, out);
   }

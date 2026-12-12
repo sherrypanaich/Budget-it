@@ -62,7 +62,8 @@ test('the numbers are the app’s own, and the answer says they’re Canadian do
   has(await ok('safe_to_spend', {}), `: ${$(B.safeToSpend(s, day()).amount)}, about`);
   { // Home it reads the same numbers as data
     const r = await rpc(key, 'tools/call', { name: 'safe_to_spend', arguments: {} }), d = r.structuredContent, want = B.safeToSpend(s, day());
-    assert.deepEqual(d, { safe: want.amount, perDay: want.perDay, until: want.payday.next, currency: 'CAD', bills: want.bills.map(b => ({ name: b.n, amount: b.a, date: b.due })),
+    // (since v1.11.2 the sentence comes first as summary, and chequing, cards and the bills total are in it too)
+    assert.deepEqual(d, { summary: r.content[0].text, safe: want.amount, perDay: want.perDay, until: want.payday.next, currency: 'CAD', cash: want.cash, cards: want.cards, billsTotal: want.billsTotal, bills: want.bills.map(b => ({ name: b.n, amount: b.a, date: b.due })),
       payday: { next: want.payday.next, days: want.payday.days, last: want.payday.last, amount: want.payday.amount, every: want.payday.every } });
     assert.ok(d.payday.last < d.payday.next);   // Home it adds up the shifts since the last pay
     assert.match(d.until, /^\d{4}-\d\d-\d\d$/);

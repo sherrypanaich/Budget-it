@@ -13,6 +13,60 @@
 - **Budgets:** the long wall of categories without a budget folds into one line, "Budget another category".
 - A bill no longer says "Added by you".
 
+## v1.11.2 · December 11, 2026
+
+**Card payment days add up.** A card payment counts once while it travels between chequing and the card, pay and refunds land in the right place, your assistant hears the whole answer, and cards read like cards.
+
+### Fixed
+- **A card payment counts once while it is on its way.** American Express takes a pre-authorized payment off the card two to four days before it leaves chequing. For those days the card looked paid while the money was still in chequing, so safe to spend and the money calendar were too high by the whole payment. It now counts as a payment leaving chequing until chequing shows it. When chequing pays first and the card shows it days later, the payment was counted twice; the card now counts as paid, and its statement is no longer reminded or called late. Only a payment like the ones before it counts (the same card, paid from the same chequing line), so a refund or a payment from another bank is left alone.
+- **Your assistant hears the whole answer.** Some assistants, Claude among them, read only the numbers of an answer when it has numbers, so they never saw the sentence that came with them. A card with no statement dates was in the sentence only, so the assistant was told there were no cards at all. Every answer with numbers now carries its sentence first.
+- **Cards with no statement dates are in the numbers too**, so an assistant can offer to set them.
+- **Pay is pay, and a refund is a refund.** A paycheque the bank filed as a transfer ("... - Direct deposit") counted as a transfer, so that month's income was short by the whole cheque, and pay day could be missed. Money back from a store you bought from counted as income, so it looked like pay while the purchase stayed in full under Shopping. Pay now counts as income, and a refund goes back under what you bought, for what comes in from now on and for the last 120 days. Money from a person (an e-Transfer), card payments, interest, gig pay from a place you also order from (it has to come back to the account you paid with to be a refund), and anything you put in a category yourself or have a rule for are left as they are.
+- **A month when more came back than went out reads right.** When money back in a category (a deposit returned, a big refund) was more than what went out that month, the month report said "Home & bills -140%" and the summary "-$120.00". They now say "$120.00 more came back than went out".
+- **Below zero, safe to spend says so plainly.** With more due before payday than there is in chequing, an assistant heard "-$300.00, about $0.00 a day" in safe to spend and the spending check-in. It now hears "nothing, $300.00 short of what is due before then".
+
+### Improved
+- **Cards read like cards.** An American Express card that the bank names after the card holder ("Jane Doe -40213") reads "American Express", and a card the bank calls "VISA CAD" reads "CIBC Visa". A name you typed yourself is kept. The new names show after the bank's next update.
+- **Safe to spend tells your assistant what it is made of:** chequing, what the cards take, and the bills before payday.
+- **Two cards from one bank stay apart.** When two cards would read the same (two American Express cards), each keeps its last four digits after the name.
+- **When a bank last updated, in your own time.** Your assistant hears "today at 2:41 PM" instead of a time in UTC.
+
+## v1.11.1 · December 11, 2026
+
+**Bills you can trust.** A loan paid early counts as paid, takeout is no longer a bill, and a bill your assistant added says so.
+
+### New
+- **Mark a bill paid by hand.** Paid Rogers by phone and the bank hasn't shown it yet? Your assistant can mark the bill paid now (mark_bill_paid), so it leaves your reminders and safe to spend. When the charge comes in it counts as the same payment, not a second one.
+
+### Fixed
+- **A bill every 2 weeks paid a few days early is paid.** The car loan due on the 21st and sent on the 19th stayed "due in 2 days". The reminder still came the evening before, and safe to spend held the money back a second time. Sent 5 days early, it read late after the due day. A payment now counts for the due day it is nearest to, up to 6 days early (3 for a weekly bill).
+- **Takeout isn't a bill.** Pizza bought twice on about the same day of the month showed among your bills, was held back in safe to spend and got a reminder. Outside Home & bills, Streaming & apps, Fitness, Education and Fees, a charge now has to be a known subscription, or the same price for three months or more, before it counts as a bill.
+- **A bill an assistant added says who added it.** Bills Muse added read "Added by you". A bill added through an assistant now keeps the assistant's name, for example "Added by Muse". Bills added before this update have no record of who added them.
+- **Pay split in two is one payday.** Pay that lands partly in chequing and partly in savings read "about $1,000" for $2,000 every 2 weeks, and the money calendar added half of it. Pay now reads the whole amount, and the money calendar adds the part that lands in chequing.
+- **Pay that comes early for a holiday keeps its day.** Pay every 2 weeks on Fridays that came on the Thursday before Christmas moved every payday after it to Thursdays, so the next one read late on the Friday. Paydays now keep the day most of the last three came on.
+- **A return on a card isn't a card payment.** A $59.99 return at Winners on the card and a $59.99 e-Transfer for a gift from chequing the same week became one transfer, so both dropped out of spending. Money back from a place you bought from on that card now stays a return.
+- **A new budget starts fresh.** A budget set with rollover took last month's leftover as if it had a budget then ($500 for groceries read $900), and one with "carry overspending" took last month's spending off (dining set to $300 read $0). The month a budget is set has nothing carried in; the month after rolls over as before.
+- **How the month ends, on its last day.** Asked on Dec 31, it counted the next six weeks instead, with January's and February's rent, and said chequing would end the month below zero. It now answers for today, with rent on the 1st still taken out of what is free before the next pay.
+- **Rent you share is still a bill.** After December's rent went to Split it and only your third of it counted, Rent dropped off your bills, out of safe to spend and the reminders, because $550 didn't look like the $1,650 of other months. A bill now counts what leaves the bank, so January's $1,650 is still planned for.
+- **A charge sent to Split it follows the expense there.** You sent a $90 Costco run to the House group with only your share counted, then deleted it in Split it (or took Jo off it). Budget it kept counting $30 as yours and $60 as owed back by housemates. Now, once Split it is checked again (every 10 minutes), a deleted expense makes the whole charge yours again and a changed split changes what is owed back, the same as for a charge divided from To split.
+- **"What needs me" warns about rent due on the 1st.** On Dec 29 to 31 your assistant's list left out the rent due Jan 1 because December's was paid, though the reminder still came the evening before. A bill due in the next 3 days is listed even when the last one was paid.
+- **Your assistant stops nagging about going over budget.** "What needs me" listed "Shopping is over budget by $33.26" though overspending just carries over and there is nothing to do. It is gone from that list, as it is from Needs you in the app and on Home it. Ask about your budgets and you still get the full picture.
+- **A return isn't one of your top places.** A $59.99 top bought at Winners and taken back left Shopping at $0, but "where most money went" (spending_summary, the report for any dates and By store in Reports) still listed "Winners $59.99". Money back at a place now comes off that place, and a place you only got money back from isn't listed.
+- **The report for any dates counts money back on something bought earlier.** A top bought in November and returned in December dropped out of December's report, so it read $59.99 more out (and less kept) than the month's money out on spending_summary and month_report. The return now comes off the total, and your assistant is told which category it was ("Money back on Shopping bought before 2026-12-01").
+- **A return counts in the spending check-in.** "Everyday spending so far" counted the top and not the return, so it read $59.99 more than your budgets did. Money back now comes off, as it does in the budgets.
+- **Searching for an amount finds that amount.** Asked for the $90 charge, your assistant got every $1,636.90 paycheque, and "12" found anything with 12 in it. "90" now finds $90.00 to $90.99 and "64.20" finds $64.20 ("$1,636.90" with its comma works too). A charge where only your share counts is also found by its whole amount, so the $90 Costco run you shared turns up.
+- **Your year by main category.** The year review listed Transport and Gas apart, so "Transport" read $307 less than the report for the same year. It now gives main categories with the smaller ones inside ("Transport $3,098.92 (Gas $307.00)"), the same as the other reports. One subscription now reads "1 subscription costs".
+- **Taking money out of a goal says what came out.** Taking $500 from a goal with $150 in it took the $150 but said "Took out $500". It now says "Took out $150, all that was in it", and a goal with nothing in it says so.
+- **"Amex" is your American Express card.** Since the card took the name "American Express card", asking your assistant to plan paying off "my Amex", make a goal to pay it off or set its statement dates found no card. "Amex" and "my" now work, and the payoff plan also finds a card or loan by its bank, as goals already did.
+- **A bill the bank hasn't shown yet is still held back.** Fido due on the 20th that hadn't come through by the 21st dropped out of safe to spend, which went up $55, then down again when the charge came in. The car loan did the same the day after its due day. A bill up to 3 days late now stays held back, as the money calendar already had it. Late for longer, it was most likely paid under another name, and isn't held back twice.
+- **The amount a day doesn't jump while a bill is a day late.** A weekly swim class in your Fun budget a day late took every class left that month off what was set aside, so "about $5.75 a day" read $11.22 for three days. Spotify a day late did the same with its $12. A bill a few days late, and the payments after it this month, stay set aside.
+- **Your share of a house bill stays spoken for until you pay it.** On Jan 1, once Split it posted the rent Jo pays, its next due day moved to February, so your $1,100 share dropped out of safe to spend and the money calendar until you sent it. It now stays held back for a week after Split it posts it, or until a settle-up to Jo comes through. This needs Split it 2.10.1.
+- **December's recap comes even if the laptop was off on New Year's Day.** The "how last month went" notification only went on the 1st, so with the laptop off on Jan 1 December's never came. It now goes the first morning the laptop is on in the first week of the month, once.
+- **"Chequing is running low" comes once each time it runs low.** One low stretch from Dec 26 to Jan 9 sent it on Dec 26, again on the 28th, on Jan 1 and on Jan 7, because it was tied to the month and the week of the month. It now comes once until chequing is back up, and comes again the next time it runs low.
+- **The payoff plan for your car loan uses its real payment.** With no payment saved on the loan, asking how long the car loan takes to pay off got "pay $1,261 a month to clear it in a year", though its $232.66 every 2 weeks was already on your bills. It now uses that bill, about $504 a month, and says so.
+- **No money notifications in the middle of the night.** Banks post overnight, so an update at 3 AM sent "$520.00 at Best Buy", "New subscription: Spotify" and "Groceries is at 87%" to your phone then. From midnight to 8 AM what a bank update finds now waits, and goes out after 8 in the morning, once. More than three at once (a night's worth, or the first update after a few days off) come as one notification that lists them, not a row of buzzes; each is still in the app.
+- **One reminder for a bill you pay in Split it.** Internet that you pay and split with the house came as "Internet is due tomorrow" from Split it in the morning and again from Budget it at 6 PM. When Split it is linked and its own bill reminders reach your phone, Budget it now leaves that bill out of its evening reminder. Bills Split it doesn't remind you of are reminded as before. This needs Split it 2.10.1.
+
 ## v1.11.0 · December 8, 2026
 
 **Accounts that add up at a glance.** Totals on Accounts, pop-ups that end like your other apps, and a sign-in page with the new look.
@@ -132,6 +186,7 @@
 - “What’s left until then?” on Home is easier to tap.
 - “What it can do” under Your AI assistant lists plain sentences instead of code names.
 - Budget rows show whole dollars left, the same as the other rows.
+
 ## v1.9.2 · December 5, 2026
 
 **A shorter Home.** Home no longer repeats your budgets and bills, which have their own pages.

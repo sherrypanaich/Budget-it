@@ -31,9 +31,10 @@ test('safe to spend holds back the next weekly payments of a bill that is late t
   opsAt(T)['bill.add'](s, { n: 'Swim class', amount: 30, every: 'week', start: '2026-12-01', c: 'fun' });
   const after = B.safeToSpend(s, T), mine = after.bills.filter(x => x.n === 'Swim class');
   const want = []; for (let d = '2026-12-08'; d < p.next; d = B.addDays(d, 7)) want.push(d);
-  assert.deepEqual(mine.map(x => x.due), want);
-  assert.ok(mine.every(x => !x.late && x.days > 0));
-  assert.equal(after.amount, Math.round((before.amount - 30 * want.length) * 100) / 100);
+  // the late one (2 days late, the bank may not have shown it yet) is held back too, as on the money calendar (v1.11.1)
+  assert.deepEqual(mine.map(x => x.due), ['2026-12-01', ...want]);
+  assert.ok(mine.slice(1).every(x => !x.late && x.days > 0)); assert.equal(mine[0].late, true);
+  assert.equal(after.amount, Math.round((before.amount - 30 * (want.length + 1)) * 100) / 100);
 });
 
 test('a monthly bill that is late today is still on the money calendar next month', () => {

@@ -186,7 +186,7 @@ test('linked: shared charges, paybacks and settle-ups are suggested, and yes and
   const y = await me.call('POST', '/api/splitit/matches', { id: 'share:' + g.id, act: 'accept' });
   assert.equal(y.status, 200, JSON.stringify(y.data)); assert.match(y.data.msg, /Only your share/);
   const now = (await me.state()).txns.find(x => x.id === g.id);
-  assert.equal(Math.round(-now.a * 100), Math.round(total / 2)); assert.equal(now.splitMatch.kind, 'share');
+  assert.equal(Math.round(-now.a * 100), Math.round(total / 2)); assert.equal(now.splitMatch.kind, 'share');   // your share as Split it sent it (yourShareCents), odd cents included
   // yes to the payback, from the assistant: confirmed in Split it too
   assert.match((await tool('accept_split_match', { id: 'payback:etin' })).text, /paid back.*confirmed in Split it/);
   assert.ok(calls.some(([n, a]) => n === 'confirm_payment' && a.from === 'Mo' && a.amount === 45.5));

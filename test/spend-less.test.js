@@ -11,7 +11,7 @@ const sample = require('../sample');
 const makeOps = require('../ops');
 
 const T = (date, m, a, c, o = {}) => ({ id: Math.random().toString(36).slice(2), date, acct: 'chk', m, a, c, note: '', ...o });
-const base = o => ({ accounts: [{ id: 'chk', name: 'SATWINDER PANAICH -81005', type: 'Chequing', mask: '81005', bal: 1943 }], txns: [], budgets: {}, rollover: {}, rules: [], goals: [], hiddenBills: [], ...o });
+const base = o => ({ accounts: [{ id: 'chk', name: 'JANE DOE -40213', type: 'Chequing', mask: '40213', bal: 1943 }], txns: [], budgets: {}, rollover: {}, rules: [], goals: [], hiddenBills: [], ...o });
 const ops = () => makeOps(B, { today: () => '2026-12-05', rid: p => p + Math.random().toString(16).slice(2, 8), sample }).OPS;
 const PAGE = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
 
