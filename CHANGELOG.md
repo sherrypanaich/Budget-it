@@ -1,5 +1,18 @@
 # What's new in Budget it
 
+## v1.12.0 · December 11, 2026
+
+**Bills you can read at a glance.** What is left to pay in three groups, and two columns on your laptop.
+
+### Improved
+- **Trends says it in words.** When more money came back in a category than went out that month, the page says so instead of "down 166%".
+- **Plans: Cards to pay, Bills, Subscriptions.** What is left to pay this month sits in three groups, each with its total. Paid ones fold away under them ("3 paid"), so the list is what still needs money.
+- **All your cards are there.** Every credit card that owes money is under Cards to pay. A card with no statement day yet shows what is owing now and asks for the day, instead of being left out.
+- **Two columns on a small laptop.** A 14-inch laptop shows a page 960 wide, and every page there was one stretched column with the amount far from its name. From 880 wide, every page is two phone-wide columns: bills beside the calendar and goals, accounts beside the chart.
+- **Needs you is calmer.** A budget that is over or nearly used is no longer listed: there is nothing to do about it, and Budgets shows it.
+- **Budgets:** the long wall of categories without a budget folds into one line, "Budget another category".
+- A bill no longer says "Added by you".
+
 ## v1.11.2 · December 11, 2026
 
 **Card payment days add up.** A card payment counts once while it travels between chequing and the card, pay and refunds land in the right place, your assistant hears the whole answer, and cards read like cards.
