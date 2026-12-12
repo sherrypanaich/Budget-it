@@ -1,6 +1,6 @@
 # What's new in Budget it
 
-## v1.12.0 · December 10, 2026
+## v1.12.0 · December 11, 2026
 
 **Bills you can read at a glance.** What is left to pay in three groups, and two columns on your laptop.
 
