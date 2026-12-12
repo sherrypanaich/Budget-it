@@ -1,5 +1,15 @@
 # What's new in Budget it
 
+## v1.13.0 · December 12, 2026
+
+**Card details from your bank.** A bank that shares them through Plaid can fill in each card's statement, minimum payment, due date and interest rate.
+
+### New
+- **Card details from the bank.** Under each bank with a credit card, Accounts has a tick, "Card details from the bank". With it on, each card shows the last statement's balance, the minimum payment, the due date and the interest rate the bank reports, and Plans, Coming up, reminders and safe to spend use them. It uses Plaid's Liabilities, which has its own monthly fee per bank for as long as that bank stays connected, so it stays off until you switch it on, bank by bank. Before switching it on, Budget it asks Plaid (a free request) whether that bank shares card details at all, and refuses with a note when it doesn't. A bank that wants you to allow them first says so, and Reconnect asks for them.
+- **Typed days still work.** A statement day or due day you typed wins over the bank's days, and every card without card details keeps using them. The bank's numbers are used for its own statement only, and fall back to the typed days after 45 days without an answer.
+- **The bank's interest rate in the payoff planner**, unless you typed one.
+- **For your assistant:** set_card_details switches card details on or off for a bank (with the fee said first). card_statements gives the minimum payment and interest rate, and bank_updates says which banks have card details on.
+
 ## v1.12.0 · December 11, 2026
 
 **Bills you can read at a glance.** What is left to pay in three groups, and two columns on your laptop.

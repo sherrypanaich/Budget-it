@@ -23,7 +23,7 @@ const dns = require('dns');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const VERSION = '1.12.0';
+const VERSION = '1.13.0';
 const STARTED = Date.now();
 
 // Optional settings file next to this one: KEY=value per line (see budget-it.env.example).
@@ -189,7 +189,7 @@ function viewFor(uid) {
         otherTx.push({ ...pick(x, ['date', 'm', 'a', 'c', 'pending', 'orig']), id: id + ':' + x.id, acct: id + ':' + a.id, other: true, fresh: false });
     }
   }
-  const items = Object.entries(db.items).filter(([, i]) => i.uid === uid).map(([id, i]) => ({ id, inst: i.inst, error: i.error || null, syncedAt: i.syncedAt || null, every: everyOf(i), nextAt: nextAt(i), extras: paidExtras(i, stateOf(uid), id) }));
+  const items = Object.entries(db.items).filter(([, i]) => i.uid === uid).map(([id, i]) => ({ id, inst: i.inst, error: i.error || null, syncedAt: i.syncedAt || null, every: everyOf(i), nextAt: nextAt(i), extras: paidExtras(i, stateOf(uid), id), cards: cardsOf(i, stateOf(uid), id) }));
   // The other people here, so an account can be shared with some of them by name
   // (everyone on this install, your friends first)
   const fr = friendsOf(uid);
@@ -333,7 +333,58 @@ const wantsExtra = (it, s, itemId, what) => plaid.extras === 'on' || (plaid.extr
 // The extras this bank has at Plaid, each with a monthly fee of its own: 'bills' (Recurring Transactions) and
 // 'investments' (Holdings). Plaid keeps charging for them while the connection exists, asked or not: the only way to
 // drop one is to disconnect the bank and connect it again (new banks get Transactions only unless PLAID_EXTRAS=on).
-const paidExtras = (it, s, itemId) => [hasExtra(it, s, itemId, 'bills') && 'bills', hasExtra(it, s, itemId, 'holdings') && 'investments'].filter(Boolean);
+const paidExtras = (it, s, itemId) => [hasExtra(it, s, itemId, 'bills') && 'bills', hasExtra(it, s, itemId, 'holdings') && 'investments', it.has && it.has.cards && 'card details'].filter(Boolean);
+// ---------- card details from the bank (Plaid Liabilities) ----------
+// A bank's cards can bring their statement day and balance, minimum payment, due date and interest rate. It is a paid
+// extra per bank, so it is only ever asked for a bank the person switched on (it.cards), and only once a day.
+const CARDS_EVERY = 20 * HOUR, INST_RECHECK = 30 * DAY;
+// Plaid's answers that mean this bank (or these cards) doesn't share card details: switched off again, nothing to pay for
+const CARDS_NO = new Set(['PRODUCTS_NOT_SUPPORTED', 'NO_LIABILITY_ACCOUNTS', 'INSTITUTION_NOT_SUPPORTED', 'NO_ACCOUNTS']);
+// ...that the person has to allow it first (Reconnect asks them), or that this Plaid account can't use it yet
+const CARDS_ALLOW = new Set(['ADDITIONAL_CONSENT_REQUIRED', 'ACCESS_NOT_GRANTED', 'PRODUCT_NOT_READY']);
+const CARDS_PLAN = new Set(['INVALID_PRODUCT', 'PRODUCTS_NOT_ENABLED', 'PRODUCT_NOT_ENABLED', 'INVALID_API_KEYS']);
+const hasCards = (s, itemId) => s.accounts.some(a => a.item === itemId && a.type === 'Credit card' && !a.disconnected);
+// Does this bank share card details through Plaid? true, false, or null when Budget it can't tell (no institution id,
+// or Plaid couldn't be asked). Asking is free; the answer is kept for a month.
+async function cardSupport(it) {
+  if (!it.instId || !plaid.configured) return null;
+  db.instInfo = db.instInfo || {};
+  const had = db.instInfo[it.instId];
+  if (had && Date.now() - had.at < INST_RECHECK) return had.products.includes('liabilities');
+  try {
+    const inst = await plaid.institution(it.instId), products = Array.isArray(inst.products) ? inst.products.filter(x => typeof x === 'string').slice(0, 40) : [];
+    db.instInfo[it.instId] = { products, at: Date.now() }; saveDb();
+    return products.includes('liabilities');
+  } catch { return had ? had.products.includes('liabilities') : null; }
+}
+// What the page and the assistant show about one bank's card details
+const cardsOf = (it, s, itemId) => !hasCards(s, itemId) ? null : {
+  on: !!it.cards, paying: !!(it.has && it.has.cards), at: it.cardsAt || null, note: it.cardsNote || null,
+  shares: it.instId && db.instInfo && db.instInfo[it.instId] ? db.instInfo[it.instId].products.includes('liabilities') : null };
+async function setCardDetails(uid, itemId, on) {
+  const it = Object.hasOwn(db.items, itemId) ? db.items[itemId] : null;
+  if (!it || it.uid !== uid) bad('That bank isn’t connected.');
+  const s = stateOf(uid);
+  if (!on) {
+    it.cards = false; saveDb(); changed([uid]);
+    return it.has && it.has.cards ? `Budget it stops asking ${it.inst} for card details and goes back to the days you typed. Plaid keeps charging its monthly fee for them while ${it.inst} stays connected: to end it, disconnect ${it.inst} and connect it again.`
+      : `Card details from ${it.inst} are off. Budget it uses the statement days you typed.`;
+  }
+  if (!hasCards(s, itemId)) bad(`${it.inst} has no credit card in Budget it.`);
+  if (it.error === 'login') bad(`${it.inst} needs you to sign in again first. Tap Reconnect.`);
+  const shares = await cardSupport(it);
+  if (shares === false) bad(`${it.inst} doesn’t share card details through Plaid, so switching them on would only add a fee. Type the statement day and due day on the card instead.`);
+  it.cards = true; delete it.cardsNote; delete it.cardsAt; saveDb();
+  const r = await syncItem(itemId, { manual: true }).catch(e => ({ err: e.message }));
+  changed([uid]);
+  if (r && r.err) return `Card details are on for ${it.inst}, but the update failed: ${r.err}`;
+  const note = it.cardsNote;
+  if (note === 'none') { it.cards = false; saveDb(); changed([uid]); return `${it.inst} answered that its cards have no details to share, so card details are off again. Type the statement day and due day on the card instead.`; }
+  if (note === 'allow') return `${it.inst} wants you to allow card details first: tap Reconnect on ${it.inst} in Budget it and allow them. Budget it then fills them in.`;
+  if (note === 'plan') { it.cards = false; saveDb(); changed([uid]); return 'Your Plaid account can’t use card details (Liabilities) yet. Switch it on in the Plaid dashboard (Products), then try again.'; }
+  const n = s.accounts.filter(a => a.item === itemId && a.fromBank).length;
+  return `Card details are on for ${it.inst}${n ? `: ${n} card${n === 1 ? '' : 's'} now show${n === 1 ? 's' : ''} the statement, minimum payment, due date and interest rate from the bank` : ''}. Plaid charges a monthly fee for this bank while it stays connected.`;
+}
 const HOLD_EVERY = 20 * HOUR, BILLS_EVERY = 7 * DAY;   // holdings once a day at most, Plaid's bill list once a week (unless Update is tapped or Plaid says they changed)
 
 async function syncOnce(itemId, opts = {}) {
@@ -375,6 +426,27 @@ async function syncOnce(itemId, opts = {}) {
         for (const a of ac.accounts) if (a.type === 'investment') { const x = s.accounts.find(y => y.id === 'p_' + a.account_id); if (x) x.holdings = B.plaidHoldings(hr, a.account_id); }
         it.has = { ...it.has, holdings: true }; it.holdAt = started; delete it.holdNews;
       } catch (e) { if (e.code === 'NETWORK' || plaid.needsLogin(e.code)) throw e; }
+    }
+    // Card details (statement, minimum payment, due date, interest), only for a bank the person switched on
+    const credit = (ac.accounts || []).filter(a => a.type === 'credit');
+    // (one waiting to be allowed is asked again after Reconnect, not at every update)
+    if (it.cards && credit.length && !['allow', 'plan'].includes(it.cardsNote) && (opts.manual || it.cardsNews || started - (it.cardsAt || 0) >= CARDS_EVERY)) {
+      try {
+        const got = B.plaidCards(await plaid.liabilities(token, credit.map(a => a.account_id)), started);
+        if (gone()) return { added: 0 };
+        for (const [aid, f] of Object.entries(got)) {
+          const x = s.accounts.find(y => y.id === 'p_' + aid); if (!x) continue;
+          x.fromBank = f;
+          // the bank's purchase rate for the payoff planner, unless the person typed one (account.debt clears aprBank)
+          if (f.apr != null && (x.apr == null || x.aprBank)) { x.apr = f.apr; x.aprBank = true; }
+        }
+        it.has = { ...it.has, cards: true }; it.cardsAt = started; delete it.cardsNews; delete it.cardsNote;
+      } catch (e) {
+        if (e.code === 'NETWORK' || plaid.needsLogin(e.code)) throw e;
+        it.cardsNote = CARDS_NO.has(e.code) ? 'none' : CARDS_ALLOW.has(e.code) ? 'allow' : CARDS_PLAN.has(e.code) ? 'plan' : 'later';
+        it.cardsAt = started;   // asked again on the next day's turn, not at every look
+        if (it.cardsNote === 'none') it.cards = false;
+      }
     }
     if (gone()) return { added: 0 };
     B.useCats(s);
@@ -527,12 +599,13 @@ function plaidHook(msg) {
   }
   if (type === 'ITEM' && code === 'LOGIN_REPAIRED') { it.error = null; delete it.loginTold; delete it.expiring; saveDb(); return syncSoon(itemId, Math.min(HOOK_WAIT, 5e3)); }
   if (type === 'ITEM' && code === 'USER_PERMISSION_REVOKED') { it.error = 'login'; saveDb(); changed([it.uid]); return; }
-  if ((type === 'TRANSACTIONS' && code === 'SYNC_UPDATES_AVAILABLE') || type === 'HOLDINGS' || (type === 'TRANSACTIONS' && code === 'RECURRING_TRANSACTIONS_UPDATE')) {
+  if ((type === 'TRANSACTIONS' && code === 'SYNC_UPDATES_AVAILABLE') || type === 'HOLDINGS' || (type === 'LIABILITIES' && it.cards) || (type === 'TRANSACTIONS' && code === 'RECURRING_TRANSACTIONS_UPDATE')) {
     // The bank has news. It is collected right away when the bank's turn has come (or it was only just connected);
     // otherwise it waits for its turn, so a bank set to once a day is asked once a day however often Plaid writes.
     it.news = Date.now();
     if (type === 'HOLDINGS') it.holdNews = true;
     if (code === 'RECURRING_TRANSACTIONS_UPDATE') it.billsNews = true;
+    if (type === 'LIABILITIES') it.cardsNews = true;
     saveDb();
     if (isYoung(it) || isDue(it)) syncSoon(itemId, HOOK_WAIT, { ifDue: true });
     return;
@@ -555,7 +628,7 @@ function setBankEvery(uid, itemId, hours) {
   return `${it.inst} updates ${everyText(h)}`;
 }
 // For the assistant: each bank, how often it updates, and the requests made to Plaid
-const bankUpdates = uid => ({ banks: Object.entries(db.items).filter(([, i]) => i.uid === uid).map(([id, i]) => ({ id, name: i.inst, hours: everyOf(i), how: everyText(everyOf(i)), lastUpdate: i.syncedAt || null, next: nextAt(i), needsSignIn: i.error === 'login', extras: paidExtras(i, stateOf(uid), id) })),
+const bankUpdates = uid => ({ banks: Object.entries(db.items).filter(([, i]) => i.uid === uid).map(([id, i]) => ({ id, name: i.inst, hours: everyOf(i), how: everyText(everyOf(i)), lastUpdate: i.syncedAt || null, next: nextAt(i), needsSignIn: i.error === 'login', extras: paidExtras(i, stateOf(uid), id), cards: cardsOf(i, stateOf(uid), id) })),
   requests: plaid.configured ? plaidCalls() : null });
 async function syncAll(uid) {
   let added = 0, banks = 0; const errors = [];
@@ -1356,7 +1429,7 @@ const PUBLIC_FILES = new Set(['/manifest.webmanifest', '/sw.js', '/qr.js', '/ico
 // ---------- the assistant connector and accounts ----------
 // (a handed-over sign-in can't approve an assistant with one tap: the page asks for the name and password instead)
 const mcp = require('./mcp')({ DATA_DIR, users: () => users, findUser, checkLogin, tooManyTries, noteMiss, slowDown, signedIn, codeMiss: TRIES.codeMiss, codesBlocked: TRIES.codesBlocked, secure, B, sessionUid: req => (accounts.handedOver(req) ? null : sessionUid(req)), clientIp, clientKey, internalIp,
-  stateOf, applyOp, today, nameFor, plaidSync: uid => syncAll(uid), bankUpdates, setBankEvery, version: VERSION, moveToSplitIt, checkSplitInbox, splitItLinked: uid => !!db.splitit?.[uid],
+  stateOf, applyOp, today, nameFor, plaidSync: uid => syncAll(uid), bankUpdates, setBankEvery, setCardDetails, version: VERSION, moveToSplitIt, checkSplitInbox, splitItLinked: uid => !!db.splitit?.[uid],
   checkSplitLinks, splitMatches, acceptSplitMatch, dismissSplitMatch,
   needsCode: uid => accounts.needsCode(uid), checkCode: (uid, code) => accounts.checkCode(uid, code),
   afterWrite: uid => { durable(); changed(householdOf(uid)); } });   // an assistant's change is on disk and on open phones before it answers
@@ -1959,7 +2032,7 @@ async function handle(req, res) {
     const it = item && db.items[item]; if (item && (!it || it.uid !== uid)) return send(res, 404, { error: 'That bank isn’t connected.' });
     // A new bank (not a reconnect) is refused once Plaid's limit for this plan is used up: Plaid counts every bank ever connected
     if (!it && plaid.env === 'production' && PLAID_LIMIT && (db.plaidUsed || 0) >= PLAID_LIMIT) return send(res, 400, { error: `That’s all ${PLAID_LIMIT} banks your Plaid plan allows. Reconnecting a bank you have still works.` });
-    return send(res, 200, { link_token: await plaid.linkToken(uid, it ? plaid.open(it.token) : undefined) });
+    return send(res, 200, { link_token: await plaid.linkToken(uid, it ? plaid.open(it.token) : undefined, { cards: !!(it && it.cards) }) });
   }
   if (p === '/api/plaid/exchange' && m === 'POST') {
     const { public_token, institution, institution_id } = await readBody(req);
@@ -1976,10 +2049,15 @@ async function handle(req, res) {
     const { item, hours } = await readBody(req);
     return send(res, 200, { ok: true, msg: setBankEvery(uid, String(item || ''), hours), ...viewFor(uid) });
   }
+  if (p === '/api/plaid/card-details' && m === 'POST') {   // switch card details from the bank on or off for one bank
+    const { item, on } = await readBody(req);
+    if (typeof on !== 'boolean') return send(res, 400, { error: 'on has to be true or false.' });
+    return send(res, 200, { ok: true, msg: await setCardDetails(uid, String(item || ''), on), ...viewFor(uid) });
+  }
   if (p === '/api/plaid/fixed' && m === 'POST') {   // after a "Reconnect" in Plaid Link (update mode)
     const { item } = await readBody(req); const it = db.items[item];
     if (!it || it.uid !== uid) return send(res, 404, { error: 'That bank isn’t connected.' });
-    it.error = null; delete it.loginTold; delete it.expiring; saveDb(); const r = await syncItem(item).catch(e => ({ added: 0, err: e.message }));
+    it.error = null; delete it.loginTold; delete it.expiring; if (it.cards) { it.cardsNews = true; delete it.cardsNote; } saveDb(); const r = await syncItem(item).catch(e => ({ added: 0, err: e.message }));
     if (plaid.webhook && it.hook !== plaid.webhook) pointBanksAtWebhook().catch(() => {});
     return send(res, 200, { ok: true, msg: r.err || 'Reconnected', ...viewFor(uid) });
   }

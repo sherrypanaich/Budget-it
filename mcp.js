@@ -724,7 +724,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
           return (day === t ? 'today' : day === B.addDays(t, -1) ? 'yesterday' : d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })) + ' at ' + clock;
         };
         if (!r.banks.length) return { text: 'No banks are connected to Budget it.', data: r };
-        return { text: r.banks.map(b => `${said(b.name)}: updates ${b.how}, last updated ${at(b.lastUpdate)}${b.needsSignIn ? ', waiting for a sign-in in the app' : ''}${b.extras && b.extras.length ? `. Paid extras at Plaid: ${b.extras.join(' and ')}` : ''}`).join('\n')
+        return { text: r.banks.map(b => `${said(b.name)}: updates ${b.how}, last updated ${at(b.lastUpdate)}${b.needsSignIn ? ', waiting for a sign-in in the app' : ''}${b.extras && b.extras.length ? `. Paid extras at Plaid: ${b.extras.join(' and ')}` : ''}${b.cards ? `. Card details from the bank: ${b.cards.on ? 'on' : 'off'}${!b.cards.on && b.cards.shares === false ? ' (this bank doesn’t share them through Plaid)' : ''}${b.cards.on && b.cards.note === 'allow' ? ' (waiting for you to allow them: Reconnect in the app)' : ''}` : ''}`).join('\n')
           + (r.requests ? `\nRequests to Plaid: ${r.requests.today} today, ${r.requests.month} this month.` : '')
           + (r.banks.some(b => b.extras && b.extras.length) ? '\nEach paid extra has its own monthly fee at Plaid for as long as that bank stays connected. To drop it, disconnect that bank in Budget it and connect it again: a bank connected now gets transactions only. Budget it finds repeating bills by itself either way.' : ''), data: r };
       } },
@@ -737,6 +737,16 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const hit = banks.filter(b => b.name.toLowerCase() === q), near = hit.length ? hit : q ? banks.filter(b => b.name.toLowerCase().includes(q)) : [];
         if (near.length !== 1) throw new Error((near.length ? 'More than one bank matches' : 'No bank is called') + ` ${said(a.bank)}. Your banks: ${banks.map(b => said(b.name)).join(', ')}.`);
         return h.setBankEvery(uid, near[0].id, a.hours) + '.';
+      } },
+    { name: 'set_card_details', title: 'Get card details from a bank', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Switches card details from the bank on or off for one connected bank: each credit card then shows the statement date and balance, the minimum payment, the due date and the interest rate the bank reports, instead of the typed statement days. It uses Plaid’s Liabilities, which has its own monthly fee per bank at Plaid for as long as that bank stays connected (switching it off stops the asking, not the fee). Budget it first checks, free, whether the bank shares them; a bank that doesn’t is refused. Bank names come from bank_updates. Tell the person about the fee. Confirm with the user first.',
+      inputSchema: { type: 'object', required: ['bank', 'on'], properties: { bank: { type: 'string', description: 'The bank\'s name, as bank_updates lists it' }, on: { type: 'boolean' } } },
+      async run(uid, a) {
+        const banks = h.bankUpdates(uid).banks, q = String(a.bank ?? '').trim().toLowerCase();
+        if (!banks.length) throw new Error('No banks are connected to Budget it.');
+        const hit = banks.filter(b => b.name.toLowerCase() === q), near = hit.length ? hit : q ? banks.filter(b => b.name.toLowerCase().includes(q)) : [];
+        if (near.length !== 1) throw new Error((near.length ? 'More than one bank matches' : 'No bank is called') + ` ${said(a.bank)}. Your banks: ${banks.map(b => said(b.name)).join(', ')}.`);
+        return await h.setCardDetails(uid, near[0].id, a.on);
       } },
     // ---------- v1.3.0: the rest of what the app does, so an assistant like Muse can do it too ----------
     { name: 'what_needs_me', title: 'What needs me', annotations: { readOnlyHint: true },
@@ -1080,14 +1090,16 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         h.applyOp(uid, 'plan.delete', { id: x.id }); return `Removed ${said(x.n)} from the calendar.`; } },
     // ---------- cards ----------
     { name: 'card_statements', title: 'Card statements', annotations: { readOnlyHint: true },
-      description: 'For each credit card with its statement dates set: when the statement closes and at how much so far, what is left to pay on the last statement and its due date, and whether it is late. Cards without dates are listed too, so you can offer to set them.',
+      description: 'For each credit card with its statement dates set (typed, or from the bank when card details are on, see set_card_details): when the statement closes and at how much so far, what is left to pay on the last statement and its due date, the minimum payment and interest rate when the bank sends them, and whether it is late. Cards without dates are listed too, so you can offer to set them.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), cards = (s.accounts || []).filter(x => !x.other && !x.disconnected && x.type === 'Credit card');
         if (!cards.length) return 'No credit cards in Budget it.';
         const out = cards.map(c => { const y = B.cardCycle(s, c, t);
           if (!y) return `${said(c.name)}: owes ${$(Math.max(0, -B.inHome(s, c)))}. No statement dates set (set_card_dates).`;
-          return `${said(c.name)}: closes ${y.nextClose} (in ${y.closesIn} days) at about ${$(y.owe)}, due ${y.nextDue}. ${y.left >= 0.5 ? `${$(y.left)} left on the last statement, due ${y.lastDue}${y.late ? ' — LATE' : ''}.` : 'Last statement paid.'}`; });
+          const fb = y.fromBank && !y.fromBank.old ? y.fromBank : null;
+          return `${said(c.name)}: closes ${y.nextClose} (in ${y.closesIn} days) at about ${$(y.owe)}, due ${y.nextDue}. ${y.left >= 0.5 ? `${$(y.left)} left on the last statement${fb && fb.stmtBal != null ? ` of ${$(fb.stmtBal)}` : ''}, due ${y.lastDue}${y.min != null && y.min >= 0.5 ? `, minimum ${$(y.min)}` : ''}${y.late ? ' — LATE' : ''}.` : 'Last statement paid.'}`
+            + (y.fromBank && y.fromBank.apr != null ? ` Interest ${y.fromBank.apr}% a year.` : '') + (fb ? ' (From the bank.)' : ''); });
         // cards with no statement day are in the data too (they were only in the sentence), so an assistant can offer set_card_dates
         const noDates = cards.filter(c => !B.cardCycle(s, c, t)).map(c => ({ id: c.id, name: c.name, owe: Math.round(Math.max(0, -B.inHome(s, c)) * 100) / 100 }));
         return { text: out.join('\n'), data: { currency: B.homeCur(s), cards: B.cardCycles(s, t), noDates } };

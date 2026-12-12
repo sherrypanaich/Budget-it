@@ -20,6 +20,11 @@
 //                                   already have an extra keep using it, and a newly connected bank gets Transactions
 //                                   only. on: every bank is asked for both. off: no bank is asked for either (a fee that
 //                                   already started at Plaid only ends when that bank is disconnected).
+//   Card details (Liabilities)      not a setting here: each bank is switched on by itself, in the app or by an assistant
+//                                   (set_card_details). Plaid's Liabilities product sends a card's statement day and balance,
+//                                   minimum payment, due date and interest rates. It has its own monthly fee per bank, so
+//                                   Budget it first asks Plaid (free) whether that bank shares it at all, and never starts it
+//                                   on a bank by itself. Typed statement days are used for every card without it.
 //   PLAID_URL                       only for tests: a fake Plaid to talk to
 //
 // Access tokens are encrypted (AES-256-GCM) before they're saved. The key is BUDGET_IT_KEY if set,
@@ -105,10 +110,15 @@ module.exports = function makePlaid({ keyFile, mayMake = () => true, onCall = ()
     return j;
   }
   // A new connection asks for up to two years of history (730 days is Plaid's most); banks send what they have.
-  const linkToken = (uid, accessToken) => call('/link/token/create', {
-    client_name: 'Budget it', language: 'en', country_codes: COUNTRIES, user: { client_user_id: uid }, ...(redirect ? { redirect_uri: redirect } : {}), ...(webhook ? { webhook } : {}),
-    ...(accessToken ? { access_token: accessToken } : { products: ['transactions'], ...(EXTRAS === 'on' ? { optional_products: ['investments'] } : {}), transactions: { days_requested: 730 } })
-  }).then(j => j.link_token);
+  // cards: a Reconnect for a bank whose card details are switched on also asks the person to allow them (some banks
+  // only share them once allowed). If Plaid refuses that (the product isn't on this Plaid account), it asks without.
+  const linkToken = (uid, accessToken, { cards } = {}) => {
+    const body = { client_name: 'Budget it', language: 'en', country_codes: COUNTRIES, user: { client_user_id: uid }, ...(redirect ? { redirect_uri: redirect } : {}), ...(webhook ? { webhook } : {}),
+      ...(accessToken ? { access_token: accessToken } : { products: ['transactions'], ...(EXTRAS === 'on' ? { optional_products: ['investments'] } : {}), transactions: { days_requested: 730 } }) };
+    if (!(accessToken && cards)) return call('/link/token/create', body).then(j => j.link_token);
+    return call('/link/token/create', { ...body, additional_consented_products: ['liabilities'] })
+      .catch(e => { if (e.code === 'NETWORK' || e.status >= 500) throw e; return call('/link/token/create', body); }).then(j => j.link_token);
+  };
   const exchange = publicToken => call('/item/public_token/exchange', { public_token: publicToken });
   const accounts = accessToken => call('/accounts/get', { access_token: accessToken });
   const remove = accessToken => call('/item/remove', { access_token: accessToken });
@@ -118,6 +128,11 @@ module.exports = function makePlaid({ keyFile, mayMake = () => true, onCall = ()
   // Point a bank that was connected before (or with another address) at this app's webhook. No address stops the
   // messages: Plaid wants null for that, and answers an empty string with an error.
   const setWebhook = (accessToken, url) => call('/item/webhook/update', { access_token: accessToken, webhook: url || null });
+  // A card's statement, minimum payment, due date and interest rates (Plaid's Liabilities). The first call on a bank
+  // starts Liabilities' monthly fee for it: only asked for a bank the person switched on.
+  const liabilities = (accessToken, accountIds) => call('/liabilities/get', { access_token: accessToken, ...(accountIds && accountIds.length ? { options: { account_ids: accountIds } } : {}) });
+  // What a bank shares through Plaid (its products). Free, and asked once a month at most per bank (server.js).
+  const institution = instId => call('/institutions/get_by_id', { institution_id: instId, country_codes: COUNTRIES }).then(j => (j && j.institution) || {});
   const holdings = accessToken => call('/investments/holdings/get', { access_token: accessToken });
   // All changes since the cursor: { added, modified, removed, cursor }. Follows has_more for you.
   async function sync(accessToken, cursor, retried) {
@@ -179,5 +194,5 @@ module.exports = function makePlaid({ keyFile, mayMake = () => true, onCall = ()
     const want = Buffer.from(String(claims.request_body_sha256 || ''), 'utf8'), got = Buffer.from(crypto.createHash('sha256').update(rawBody).digest('hex'), 'utf8');
     return want.length === got.length && crypto.timingSafeEqual(want, got);
   }
-  return { configured, env: ENV, extras: EXTRAS, redirect, webhook, setWebhook, verifyWebhook, needsLogin, forgetKey, keyProblem, seal, open, linkToken, exchange, accounts, remove, holdings, recurring, sync };
+  return { configured, env: ENV, extras: EXTRAS, redirect, webhook, setWebhook, verifyWebhook, needsLogin, forgetKey, keyProblem, seal, open, linkToken, exchange, accounts, remove, holdings, recurring, liabilities, institution, sync };
 };
