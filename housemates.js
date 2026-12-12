@@ -85,11 +85,22 @@ module.exports = B => {
       if (!b || typeof b !== 'object' || b.paidByYou || b.paused || !/^\d{4}-\d\d-\d\d$/.test(b.due || '') || b.due > B.addDays(today, 400)) continue;
       const c = b.variable ? b.lastShareCents : b.yourShareCents;
       if (!Number.isInteger(c) || c <= 0) continue;
+      // when it was last posted in Split it, and your share of that one (still yours to pay the housemate back)
+      const last = /^\d{4}-\d\d-\d\d$/.test(b.lastDate || '') && b.lastDate <= today && Number.isInteger(b.lastShareCents) && b.lastShareCents > 0 ? { date: b.lastDate, share: B.round2(b.lastShareCents / 100) } : null;
       out.push({ title: String(b.title || 'Bill').slice(0, 60), group: b.group ? String(b.group).slice(0, 60) : null, every: ['week', 'year'].includes(b.every) ? b.every : 'month',
-        due: b.due, share: B.round2(c / 100), estimate: !!b.variable, by: b.paidBy ? String(b.paidBy).slice(0, 40) : null });
+        due: b.due, share: B.round2(c / 100), estimate: !!b.variable, by: b.paidBy ? String(b.paidBy).slice(0, 40) : null, ...(last ? { last } : {}) });
     }
     return out;
   }
 
-  return { CAT, DAYS, LOOK_BACK, matches, houseBillsFrom };
+  // The bills the person pays themselves in Split it, when Split it's own bill reminders reach their phone (remindsYou):
+  // [{ title, due }]. Split it says "due tomorrow" the morning before and "due today" on the day, so Budget it's evening
+  // "due tomorrow" for the same bill is left out (server.js billReminders).
+  function remindedThere(data, home) {
+    if (!data || data.remindsYou !== true || !Array.isArray(data.bills) || (data.currency && data.currency !== home)) return [];
+    return data.bills.slice(0, 60).filter(b => b && b.paidByYou && !b.paused && /^\d{4}-\d\d-\d\d$/.test(b.due || ''))
+      .map(b => ({ title: String(b.title || 'Bill').slice(0, 60), due: b.due }));
+  }
+
+  return { CAT, DAYS, LOOK_BACK, matches, houseBillsFrom, remindedThere };
 };
