@@ -370,6 +370,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
   // it's CAD (each answer then says CAD once) and as 12.00 EUR otherwise, so a euro budget never reads as dollars.
   let HOME = 'CAD';
   const $ = n => HOME !== 'CAD' ? cur$(n, HOME) : (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // safe to spend in words: below zero there is nothing to spend, and "-$300.00, about $0.00 a day" said it badly
+  const safeWords = x => x.amount < 0 ? `nothing, ${$(-x.amount)} short of what is due before then` : `${$(x.amount)}, about ${$(x.perDay)} a day`;
   const cur$ = (n, c) => c ? (n < 0 ? '-' : '') + Math.abs(n).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + c : $(n);
   const $home = n => $(n) + (HOME === 'CAD' ? ' CAD' : '');   // home money next to money in another currency
   // What assistants send is often text ("12.50", "$1,200", "yesterday", "last month"). It becomes what the app takes,
@@ -486,9 +488,11 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const s = h.stateOf(uid), t = h.today(), ym = ymArg(a.month, t), prev = B.prevYm(ym);
         // Main categories, each with the smaller ones inside it (Coffee under Dining out) that had spending
         const row = c => ({ c, now: B.spent(s, c.id, ym), was: B.spent(s, c.id, prev) });
+        // a category where money back (a refund, a deposit returned) was more than what went out reads "$120.00 back", not "-$120.00"
+        const back = v => v < 0 ? $(-v) + ' back' : $(v), net = v => v < 0 ? back(v) + ', more came back than went out' : $(v);
         const lines = B.CATS.filter(c => !B.NOT_SPENDING.includes(c.id) && !c.parent).map(row).filter(x => x.now || x.was)
-          .sort((x, y) => y.now - x.now).flatMap(x => [`${x.c.name}: ${$(x.now)} (${prev}: ${$(x.was)})`,
-            ...B.kids(x.c.id).map(k => row(B.CATS.find(c => c.id === k))).filter(y => y.now || y.was).sort((p, q) => q.now - p.now).map(y => `  - ${y.c.name}: ${$(y.now)} (${prev}: ${$(y.was)})`)]);
+          .sort((x, y) => y.now - x.now).flatMap(x => [`${x.c.name}: ${net(x.now)} (${prev}: ${back(x.was)})`,
+            ...B.kids(x.c.id).map(k => row(B.CATS.find(c => c.id === k))).filter(y => y.now || y.was).sort((p, q) => q.now - p.now).map(y => `  - ${y.c.name}: ${net(y.now)} (${prev}: ${back(y.was)})`)]);
         const top = B.topMerchants(s, ym, 5).map(m => `${said(m.name)} ${$(m.total)} (${m.count} charge${m.count === 1 ? '' : 's'})`).join(', ');
         return `${ym}${ym === B.ymOf(t) ? ' so far' : ''}\nMoney in: ${$(B.moneyIn(s, ym))}\nMoney out: ${$(B.moneyOut(s, ym))} (transfers left out)\n\n${lines.join('\n') || 'No spending.'}${top ? '\n\nMost money went to: ' + top : ''}`;
       } },
@@ -582,9 +586,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       run(uid) {
         const s = h.stateOf(uid), t = h.today(), x = B.safeToSpend(s, t);
         if (!x) return 'Budget it hasn’t spotted a paycheque yet (it needs two pay deposits from the same place in the last 100 days).';
-        const text = `Safe to spend until ${x.payday.next} (${x.payday.days === 0 ? 'pay is due today' : x.payday.days === 1 ? '1 day' : x.payday.days + ' days'}): ${$(x.amount)}, about ${$(x.perDay)} a day.\nChequing ${$(x.cash)}, credit cards ${$(x.cards)}, bills before payday ${$(x.billsTotal)}${x.bills.length ? ' (' + x.bills.map(b => `${said(b.n)} ${$(b.a)} ${b.late ? 'late, was due' : 'on'} ${b.due}`).join(', ') + ')' : ''}.\nPay: ${said(x.payday.name)}, about ${$(x.payday.amount)}, ${x.payday.every}.`;
+        const text = `Safe to spend until ${x.payday.next} (${x.payday.days === 0 ? 'pay is due today' : x.payday.days === 1 ? '1 day' : x.payday.days + ' days'}): ${safeWords(x)}.\nChequing ${$(x.cash)}, credit cards ${$(x.cards)}, bills before payday ${$(x.billsTotal)}${x.bills.length ? ' (' + x.bills.map(b => b.inFlight ? `${said(b.n)} ${$(b.a)}: the card shows it paid, it leaves chequing in the next day or two` : `${said(b.n)} ${$(b.a)} ${b.late ? 'late, was due' : 'on'} ${b.due}`).join(', ') + ')' : ''}.\nPay: ${said(x.payday.name)}, about ${$(x.payday.amount)}, ${x.payday.every}.`;
         // the same numbers as data, in home currency, for apps that show them (Home it's screen)
-        return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due, ...(b.house ? { house: true } : {}) })),
+        return { text, data: { safe: x.amount, perDay: x.perDay, until: x.payday.next, currency: B.homeCur(s), cash: x.cash, cards: x.cards, billsTotal: x.billsTotal, bills: x.bills.map(b => ({ name: b.n, amount: b.a, date: b.due, ...(b.house ? { house: true } : {}), ...(b.inFlight ? { inFlight: true } : {}) })),
           payday: { next: x.payday.next, days: x.payday.days, last: x.payday.last || null, amount: x.payday.amount, every: x.payday.every } } };
       } },
     { name: 'list_bills', title: 'Bills and subscriptions', annotations: { readOnlyHint: true },
@@ -655,7 +659,10 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         return `${ym}: money in ${$(inc)}, money out ${$(out)}, ${inc - out >= 0 ? 'kept ' + $(inc - out) : 'short ' + $(out - inc)}.` +
           (T.limit ? `\nBudgets: ${$(T.spent)} of ${$(T.limit)} (${T.left >= 0 ? $(T.left) + ' under' : $(-T.left) + ' over'}). Over: ${B.budgetStatus(s, ym, t).filter(b => b.state === 'over').map(b => b.name).join(', ') || 'none'}.` : '') +
           (usual != null ? `\nA usual month (last ${prior.length}): ${$(usual)}.` : '') +
-          (changes.length ? '\nBiggest changes: ' + changes.map(x => `${x.c.name} ${x.ch >= 0 ? '+' : ''}${Math.round(x.ch * 100)}% (${$(x.now)} vs usually ${$(x.was)})`).join('; ') + '.' : '');
+          (changes.length ? '\nBiggest changes: ' + changes.map(x => x.now < 0
+            // money back (a refund, a deposit returned) bigger than what went out: "-140%" read like nonsense
+            ? `${x.c.name}: ${$(-x.now)} more came back than went out (usually ${$(x.was)} spent)`
+            : `${x.c.name} ${x.ch >= 0 ? '+' : ''}${Math.round(x.ch * 100)}% (${$(x.now)} vs usually ${$(x.was)})`).join('; ') + '.' : '');
       } },
     { name: 'set_budget', title: 'Set a monthly budget', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Sets the monthly budget for a category (0 removes it). Confirm the amount with the user first.',
@@ -710,7 +717,12 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
       description: 'Each connected bank, how often Budget it asks Plaid for its news (every 2 days, once, twice or 3 times a day), when it last updated, and how many requests Budget it made to Plaid today and this month. Plaid charges by the month for each connected bank, not by the request, and more for a bank that has a paid extra (the bills Plaid finds, or investment holdings), which this lists.',
       inputSchema: { type: 'object', properties: {} },
       run(uid) {
-        const r = h.bankUpdates(uid), at = ms => ms ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'never';
+        // in the laptop's own time, the way the person says it: "today at 2:41 PM" (it used to be "2026-12-10 19:41 UTC")
+        const r = h.bankUpdates(uid), t = h.today(), at = ms => {
+          if (!ms) return 'never';
+          const d = new Date(ms), day = B.ymd(d), clock = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+          return (day === t ? 'today' : day === B.addDays(t, -1) ? 'yesterday' : d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })) + ' at ' + clock;
+        };
         if (!r.banks.length) return { text: 'No banks are connected to Budget it.', data: r };
         return { text: r.banks.map(b => `${said(b.name)}: updates ${b.how}, last updated ${at(b.lastUpdate)}${b.needsSignIn ? ', waiting for a sign-in in the app' : ''}${b.extras && b.extras.length ? `. Paid extras at Plaid: ${b.extras.join(' and ')}` : ''}`).join('\n')
           + (r.requests ? `\nRequests to Plaid: ${r.requests.today} today, ${r.requests.month} this month.` : '')
@@ -1032,7 +1044,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const safe = B.safeToSpend(s, t);
         const text = `Day ${d} of ${dim}. Everyday spending so far: ${$(now)}` + (usual != null ? `, ${now > usual ? $(now - usual) + ' more' : $(usual - now) + ' less'} than by this day in a usual month (${$(usual)}).` : '.') +
           (pace.length ? '\nOn pace to go over: ' + pace.map(b => `${b.name} (${$(b.spent)} of ${$(b.limit)}, heading for ${$(b.end)})`).join('; ') + '.' : '\nNo budget is on pace to go over.') +
-          (safe && safe.payday ? `\nSafe to spend until payday (${safe.payday.next}): ${$(safe.amount)}, about ${$(safe.perDay)} a day.` : '');
+          (safe && safe.payday ? `\nSafe to spend until payday (${safe.payday.next}): ${safeWords(safe)}.` : '');
         return { text, data: { currency: B.homeCur(s), day: d, daysInMonth: dim, spentSoFar: now, usualSoFar: usual, overPace: pace.map(b => ({ category: b.cat, name: b.name, spent: b.spent, limit: b.limit, monthEnd: b.end })), safeToSpend: safe ? safe.amount : null } };
       } },
     // ---------- the money calendar ----------
@@ -1076,7 +1088,9 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const out = cards.map(c => { const y = B.cardCycle(s, c, t);
           if (!y) return `${said(c.name)}: owes ${$(Math.max(0, -B.inHome(s, c)))}. No statement dates set (set_card_dates).`;
           return `${said(c.name)}: closes ${y.nextClose} (in ${y.closesIn} days) at about ${$(y.owe)}, due ${y.nextDue}. ${y.left >= 0.5 ? `${$(y.left)} left on the last statement, due ${y.lastDue}${y.late ? ' — LATE' : ''}.` : 'Last statement paid.'}`; });
-        return { text: out.join('\n'), data: { currency: B.homeCur(s), cards: B.cardCycles(s, t) } };
+        // cards with no statement day are in the data too (they were only in the sentence), so an assistant can offer set_card_dates
+        const noDates = cards.filter(c => !B.cardCycle(s, c, t)).map(c => ({ id: c.id, name: c.name, owe: Math.round(Math.max(0, -B.inHome(s, c)) * 100) / 100 }));
+        return { text: out.join('\n'), data: { currency: B.homeCur(s), cards: B.cardCycles(s, t), noDates } };
       } },
     { name: 'set_card_dates', title: 'Set a card’s statement dates', annotations: { destructiveHint: false, idempotentHint: true },
       description: 'Saves the day of the month a credit card’s statement closes and the day its payment is due (from the statement). The statement day alone is enough: the payment is then taken as due 21 days later. Safe to spend then takes off only what is due before payday, and the person gets a reminder before the due date. Confirm with the user first.',
@@ -1228,10 +1242,17 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const res = await out, data = res && typeof res === 'object' ? res.data : undefined;
         if (!t.annotations.readOnlyHint && h.afterWrite) h.afterWrite(uid);
         let text = String(res && typeof res === 'object' ? res.text : res); if (home === 'CAD' && /\$\d/.test(text) && !/\bCAD\b/.test(text)) text += '\n(Amounts are in CAD.)';
-        return ok({ content: [{ type: 'text', text }], ...(data ? { structuredContent: data } : {}) }); }
+        return ok({ content: [{ type: 'text', text }], ...(data ? { structuredContent: withSummary(text, data) } : {}) }); }
       catch (e) { return ok({ content: [{ type: 'text', text: e.message }], isError: true }); }
     }
     return fail(-32601, 'Method not found: ' + method);
+  }
+  // Some assistants (Claude among them) read only structuredContent when a tool sends it, and never see the sentence.
+  // The sentence carries what the numbers don't (a card with no statement dates, "a guess", "confirm with the person"),
+  // so it goes first in the data too, as summary. Apps that read the numbers (Home it, Split it) are unaffected.
+  function withSummary(text, data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data) || 'summary' in data) return data;
+    return { summary: text, ...data };
   }
   // A header value may come base64-encoded as =?base64?...?= (for names that aren't plain ASCII)
   const unwrap = v => { const m = /^=\?base64\?(.*)\?=$/.exec(String(v ?? '')); if (!m) return v === undefined ? undefined : String(v); try { return Buffer.from(m[1], 'base64').toString('utf8'); } catch { return ''; } };

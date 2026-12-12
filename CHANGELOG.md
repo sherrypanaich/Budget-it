@@ -1,5 +1,23 @@
 # What's new in Budget it
 
+## v1.11.2 · December 11, 2026
+
+**Card payment days add up.** A card payment counts once while it travels between chequing and the card, pay and refunds land in the right place, your assistant hears the whole answer, and cards read like cards.
+
+### Fixed
+- **A card payment counts once while it is on its way.** American Express takes a pre-authorized payment off the card two to four days before it leaves chequing. For those days the card looked paid while the money was still in chequing, so safe to spend and the money calendar were too high by the whole payment. It now counts as a payment leaving chequing until chequing shows it. When chequing pays first and the card shows it days later, the payment was counted twice; the card now counts as paid, and its statement is no longer reminded or called late. Only a payment like the ones before it counts (the same card, paid from the same chequing line), so a refund or a payment from another bank is left alone.
+- **Your assistant hears the whole answer.** Some assistants, Claude among them, read only the numbers of an answer when it has numbers, so they never saw the sentence that came with them. A card with no statement dates was in the sentence only, so the assistant was told there were no cards at all. Every answer with numbers now carries its sentence first.
+- **Cards with no statement dates are in the numbers too**, so an assistant can offer to set them.
+- **Pay is pay, and a refund is a refund.** A paycheque the bank filed as a transfer ("... - Direct deposit") counted as a transfer, so that month's income was short by the whole cheque, and pay day could be missed. Money back from a store you bought from counted as income, so it looked like pay while the purchase stayed in full under Shopping. Pay now counts as income, and a refund goes back under what you bought, for what comes in from now on and for the last 120 days. Money from a person (an e-Transfer), card payments, interest, gig pay from a place you also order from (it has to come back to the account you paid with to be a refund), and anything you put in a category yourself or have a rule for are left as they are.
+- **A month when more came back than went out reads right.** When money back in a category (a deposit returned, a big refund) was more than what went out that month, the month report said "Home & bills -140%" and the summary "-$120.00". They now say "$120.00 more came back than went out".
+- **Below zero, safe to spend says so plainly.** With more due before payday than there is in chequing, an assistant heard "-$300.00, about $0.00 a day" in safe to spend and the spending check-in. It now hears "nothing, $300.00 short of what is due before then".
+
+### Improved
+- **Cards read like cards.** An American Express card that the bank names after the card holder ("Jane Doe -40213") reads "American Express", and a card the bank calls "VISA CAD" reads "CIBC Visa". A name you typed yourself is kept. The new names show after the bank's next update.
+- **Safe to spend tells your assistant what it is made of:** chequing, what the cards take, and the bills before payday.
+- **Two cards from one bank stay apart.** When two cards would read the same (two American Express cards), each keeps its last four digits after the name.
+- **When a bank last updated, in your own time.** Your assistant hears "today at 2:41 PM" instead of a time in UTC.
+
 ## v1.11.1 · December 11, 2026
 
 **Bills you can trust.** A loan paid early counts as paid, takeout is no longer a bill, and a bill your assistant added says so.
@@ -155,6 +173,7 @@
 - “What’s left until then?” on Home is easier to tap.
 - “What it can do” under Your AI assistant lists plain sentences instead of code names.
 - Budget rows show whole dollars left, the same as the other rows.
+
 ## v1.9.2 · December 5, 2026
 
 **A shorter Home.** Home no longer repeats your budgets and bills, which have their own pages.

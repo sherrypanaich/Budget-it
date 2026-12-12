@@ -149,7 +149,7 @@
   // ---------- categories ----------
   const baseName = m => String(m || '').split(' · ')[0].trim();
   // ---- Names as people say them --------------------------------------------------------------------------------
-  // A bank writes "NETFLIX.COM 866-579-7172 ON" or "JANE DOE -81005"; people say "Netflix" and "Jane Doe".
+  // A bank writes "NETFLIX.COM 866-579-7172 ON" or "JANE DOE -40213"; people say "Netflix" and "Jane Doe".
   // nice() is for showing only: what is stored, matched and searched stays the bank's own text.
   // (The same block is in Budget it's budget.js and Drive it's drive.js. Change one, copy it to the other.)
   const NICE_UP = new Set(['TD', 'RBC', 'BMO', 'CIBC', 'LCBO', 'IKEA', 'ATM', 'KFC', 'UPS', 'CAA', 'TTC', 'ETR', 'CRA', 'HST', 'GST', 'NSF', 'IGA', 'BBQ', 'TV', 'USA', 'US', 'UK', 'DQ', 'BC', 'GO', 'PC', 'CN', 'CP', 'BP', 'DHL', 'EQ', 'CPP', 'EI', 'GM', 'BMW', 'VW', 'YMCA', 'TFSA', 'RRSP', 'FHSA', 'RESP', 'GIC', 'USD', 'CAD', 'II', 'III', 'A&W', 'H&M', 'M&M', 'HSBC', 'ING', 'MTO', 'OLG', 'UHAUL', 'AMC', 'CAA', 'EV', 'ID']);
@@ -201,7 +201,7 @@
     if (/\w\s*\*\s*\S/.test(s)) s = s.split(/\s*\*\s*/)[0] || s;
     s = s.replace(/[*x]{2,}\s*\d+/gi, ' ').replace(/\*+\w*/g, ' ')                               // ****0093
       .replace(/\b(?:1[- ]?)?\d{3}[- .]\d{3}[- .]?\d{4}\b/g, ' ').replace(/\b8(?:00|33|44|55|66|77|88)\d{7}\b/g, ' ')   // phone numbers
-      .replace(/#\s*[A-Za-z]?\d+\b/g, ' ').replace(/\s-\s?\d{3,}\b/g, ' ').replace(/\s_[A-Z]\b/g, ' ')          // #1520, -81005, _F
+      .replace(/#\s*[A-Za-z]?\d+\b/g, ' ').replace(/\s-\s?\d{3,}\b/g, ' ').replace(/\s_[A-Z]\b/g, ' ')          // #1520, -40213, _F
       .replace(/\bWWW\./i, '').replace(/\.(COM|CA|NET|ORG|IO|CO)(\/\S*)?(?=(?:ON|QC|BC|AB)?\b)/i, ' ')
       .replace(/\s+/g, ' ').trim();
     const prov = new RegExp('\\s(?:' + NICE_PROV + ')$'), hadProv = prov.test(s);
@@ -213,7 +213,15 @@
     return done(niceShouts(s) ? niceCase(s) : s);
   }
   // A bank's account name: "TD UNLIMITED CHEQUING ACCOUNT" reads "TD Unlimited Chequing". A name you typed is kept.
-  function niceAcct(raw) {
+  // American Express Canada names each card after the card holder: "Jane Q Doe -40213". That is the bank's name
+  // (inst, "American Express (Canada)") with nothing after it, when the number on the end is the card's (mask).
+  const PERSON_NO = /^(?:[A-Z][A-Za-z'’.-]*\s+){1,3}[A-Z][A-Za-z'’.-]*\s*-\s*(\d{4,6})$/;
+  function niceAcct(raw, { inst = '', mask = '' } = {}) {
+    const who = PERSON_NO.exec(String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim()), bank = String(inst || '').replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    if (who && bank && mask && who[1].endsWith(String(mask))) return bank;
+    // CIBC calls a card just "VISA CAD": with the bank in front it reads "CIBC Visa"
+    const net = /^(visa|mastercard|master\s?card|mc)(?:\s+(cad|usd))?$/i.exec(String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim());
+    if (net && bank) return `${bank} ${/^v/i.test(net[1]) ? 'Visa' : 'Mastercard'}${net[2] && net[2].toUpperCase() !== 'CAD' ? ' ' + net[2].toUpperCase() : ''}`;
     const src = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
     if (!src || !niceShouts(src)) return src.replace(/[*®™]+/g, '').replace(/\s+/g, ' ').trim() || src;
     const s = src.replace(/[*®™]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\s+(ACCOUNT|ACCT|CARD)$/i, '');
@@ -311,6 +319,50 @@
   const noteLast = (idx, t) => { if (t.other || t.hidden || t.c === 'transfer') return; const k = norm(t.m), b = idx.get(k); if (!b || t.date > b.date) idx.set(k, t); };
   const lastCats = st => { const idx = new Map(); for (const t of mine(st)) noteLast(idx, t); return idx; };
   const pickCat = (st, name, fallback, idx) => ruleCat(st.rules, name) || fallback || lastCat(st, name, idx) || guessCat(name) || 'shopping';
+
+  // Two cards from one bank that read the same ("American Express" twice: niceAcct names an Amex card after the bank)
+  // keep their last digits apart: "American Express ···1005" and "American Express ···2002". A name the person typed
+  // is left alone. Changes the accounts in place.
+  function apartNames(accounts) {
+    const live = (accounts || []).filter(a => !a.disconnected && a.name), seen = new Map();
+    for (const a of live) seen.set(a.name, (seen.get(a.name) || 0) + 1);
+    for (const a of live) if (!a.renamed && seen.get(a.name) > 1 && a.mask) a.name = a.name + ' ···' + String(a.mask).slice(-4);
+  }
+
+  // ---------- money in from the bank ----------
+  // Pay the bank files as a transfer is pay, and money back from a place you bought from (a return) goes back under
+  // what you bought, not income. Two paycheques on one day came in as Transfer (the bank said TRANSFER_IN), so that
+  // month's income was short by both; a store's refund came in as Income, so it looked like pay and Shopping kept the
+  // whole purchase. Money from a person (an e-Transfer), card payments, interest and rewards are left as they are.
+  const PAY_WORDS = /\b(direct deposit|payroll|pay ?roll|salary|wages?|pay ?cheque|paycheck|d[ée]p[ôo]t direct)\b/i;
+  const NOT_A_RETURN = /e-?transfer|interac|virement|payment|paiement|thank you|merci|interest|int[ée]r[êe]t|cash ?back|reward|bonus|transfer|payout|earnings|deposit|d[ée]p[ôo]t|cash ?out/i;
+  function moneyInCat(st, name, amount, c, today = ymd(new Date()), self = null, acct = null) {
+    if (!(amount > 0) || (c !== 'income' && c !== 'transfer')) return c;
+    if (/e-?transfer|interac|virement/i.test(name)) return c;   // from a person: Split it says what it was
+    if (PAY_WORDS.test(name)) return 'income';
+    if (c === 'transfer' && lastCat(st, name) === 'income') return 'income';
+    if (NOT_A_RETURN.test(name)) return c;
+    // a return: the same place, a purchase of at least this much in the last 120 days, under something you spend on,
+    // paid from the account the money came back to (a store refunds the card you paid with). Gig pay from a place you
+    // also order from ("UBER CANADA" pay into chequing, Uber Eats orders on a card) is not money back for an order.
+    const since = addDays(today, -120);
+    // the closest name first ("UBER CANADA EATS" back is an Uber Eats order, not the Uber trip after it), then the latest
+    const n = norm(name), close = t => { const m = norm(t.m); return m === n ? 2 : m.includes(n) || n.includes(m) ? 1 : 0; };
+    const back = mine(st).filter(t => t !== self && t.a <= -amount + 0.005 && t.date >= since && t.date <= today && !NOT_SPENDING.includes(t.c) && (!acct || t.acct === acct) && nameLike(t.m, name))
+      .sort((x, y) => close(y) - close(x) || y.date.localeCompare(x.date))[0];
+    return back ? back.c : c;
+  }
+  // The same check over money that already came in (the last 120 days), for charges nobody put in a category by hand.
+  // Returns how many changed.
+  function recheckMoneyIn(st, today = ymd(new Date())) {
+    let n = 0; const since = addDays(today, -120);
+    for (const t of mine(st)) {
+      if (!(t.a > 0) || t.set || t.pair || t.refundOf || t.split || t.splitOf || t.splitMatch || t.tap || t.date < since || t.date > today || ruleCat(st.rules, t.m)) continue;
+      const c = moneyInCat(st, t.m, t.a, t.c, t.date, t, t.acct);
+      if (c !== t.c) { t.c = c; n++; }
+    }
+    return n;
+  }
 
   // ---------- transfers ----------
   // Money leaving one of your accounts and the same amount arriving in another within 4 days is a transfer
@@ -448,6 +500,43 @@
     }
     return out;
   }
+  // ---------- card payments on their way ----------
+  // A card payment shows on the two accounts on different days. American Express takes a pre-authorized payment off
+  // the card two to four days before it leaves chequing; other banks take it out of chequing a day or more before
+  // the card shows it. Until both sides show, safe to spend was off by the whole payment: too high in the first case
+  // (the card looked paid while the money was still in chequing), counted twice in the second. Only a payment like
+  // the ones before it counts (a card payment that was paired with that same chequing line before), so a refund, or
+  // a payment from a bank Budget it can't see, is left alone.
+  // -> [{ side: 'card' | 'chequing', card, id, date, a }]: 'card' = the card shows it, chequing will drop by a;
+  //    'chequing' = chequing dropped, the card still owes a too much.
+  const IN_FLIGHT_DAYS = 7;
+  function cardPaysInFlight(st, today) {
+    const own = (st.accounts || []).filter(a => !a.other && !a.csv && !a.disconnected);
+    const cards = new Set(own.filter(a => a.type === 'Credit card').map(a => a.id)), chq = new Set(own.filter(a => a.type === 'Chequing').map(a => a.id));
+    if (!cards.size || !chq.size) return [];
+    const txns = mine(st), byId = new Map(txns.map(t => [t.id, t])), since = addDays(today, -150), from = addDays(today, -IN_FLIGHT_DAYS);
+    const known = new Map();   // card id -> the chequing names its payments came under before
+    for (const t of txns) {
+      if (!cards.has(t.acct) || !(t.a > 0) || !t.pair || t.date < since) continue;
+      const u = byId.get(t.pair); if (!u || !chq.has(u.acct) || !(u.a < 0)) continue;
+      if (!known.has(t.acct)) known.set(t.acct, new Set()); known.get(t.acct).add(norm(u.m));
+    }
+    if (!known.size) return [];
+    const open = txns.filter(t => !t.pair && t.date >= from && t.date <= today && !t.tap && !t.split && !t.splitOf), out = [];
+    // the card shows it paid; chequing doesn't yet (a chequing line for the same amount means it left already and
+    // will be paired at the next update)
+    for (const t of open) if (cards.has(t.acct) && t.a > 0 && known.has(t.acct) && t.c === 'transfer' && !open.some(u => chq.has(u.acct) && Math.abs(u.a + t.a) < 0.005))
+      out.push({ side: 'card', card: t.acct, id: t.id, date: t.date, a: round2(t.a) });
+    // chequing paid it; the card doesn't show it yet
+    for (const t of open) if (chq.has(t.acct) && t.a < 0) {
+      const to = [...known].filter(([, names]) => names.has(norm(t.m))).map(([id]) => id);
+      if (to.length === 1 && !open.some(u => u.acct === to[0] && Math.abs(u.a + t.a) < 0.005)) out.push({ side: 'chequing', card: to[0], id: t.id, date: t.date, a: round2(-t.a) });
+    }
+    return out;
+  }
+  // what chequing already paid this card that the card doesn't show yet
+  const flyingTo = (st, id, today) => round2(cardPaysInFlight(st, today).filter(f => f.side === 'chequing' && f.card === id).reduce((s, f) => s + f.a, 0));
+
   function safeToSpend(st, today) {
     const p = payday(st, today); if (!p) return null;
     // A disconnected bank's balance is only what it was the day it was disconnected, so it isn't counted here
@@ -455,7 +544,7 @@
     const cash = round2(own.filter(a => a.type === 'Chequing').reduce((s, a) => s + inHome(st, a), 0));
     // A card with its statement dates counts only what is due before payday; one without them counts all you owe on it
     const cycles = new Map(own.filter(a => a.type === 'Credit card').map(a => [a.id, cardCycle(st, a, today)]).filter(x => x[1]));
-    const cards = round2(own.filter(a => a.type === 'Credit card').reduce((s, a) => { const c = cycles.get(a.id); return s - (c ? cardDueBy(c, p.next) : Math.max(0, -inHome(st, a))); }, 0));
+    const cards = round2(own.filter(a => a.type === 'Credit card').reduce((s, a) => { const c = cycles.get(a.id); return s - (c ? cardDueBy(c, p.next) : Math.max(0, -inHome(st, a) - flyingTo(st, a.id, today))); }, 0));
     // A bill that is late right now is still due again: a weekly or every-2-weeks one on its next days after the one
     // that was missed, a monthly one next month. The late one itself is held back too for its first 3 days late, as the
     // money calendar takes it today: the bank is often a day or two behind. (Fido due the 20th that hadn't shown up on
@@ -470,6 +559,9 @@
       // already left it to the card.) A card without dates counts everything owed on it, so its bills still count.
       .filter(b => { const c = b.acct && cycles.get(b.acct); return !c || (b.due <= c.nextClose ? c.nextDue : c.later(1)) < p.next; });
     due.push(...houseDue(st, today, p.next, due));   // your share of house bills a housemate pays (Split it)
+    // a card payment the card already shows, that hasn't left chequing yet
+    for (const f of cardPaysInFlight(st, today)) if (f.side === 'card') { const a = own.find(x => x.id === f.card);
+      due.push({ n: (a && a.name || 'Card') + ' payment', a: f.a, due: today, days: 0, card: f.card, inFlight: true, key: 'flight:' + f.id }); }
     const billsTotal = round2(due.reduce((s, b) => s + b.a, 0));
     return { amount: round2(cash + cards - billsTotal), cash, cards, bills: due, billsTotal, payday: p, perDay: round2(Math.max(0, cash + cards - billsTotal) / Math.max(1, p.days)) };
   }
@@ -1086,8 +1178,9 @@
     const dueOf = c => due ? domOnOrAfter(addDays(c, CARD_MIN_GRACE), due) : addDays(c, CARD_GRACE);
     const lastClose = close ? domBefore(today, close) : addDays(domBefore(addDays(today, 21), due), -21);
     const nextClose = close ? domOnOrAfter(today, close) : addDays(domOnOrAfter(addDays(today, 21), due), -21);
-    const owe = round2(Math.max(0, -inHome(st, a)));
-    let bought = 0, paid = 0;
+    // a payment that left chequing but doesn't show on the card yet counts as paid already (cardPaysInFlight)
+    const flying = flyingTo(st, a.id, today), owe = round2(Math.max(0, -inHome(st, a) - flying));
+    let bought = 0, paid = flying;
     for (const t of st.txns || []) if (t.acct === a.id && !t.other && t.date > lastClose && t.date <= today) { if (t.a < 0) bought -= t.a; else paid += t.a; }
     bought = round2(bought); paid = round2(paid);
     const stmt = round2(Math.max(0, owe - bought + paid)), left = round2(Math.max(0, owe - bought)), lastDue = close ? dueOf(lastClose) : domOnOrAfter(addDays(lastClose, 1), due);
@@ -1153,11 +1246,13 @@
         add(c.nextDue, name, -Math.max(0, c.owe - c.left), 'card', { estimate: true });
         for (let i = 1; i < months; i++) add(c.later(i), name, -monthly, 'card', { estimate: true });
       } else {
-        const owe = Math.max(0, -inHome(st, a)); if (!owe) continue;
+        const owe = Math.max(0, -inHome(st, a) - flyingTo(st, a.id, today)); if (!owe) continue;
         add(addDays(today, 14), name, -owe, 'card', { guess: true });
         for (let d = 44; d <= days; d += 30) add(addDays(today, d), name, -monthly, 'card', { guess: true, estimate: true });
       }
     }
+    // A card payment the card already shows leaves chequing in the next day or two: drawn today, so it isn't missed
+    for (const f of cardPaysInFlight(st, today)) if (f.side === 'card') { const a = own.find(x => x.id === f.card); add(today, (a && a.name || 'Card') + ' payment', -f.a, 'card', { inFlight: true }); }
     // Everyday spending straight from chequing (debit, e-Transfers out), on a usual day: the last 8 weeks, bills left out
     const since56 = ymd(new Date(T0 - 56 * 864e5)), first = mine(st).filter(t => chqIds.has(t.acct)).reduce((m, t) => t.date < m ? t.date : m, today);
     const span = Math.max(14, Math.min(56, daysFrom(first, today)));
@@ -1311,7 +1406,7 @@
     return out;
   }
 
-  const api = { dollars, niceDay, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
+  const api = { dollars, niceDay, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, cardPaysInFlight, apartNames, moneyInCat, recheckMoneyIn, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, lowChequing, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, nice, niceAcct, loanBill, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };

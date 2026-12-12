@@ -23,7 +23,7 @@ const dns = require('dns');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const VERSION = '1.11.1';
+const VERSION = '1.11.2';
 const STARTED = Date.now();
 
 // Optional settings file next to this one: KEY=value per line (see budget-it.env.example).
@@ -359,7 +359,7 @@ async function syncOnce(itemId, opts = {}) {
       if (x.disconnected) { delete x.disconnected; delete x.disconnectedOn; x.carry = true; }
       // Plaid gives what you owe on a card as a positive balance; we show it as money owed (negative).
       const cur = a.balances.current ?? a.balances.available ?? 0;
-      Object.assign(x, { item: itemId, name: x.renamed ? x.name : B.niceAcct(a.name || a.official_name || 'Account'), bankName: a.name || a.official_name || undefined, inst: it.inst, type, mask: a.mask || '',
+      Object.assign(x, { item: itemId, name: x.renamed ? x.name : B.niceAcct(a.name || a.official_name || 'Account', { inst: it.inst, mask: a.mask }), bankName: a.name || a.official_name || undefined, inst: it.inst, type, mask: a.mask || '',
         bal: B.round2(['credit', 'loan'].includes(a.type) ? -cur : cur), limit: a.balances.limit || undefined, synced: Date.now() });
       if (it.instId) x.instId = it.instId;
       if (a.persistent_account_id) x.pid = a.persistent_account_id;
@@ -367,6 +367,7 @@ async function syncOnce(itemId, opts = {}) {
       const c = /^[A-Z]{3}$/.test(a.balances.iso_currency_code || '') ? a.balances.iso_currency_code : null;
       if (c && c !== B.homeCur(s)) x.cur = c; else delete x.cur;
     }
+    B.apartNames(s.accounts.filter(y => y.item === itemId));
     // Investment accounts: what they hold. Not every bank shares this, so a "no" from Plaid just means no holdings.
     if ((ac.accounts || []).some(a => a.type === 'investment') && wantsExtra(it, s, itemId, 'holdings') && (opts.manual || it.holdNews || started - (it.holdAt || 0) >= HOLD_EVERY)) {
       try {
@@ -440,7 +441,7 @@ async function syncOnce(itemId, opts = {}) {
         if ((old.split || old.sentTo) && Math.abs(now - was) >= 0.005) old.changed = { was: old.changed ? old.changed.was : was, now, ...(old.orig ? { cur: old.orig.cur } : {}) };
         byPlaid.set(p.transaction_id, old);
       } else {
-        const c = B.pickCat(s, m, B.plaidCat(p.personal_finance_category, m, a)), tap = B.tapFor(s, fields, m);
+        const c = B.pickCat(s, m, B.moneyInCat(s, m, fields.a, B.plaidCat(p.personal_finance_category, m, a), fields.date, null, fields.acct)), tap = B.tapFor(s, fields, m);
         // A purchase tapped on the phone already waits for this: the bank's copy goes into it, never beside it
         if (tap) { mergeTap(s, tap, { ...fields, m, c, id: '' }); byPlaid.set(p.transaction_id, tap); continue; }
         const t = { id: rid('t'), ...fields, m, c, note: '', fresh: fields.date >= freshFrom };
@@ -481,6 +482,8 @@ async function syncOnce(itemId, opts = {}) {
     saveDb();
     if (added) B.matchTransfers(s);
     if (added || drop.size) B.matchRefunds(s);   // money coming back that just arrived
+    // pay filed as a transfer and returns filed as income, also among what came in before (once per update, the last 120 days)
+    if (added) B.recheckMoneyIn(s);
     saveDb();
     // The update itself worked: a notification that can't be sent is no reason to show the bank as broken
     // In the night (banks post overnight) what it found waits for the morning (morningNews): "$520 at Best Buy" and

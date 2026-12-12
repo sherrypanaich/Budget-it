@@ -151,7 +151,7 @@ test('the assistant can see each bank’s pace and the requests made, and change
   const tool = async (name, args = {}) => { const j = await (await fetch(`http://127.0.0.1:${PORT}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key, 'X-Forwarded-For': '10.8.0.7' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) })).json(); return { text: j.result.content[0].text, data: j.result.structuredContent, error: !!j.result.isError }; };
   let r = await tool('bank_updates');
-  assert.match(r.text, /"Tangerine": updates every 2 days, last updated 20\d\d-/); assert.match(r.text, /"American Express": updates twice a day/);
+  assert.match(r.text, /"Tangerine": updates every 2 days, last updated (today|yesterday|[A-Z][a-z]{2} \d{1,2}) at \d{1,2}:\d\d [AP]M/); assert.match(r.text, /"American Express": updates twice a day/);
   assert.match(r.text, new RegExp(`Requests to Plaid: ${calls.length} today, ${calls.length} this month\\.`));
   // a bank that has one of Plaid's paid extras says so, with how to drop it; the others don't
   assert.match(r.text, /"American Express": updates twice a day[^\n]*\. Paid extras at Plaid: bills/); assert.doesNotMatch(r.text, /"Tangerine"[^\n]*Paid extras/);
