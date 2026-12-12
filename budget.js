@@ -1096,6 +1096,28 @@
     });
   }
 
+  // Plaid's /liabilities/get -> { account_id: what the bank says about that card }. Only credit cards; anything that
+  // isn't a real day or amount is left out, so a bank that sends half the fields still gives what it has.
+  // stmtDate/stmtBal: the last statement; min: its minimum payment; due: when it is due; overdue: the bank says late;
+  // lastPay: the last payment the card got; aprs: every rate it has, apr: the purchase rate (%), at: when it came.
+  function plaidCards(r, at) {
+    const out = {}, day = v => /^\d{4}-\d\d-\d\d$/.test(String(v || '')) ? String(v) : null;
+    const num = v => typeof v === 'number' && isFinite(v) && Math.abs(v) < 1e9 ? round2(v) : null;
+    for (const c of (r && r.liabilities && r.liabilities.credit) || []) {
+      if (!c || typeof c.account_id !== 'string' || !c.account_id) continue;
+      const aprs = (Array.isArray(c.aprs) ? c.aprs : []).filter(x => x && num(x.apr_percentage) != null && x.apr_percentage >= 0 && x.apr_percentage < 100)
+        .map(x => ({ type: String(x.apr_type || 'apr').slice(0, 40), pct: num(x.apr_percentage) })).slice(0, 8);
+      const purchase = aprs.find(x => x.type === 'purchase_apr');
+      out[c.account_id] = { stmtDate: day(c.last_statement_issue_date), stmtBal: num(c.last_statement_balance), min: num(c.minimum_payment_amount), due: day(c.next_payment_due_date),
+        overdue: c.is_overdue === true, lastPay: day(c.last_payment_date) ? { date: day(c.last_payment_date), a: num(c.last_payment_amount) } : null, aprs, apr: purchase ? purchase.pct : null, at };
+    }
+    return out;
+  }
+  // What the bank said about this card, while it is recent (a bank switched off, or one that stopped answering, falls
+  // back to the typed days after 45 days)
+  const BANK_FRESH = 45;
+  const bankCard = (a, today) => { const f = a && a.fromBank; return f && f.at && daysFrom(ymd(new Date(f.at)), today) <= BANK_FRESH ? f : null; };
+
   // ---------- paying off a card or loan ----------
   // owe: what you owe (positive), apr: yearly interest in %, pay: what you pay each month.
   // Returns { months, interest, total } or { never: true } when the payment doesn't cover the interest.
@@ -1171,25 +1193,44 @@
   // What the last statement asked for is worked out from today's balance: what you owe now, less what you bought
   // since it closed, plus what you paid since. What is left of it is what you owe now less what you bought since.
   // With only the statement day, the payment is due 21 days after the statement (the least a Canadian card gives).
+  // When the bank shares the card's details through Plaid (fromBank, see plaidCards), its statement day and due day
+  // fill in for days not typed, and its statement balance, minimum payment and due date are used as they are for the
+  // statement they belong to. Typed days win for the days; the bank's numbers win for its own statement.
   function cardCycle(st, a, today) {
-    const due = okDay(a.dueDay), close = okDay(a.closeDay); if ((!due && !close) || a.type !== 'Credit card') return null;
+    if (a.type !== 'Credit card') return null;
+    const fb = bankCard(a, today), bankDay = d => d ? okDay(dayOf(d)) : null;
+    const due = okDay(a.dueDay) || bankDay(fb && fb.due), close = okDay(a.closeDay) || bankDay(fb && fb.stmtDate); if (!due && !close) return null;
     // The payment is due on the first due day at least two weeks after the statement closes: a card that closes on
     // the 20th with payments due on the 25th is due on the 25th of the month after, not five days later.
     const dueOf = c => due ? domOnOrAfter(addDays(c, CARD_MIN_GRACE), due) : addDays(c, CARD_GRACE);
-    const lastClose = close ? domBefore(today, close) : addDays(domBefore(addDays(today, 21), due), -21);
+    let lastClose = close ? domBefore(today, close) : addDays(domBefore(addDays(today, 21), due), -21);
+    // the bank's last statement is this cycle's when it is within a few days of the day worked out (a short month, a
+    // weekend): its own day is used then. An older one (the bank hasn't sent the new statement yet) is left alone.
+    const bank = !!(fb && fb.stmtDate && fb.stmtDate <= today && Math.abs(daysFrom(fb.stmtDate, lastClose)) <= 4);
+    if (bank) lastClose = fb.stmtDate;
     const nextClose = close ? domOnOrAfter(today, close) : addDays(domOnOrAfter(addDays(today, 21), due), -21);
     // a payment that left chequing but doesn't show on the card yet counts as paid already (cardPaysInFlight)
     const flying = flyingTo(st, a.id, today), owe = round2(Math.max(0, -inHome(st, a) - flying));
     let bought = 0, paid = flying;
     for (const t of st.txns || []) if (t.acct === a.id && !t.other && t.date > lastClose && t.date <= today) { if (t.a < 0) bought -= t.a; else paid += t.a; }
     bought = round2(bought); paid = round2(paid);
-    const stmt = round2(Math.max(0, owe - bought + paid)), left = round2(Math.max(0, owe - bought)), lastDue = close ? dueOf(lastClose) : domOnOrAfter(addDays(lastClose, 1), due);
+    // with the bank's statement balance, what is left of it is that less what was paid since (never more than you owe)
+    const bankStmt = bank && fb.stmtBal != null ? Math.max(0, fb.stmtBal) : null;
+    const stmt = bankStmt != null ? round2(bankStmt) : round2(Math.max(0, owe - bought + paid));
+    const left = bankStmt != null ? round2(Math.max(0, Math.min(owe, bankStmt - paid))) : round2(Math.max(0, owe - bought));
+    const bankDue = bank && fb.due && fb.due > lastClose && daysFrom(lastClose, fb.due) <= 40 ? fb.due : null;
+    const lastDue = bankDue || (close ? dueOf(lastClose) : domOnOrAfter(addDays(lastClose, 1), due));
     const nextDue = close ? dueOf(nextClose) : domOnOrAfter(addDays(nextClose, 1), due);
+    // the minimum payment the bank asks for, less what was paid since the statement
+    const min = bank && fb.min != null ? round2(Math.max(0, Math.min(left, fb.min - paid))) : null;
+    const fromBank = bank ? { at: fb.at, stmtBal: fb.stmtBal, min: fb.min, due: fb.due, apr: fb.apr, aprs: fb.aprs, lastPay: fb.lastPay, overdue: fb.overdue } : fb ? { at: fb.at, apr: fb.apr, aprs: fb.aprs, old: true } : null;
     // the due dates of the statements after the next one, for the money calendar
     const later = n => { let ym = ymOf(close ? nextClose : nextDue); for (let i = 0; i < n; i++) ym = nextYm(ym); return close ? dueOf(onDom(ym, close)) : onDom(ym, due); };
-    return { id: a.id, name: a.name, owe, stmt, left, paid: left < 0.5, lastClose, lastDue, late: left >= 0.5 && lastDue < today, nextClose, closesIn: daysFrom(today, nextClose), nextDue, dueGuessed: !due, later,
+    const late = left >= 0.5 && (lastDue < today || (bank && fb.overdue && min != null && min >= 0.5));
+    return { id: a.id, name: a.name, owe, stmt, left, paid: left < 0.5, lastClose, lastDue, late, nextClose, closesIn: daysFrom(today, nextClose), nextDue, dueGuessed: !due, later,
+      ...(min != null ? { min } : {}), ...(fromBank ? { fromBank } : {}),
       // the payment to make next: the last statement's while it isn't paid, then the coming one's
-      payNext: left >= 0.5 ? { due: lastDue, a: left, days: daysFrom(today, lastDue) } : { due: nextDue, a: owe, days: daysFrom(today, nextDue), estimate: true } };
+      payNext: left >= 0.5 ? { due: lastDue, a: left, days: daysFrom(today, lastDue), ...(min != null ? { min } : {}) } : { due: nextDue, a: owe, days: daysFrom(today, nextDue), estimate: true } };
   }
   const cardCycles = (st, today) => (st.accounts || []).filter(a => !a.other && !a.disconnected).map(a => cardCycle(st, a, today)).filter(Boolean);
   // What must be paid on this card before `by` (payday): the rest of the last statement when it is due before then
@@ -1407,7 +1448,7 @@
   }
 
   const api = { dollars, niceDay, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, cardPaysInFlight, apartNames, moneyInCat, recheckMoneyIn, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
-    parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, lowChequing, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
+    parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, plaidCards, bankCard, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, lowChequing, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
     baseName, nice, niceAcct, loanBill, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Budget = api;

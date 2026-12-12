@@ -441,7 +441,7 @@
       'account.debt'(s, a) {
         const x = s.accounts.find(y => y.id === a.id && !y.other) || bad('That account isn’t there any more.');
         const apr = num(a.apr), pay = num(a.pay);
-        if (a.apr !== undefined && a.apr !== '') { if (!(apr >= 0 && apr <= 60)) bad('Enter an interest rate from 0 to 60%.'); x.apr = apr; }
+        if (a.apr !== undefined && a.apr !== '') { if (!(apr >= 0 && apr <= 60)) bad('Enter an interest rate from 0 to 60%.'); x.apr = apr; delete x.aprBank; }   // typed: the bank's rate no longer replaces it
         if (a.pay !== undefined && a.pay !== '') { if (!(pay >= 0)) bad('Enter what you pay each month.'); if (pay) x.pay = pay; else delete x.pay; }
         return 'Saved'; },
       'bill.remind'(s, a) { const n = +a.days; if (!B.REMIND_DAYS.includes(n)) bad('Pick the evening before, 2, 3 or 7 days.'); s.billDays = n; return n === 1 ? 'Reminders come the evening before' : `Reminders come ${n} days before, and the evening before`; },
