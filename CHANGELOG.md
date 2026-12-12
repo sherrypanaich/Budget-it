@@ -1,6 +1,6 @@
 # What's new in Budget it
 
-## v1.11.2 · December 10, 2026
+## v1.11.2 · December 11, 2026
 
 **Card payment days add up.** A card payment counts once while it travels between chequing and the card, pay and refunds land in the right place, your assistant hears the whole answer, and cards read like cards.
 
