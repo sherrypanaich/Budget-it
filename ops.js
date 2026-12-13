@@ -57,6 +57,7 @@
         if (a.note !== undefined) t.note = text(a.note, 140);
         if (a.tags !== undefined) { const tg = tagsOf(a.tags); if (tg.length) t.tags = tg; else delete t.tags; }
         if (a.hidden !== undefined) { if (a.hidden) t.hidden = true; else delete t.hidden; }
+        if (t.fresh) B.notePts(s, 'sort', today());   // a new charge sorted: a point (points and streaks)
         t.fresh = false; delete t.changed;   // saving it is checking it, after the bank changed its amount
         if (a.rule) addRule(s, B.ruleName(t.m), t.c);
         return a.rule ? `Saved. ${B.ruleName(t.m)} goes in ${B.catName(t.c)} from now on.` : a.hidden ? 'Hidden. It won’t count in your totals.' : 'Saved';
@@ -64,13 +65,15 @@
       'txn.bulk'(s, a) {
         const ids = new Set(Array.isArray(a.ids) ? a.ids.slice(0, 500) : []); if (!ids.size) bad('Pick some transactions first.');
         if (a.c !== undefined) okCat(a.c) || bad('Pick a category.');
-        let n = 0;
+        let n = 0, sorted = 0;
         for (const t of s.txns) if (ids.has(t.id) && !t.other) {
           if (a.c !== undefined && a.c !== t.c) { t.c = a.c; t.set = true; if (a.c !== 'transfer') unpair(s, t); }
           if (a.hidden !== undefined) { if (a.hidden) t.hidden = true; else delete t.hidden; }
           if (a.tag) t.tags = tagsOf([...(t.tags || []), a.tag]);
+          if (t.fresh) sorted++;
           t.fresh = false; n++;
         }
+        if (sorted) B.notePts(s, 'sort', today(), sorted);
         return `Changed ${n} transaction${n === 1 ? '' : 's'}`;
       },
       'txn.receipt'(s, a) { const t = find(s, a.id); if (a.receipt) t.receipt = text(a.receipt, 2e6); else delete t.receipt; return a.receipt ? 'Receipt added' : 'Receipt removed'; },
@@ -164,6 +167,7 @@
       'review.done'(s, a) {
         const t = s.txns.find(x => x.id === a.id) || bad('That transaction isn’t there any more.');
         if (a.c && okCat(a.c) && a.c !== t.c) { t.c = a.c; t.set = true; if (a.c !== 'transfer') unpair(s, t); }
+        if (t.fresh) B.notePts(s, 'sort', today());
         t.fresh = false;
         if (a.rule) addRule(s, B.ruleName(t.m), t.c);
         return 'Checked';
@@ -290,6 +294,7 @@
         const m = B.saveMove(s, today()); if (!m) bad('There’s nothing to move right now.');
         m.done = a.moved ? 'moved' : 'skipped'; m.doneOn = today();
         if (!a.moved) return 'OK, not this time';
+        B.notePts(s, 'save', today());
         for (const x of m.parts) {
           if (x.kind === 'debt') { const ac = s.accounts.find(y => y.id === x.id && !y.other); if (ac && !ac.item && ac.bal < 0) ac.bal = B.round2(Math.min(0, ac.bal + x.amount)); continue; }
           const g = x.kind === 'goal' && (s.goals || []).find(y => y.id === x.id);
@@ -305,6 +310,7 @@
         const was = g.saved < g.target, from = g.saved;
         g.saved = B.round2(Math.max(0, g.saved + v));
         if (was && g.saved >= g.target) g.doneAt = Date.now();
+        if (v > 0) B.notePts(s, 'save', today());
         // what really came out: taking $500 from a goal with $150 in it takes the $150 (it said "Took out $500")
         const moved = B.round2(Math.abs(g.saved - from));
         return `${v > 0 ? 'Added' : 'Took out'} ${B.dollars(moved)} ${v > 0 ? 'to' : 'from'} ${g.n}${v < 0 && moved < -v ? ', all that was in it' : ''}`;
@@ -447,26 +453,100 @@
       'bill.remind'(s, a) { const n = +a.days; if (!B.REMIND_DAYS.includes(n)) bad('Pick the evening before, 2, 3 or 7 days.'); s.billDays = n; return n === 1 ? 'Reminders come the evening before' : `Reminders come ${n} days before, and the evening before`; },
       'bill.hide'(s, a) { const k = B.norm(a.m); if (k && !s.hiddenBills.includes(k)) s.hiddenBills.push(k); return 'Hidden. It won’t show as a bill any more.'; },
       'guide.set'(s, a) { if (!['luffy', 'hancock', 'none'].includes(a.guide)) bad('Pick a guide.'); s.guide = a.guide; return ''; },
+      // A bank file: a CSV, or the OFX / QFX file most banks offer ("Quicken" or "Money"). Into a new imported account, one
+      // imported before, or a bank you disconnected from Plaid (so a bank you rarely use can leave Plaid and still be
+      // kept up to date from its file).
       'csv.import'(s, a) {
-        const rows = B.parseCsv(String(a.text || '').slice(0, 2e6));
-        if (!rows.length) bad('No rows found. Each row needs a date, a description and an amount.');
-        let acct = s.accounts.find(x => x.id === a.acct && x.csv);
-        if (!acct) { acct = { id: rid('csv'), name: text(a.name, 40) || 'Imported account', inst: 'CSV', type: 'Imported', mask: '', bal: 0, shared: false, csv: true, synced: Date.now() }; s.accounts.push(acct); }
+        const raw = String(a.text || '').slice(0, 4e6), ofx = B.isOfx(raw), f = ofx ? B.parseOfx(raw) : null;
+        const rows = ofx ? f.rows : B.parseCsv(raw.slice(0, 2e6));
+        if (!rows.length) bad(ofx ? 'No transactions found in that file.' : 'No rows found. Each row needs a date, a description and an amount.');
+        let acct = s.accounts.find(x => x.id === a.acct && !x.other && (x.csv || x.disconnected));
+        if (a.acct && !acct && s.accounts.some(x => x.id === a.acct && !x.other)) bad('That bank is still connected, so its charges come in by themselves. Disconnect it first to keep it up to date from its file.');
+        if (!acct) { acct = { id: rid('csv'), name: text(a.name, 40) || (ofx && f.card ? 'Imported card' : 'Imported account'), inst: ofx ? 'Bank file' : 'CSV', type: ofx && f.card ? 'Credit card' : 'Imported', mask: ofx ? f.acct : '', bal: 0, shared: false, csv: true, synced: Date.now() }; s.accounts.push(acct); }
         // How many of each day, amount and name are here already. The same file again (or one that overlaps) adds nothing
         // twice, while two coffees for the same amount on the same day in one file both come in. The key is kept on each
-        // charge, so renaming or splitting it later doesn't make it look new.
+        // charge, so renaming or splitting it later doesn't make it look new. A bank file's own number (FITID) is the key
+        // when it has one. Into a disconnected bank, a line the bank sent through Plaid before (same amount, a day either
+        // way) isn't added again.
         const key = (d, a, m) => d + '|' + a + '|' + B.norm(m), have = new Map(), used = new Map();
-        for (const t of s.txns) if (t.acct === acct.id && !t.splitOf) { const k = t.csvKey || key(t.date, t.orig ? t.orig.a : t.a, t.m); have.set(k, (have.get(k) || 0) + 1); }
+        const mineHere = s.txns.filter(t => t.acct === acct.id && !t.splitOf);
+        for (const t of mineHere) { const k = t.csvKey || key(t.date, t.orig ? t.orig.a : t.a, t.m); have.set(k, (have.get(k) || 0) + 1); }
+        const bankLines = acct.disconnected ? mineHere.filter(t => !t.csv) : [], took = new Set();
         let n = 0; const last = B.lastCats(s);   // "the category you used last time", for every row without a pass over everything each
         for (const r of rows) {
-          const k = key(r.date, r.a, r.m), u = (used.get(k) || 0) + 1; used.set(k, u); if (u <= (have.get(k) || 0)) continue;
+          const k = r.id ? 'fitid:' + r.id : key(r.date, r.a, r.m), u = (used.get(k) || 0) + 1; used.set(k, u); if (u <= (have.get(k) || 0)) continue;
+          const twin = bankLines.find(t => !took.has(t) && Math.abs(B.daysFrom(t.date, r.date)) <= 1 && Math.abs((t.orig ? t.orig.a : t.a) - r.a) < 0.005);
+          if (twin) { took.add(twin); continue; }
           const t = B.convertTxn(s, { id: rid('c'), date: r.date, acct: acct.id, m: r.m, a: r.a, c: B.pickCat(s, r.m, r.a > 0 ? 'income' : null, last), note: '', fresh: true, csv: true, csvKey: k }, acct.cur);
           s.txns.push(t); B.noteLast(last, t);
           n++;
         }
+        // the file's own balance, when it has one and it is newer than what is here
+        if (ofx && f.bal !== null && (acct.csv || acct.disconnected) && (!acct.fileAsOf || (f.balDate || today()) >= acct.fileAsOf)) { acct.bal = f.bal; acct.fileAsOf = f.balDate || today(); acct.synced = Date.now(); }
+        if (acct.disconnected) acct.fileAt = today();
         s.seenNew = 0;
         B.matchTransfers(s);
         return n ? `Imported ${n} transaction${n === 1 ? '' : 's'}${rows.length > n ? ` (${rows.length - n} already there)` : ''}` : 'Those were all imported already.';
+      },
+      // ---------- v1.14.0 ----------
+      // TFSA, RRSP or FHSA room, from CRA My Account: { kind, room, since, accts }. room: null stops counting it.
+      'room.set'(s, a) {
+        const k = B.REG.find(x => x.id === a.kind) || bad('Pick TFSA, RRSP or FHSA.');
+        s.room = s.room || {};
+        if (a.room === null || a.room === '') { delete s.room[k.id]; return `Stopped counting your ${k.name} room`; }
+        const v = num(a.room); if (!(v >= 0) || v > 1e6) bad('Type the room CRA shows, like 7000.');
+        const since = a.since === undefined ? (s.room[k.id] && s.room[k.id].since) || today().slice(0, 4) + '-01-01' : isDate(a.since) && a.since <= today() ? a.since : bad('Pick the day the room is from, today or before.');
+        const own = new Set(s.accounts.filter(x => !x.other).map(x => x.id));
+        const accts = a.accts === undefined ? (s.room[k.id] && s.room[k.id].accts) || B.regGuess(s, k.id) : (Array.isArray(a.accts) ? a.accts : []).filter(id => own.has(id)).slice(0, 10);
+        s.room[k.id] = { ...(s.room[k.id] || {}), room: v, since, accts };
+        if (a.since !== undefined && s.room[k.id].adj) s.room[k.id].adj = s.room[k.id].adj.filter(x => x.d >= since);
+        return `${k.name} room saved: ${B.dollars(v)} from ${since}`;
+      },
+      // money in or out of a registered account that Budget it can't see (an account at a bank that isn't connected)
+      'room.adj'(s, a) {
+        const k = B.REG.find(x => x.id === a.kind) || bad('Pick TFSA, RRSP or FHSA.'), r = (s.room || {})[k.id] || bad(`Type your ${k.name} room first.`);
+        const v = num(a.amount); if (!v || Math.abs(v) > 1e6) bad('Enter an amount: put in, or a minus for taken out.');
+        const d = a.date === undefined ? today() : isDate(a.date) && a.date <= today() ? a.date : bad('Pick a day, today or before.');
+        r.adj = (r.adj || []).concat({ d, a: v, note: text(a.note, 60) }).slice(-200);
+        return `${v > 0 ? 'Put in' : 'Took out'} ${B.dollars(Math.abs(v))} counted for your ${k.name}`;
+      },
+      // A free trial that turns into a charge: { n, ends, price, every }
+      'trial.add'(s, a) {
+        const n = text(a.n, 40); if (!n) bad('Name the trial.');
+        const ends = isDate(a.ends) ? a.ends : bad('Pick the day the trial ends.');
+        if (B.daysFrom(today(), ends) > 400) bad('That end day is more than a year away. Check the day.');
+        const price = a.price === undefined || a.price === '' ? 0 : num(a.price); if (!(price >= 0) || price > 1e5) bad('Enter what it costs after, or leave it empty.');
+        const every = a.every === 'year' ? 'year' : 'month';
+        s.trials = s.trials || [];
+        if (s.trials.length >= 50) bad('That’s 50 trials, the most there can be. Remove some first.');
+        if (a.id) { const x = s.trials.find(y => y.id === a.id) || bad('That trial isn’t there any more.'); Object.assign(x, { n, ends, price, every }); return 'Trial saved'; }
+        s.trials.push({ id: rid('tr'), n, ends, price, every }); return `Added: ${n} trial ends ${ends}`;
+      },
+      'trial.delete'(s, a) { const was = (s.trials || []).length; s.trials = (s.trials || []).filter(x => x.id !== a.id); if (s.trials.length === was) bad('That trial isn’t there any more.'); return 'Trial removed'; },
+      // Pay for planning budgets: what you typed, last month's real pay or the lowest of the last three
+      'pay.basis'(s, a) { B.PAY_BASES.includes(a.basis) || bad('Pick typed, last month or lowest of three.'); s.payBasis = a.basis; return { set: 'Budgets plan with the pay you typed', last: 'Budgets plan with last month’s pay', low3: 'Budgets plan with your lowest month of the last three' }[a.basis]; },
+      // "not a medical cost": that charge isn't suggested for that tax tag again
+      'tax.no'(s, a) { const t = find(s, a.id), tag = B.TAX_TAGS.find(x => x.tag === a.tag) || bad('Pick medical, donation or work.'); t.notTax = [...new Set([...(t.notTax || []), tag.tag])]; return 'Okay, left out'; },
+      'points.set'(s, a) { if (a.on) delete s.pointsOff; else s.pointsOff = true; return a.on ? 'Points and streaks are on' : 'Points and streaks are off'; },
+      // Drive it's tax pot (server only): one week's set-aside. Replaces that week; 0 takes it off.
+      'pot.week'(s, a) {
+        const year = Math.round(num(a.year)), week = String(a.week || ''), v = num(a.amount);
+        const from = text(a.from, 30) || 'Drive it', key = B.potKey(from, year);
+        s.taxPot = s.taxPot || {}; const p = s.taxPot[key] = s.taxPot[key] || { from, year, weeks: {} };
+        if (v > 0) p.weeks[week] = v; else delete p.weeks[week];
+        const total = B.potTotal(p), name = text(`Tax for ${/drive/i.test(from) ? 'driving' : from} ${year}`, 40);
+        let g = s.goals.find(x => x.pot === key);
+        if (!g && total > 0) { if (s.goals.length >= 50) bad('That’s 50 goals, the most there can be. Remove some first.'); g = { id: rid('g'), n: name, target: total, saved: 0, by: `${year + 1}-04`, pot: key }; s.goals.push(g); }
+        else if (g) { if (total > 0) { g.target = total; if (B.goalSaved(s, g) < total) delete g.doneAt; } else if (!(B.goalSaved(s, g) > 0)) s.goals = s.goals.filter(x => x !== g); else g.target = Math.max(0.01, B.goalSaved(s, g)); }
+        return '';
+      },
+      // Home it's hours by day (server only): the whole list, replacing the one before
+      'hours.set'(s, a) {
+        const days = {}; for (const x of (Array.isArray(a.days) ? a.days : []).slice(0, 200)) if (x && isDate(x.date)) { const h = num(x.hours); if (h > 0 && h <= 24) days[x.date] = B.round2((days[x.date] || 0) + h); }
+        for (const d of Object.keys(days)) if (days[d] > 24) days[d] = 24;
+        const rate = num(a.rate);
+        s.hours = { days, from: text(a.from, 30) || 'Home it', at: Date.now(), ...(rate > 0 && rate < 1000 ? { rate } : {}) };
+        return '';
       },
       // Budgets from what you spent last month, rounded up to the next $10. Keeps any you already set.
       'budget.suggest'(s) {
