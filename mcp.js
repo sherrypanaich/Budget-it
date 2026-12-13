@@ -1187,7 +1187,8 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         if (!(year >= 2020 && year <= ty + 1)) throw new Error(`The year ${a.year} doesn’t look right. Check the day.`);
         const w = norm(a.week); if (!/^\d{4}-\d\d-\d\d$/.test(w) || B.toDate(w) !== w) throw new Error('week has to be a day like 2027-01-04.');
         const mon = B.monday(w), v = amountArg(a.amount); if (v < 0 || v > 100000) throw new Error('amount has to be between 0 and 100000.');
-        if (+mon.slice(0, 4) !== year && +w.slice(0, 4) !== year) throw new Error(`week ${w} isn’t in ${year}.`);
+        if (![mon, w, B.addDays(mon, 6)].some(d => +d.slice(0, 4) === year))   // a week that spans New Year counts for either year
+          throw new Error(`week ${w} isn’t in ${year}.`);
         const from = String(a.from ?? 'Drive it').trim().slice(0, 30) || 'Drive it';
         h.applyOp(uid, 'pot.week', { from, year, week: mon, amount: v }, true);
         const s = h.stateOf(uid), key = B.potKey(from, year), p = (s.taxPot || {})[key], g = s.goals.find(x => x.pot === key);
