@@ -23,7 +23,7 @@ const dns = require('dns');
 const readline = require('readline');
 const zlib = require('zlib');
 
-const VERSION = '1.12.0';
+const VERSION = '1.14.0';
 const STARTED = Date.now();
 
 // Optional settings file next to this one: KEY=value per line (see budget-it.env.example).
@@ -199,7 +199,9 @@ function viewFor(uid) {
   if (B.noteWorth(s, t)) saveDb();   // one net worth number a month, for the chart on Accounts
   try { if (B.noteSafeDay(s, t)) saveDb(); } catch {}   // one look a day at safe to spend (points and streaks)
   const ownerNotes = users.users[uid]?.owner ? { recovered: recoveryNote(), disk: diskWarning() } : undefined;
-  return { me: { id: uid, name: nameFor(uid), owner: !!users.users[uid]?.owner }, today: t, version: VERSION, ownerNotes,
+  // a housemate paying you back, one tap to confirm it in Split it (X6)
+  let splitAsk = []; try { if (db.splitit?.[uid]) splitAsk = splitMatches(uid).filter(m => m.kind === 'etransfer' || m.kind === 'payback').slice(0, 5).map(({ says, ...m }) => m); } catch {}
+  return { me: { id: uid, name: nameFor(uid), owner: !!users.users[uid]?.owner }, today: t, version: VERSION, ownerNotes, splitAsk,
     plaid: { configured: plaid.configured, env: plaid.env, used: plaid.env === 'production' ? (db.plaidUsed || 0) : null, limit: plaid.env === 'production' && PLAID_LIMIT ? PLAID_LIMIT : null, back: !!plaid.redirect, ...(plaid.configured ? { calls: plaidCalls() } : {}) }, items, people, splitit: !!db.splitit?.[uid], splititUrl: SPLIT_IT_URL || undefined,
     state: { ...s, accounts: [...s.accounts, ...others], txns: [...s.txns, ...otherTx] } };
 }

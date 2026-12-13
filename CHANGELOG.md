@@ -1,5 +1,22 @@
 # What's new in Budget it
 
+## v1.14.0 · December 13, 2026
+
+**Room, trials and tax time.** Your TFSA, RRSP and FHSA room, bank files, free trials, a tax-time page, pay that follows your shifts, and points and streaks.
+
+### New
+- **TFSA, RRSP and FHSA room.** Type each one's room once, from CRA My Account, and pick which account it is. Plans shows what went in since then and the room left, and Needs you warns when you go over. A TFSA withdrawal is shown as room that comes back on January 1. In January you're reminded to type the new year's room, and two weeks before the RRSP deadline (March 1, 2027 for 2026) you're told how much room is left. Money in or out at a bank Budget it can't see can be added by hand. Budget it only counts: it gives no tax advice.
+- **Bank files (OFX and QFX).** Import the file most banks offer for Quicken or Money, as well as CSV. Each line carries the bank's own number, so the same file twice adds nothing, and the file's balance updates the account. A bank you disconnected from Plaid (to save a connection you rarely use) can keep going from its file: "Import its bank file" on the account, and lines Plaid already sent aren't added again.
+- **Free trials.** Add a trial with the day it ends and what it costs after. A reminder comes two days before, and it shows under Plans until a week after it ends.
+- **Yearly renewals two weeks ahead.** A bill that comes once a year shows in Needs you two weeks before it renews, with a phone notification then and the day before.
+- **Tax time.** Ready-made tags #medical, #donation and #work. Plans, Tags and trips, Tax time totals each for a year with how many have a receipt, lists charges that look like one but aren't tagged (pharmacy and dentist charges, gifts to charities) with Tag it and No, and downloads the year as a CSV. It totals; it doesn't say what you can claim.
+- **Pay that changes.** Budgets can plan with the pay you typed, last month's real pay, or your lowest month of the last three, and shows the last three months. When a paycheque comes in $20 (and 3%) or more off your usual, Needs you says "This pay was $140 less than your usual".
+- **Your shifts predict your next pay (with Home it).** Home it sends the hours you work. Budget it learns how many days pay comes after the hours and your take-home per hour from your last paycheques, and the money calendar adds the next pay from your hours ("from 61.5 hours of shifts"). When pay lands off from your hours, Needs you says so: "This pay was $60 less than your hours say".
+- **Tax pot for driving money (with Drive it).** Drive it sends what to set aside from each week's driving pay. It goes into a goal, "Tax for driving 2027", and safe to spend holds back what you haven't moved yet.
+- **Paid back in one tap (with Split it).** When a housemate's e-Transfer comes in and Split it has their payment waiting, or they owe you, Needs you asks "Jo paid you back $40?". Yes confirms or records it in Split it and counts it as paid back, not income. Payments Split it already showed are asked the same way.
+- **Points and streaks.** Plain numbers on Home: 10 points for each week under your budgets, 10 for each move to savings, 1 for each charge sorted, 20 for each month every bill was paid. Streaks for weeks under budget, weeks never short before payday, and months every bill was paid. Home it can show them too. Turn them off in Settings, Saving.
+- **For your assistant:** registered_room, set_registered_room, add_trial, remove_trial, tax_summary, my_points, and tax_pot and expect_pay for Drive it and Home it. split_it_matches lists e-Transfers to confirm in Split it.
+
 ## v1.12.0 · December 11, 2026
 
 **Bills you can read at a glance.** What is left to pay in three groups, and two columns on your laptop.
