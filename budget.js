@@ -394,13 +394,9 @@
   // ---------- paydays and safe to spend ----------
   // Finds your pay from income that repeats, and when the next one should land.
   function payday(st, today) {
-    const since = ymd(new Date(new Date(today + 'T12:00:00').getTime() - 100 * 864e5)), by = new Map();
-    for (const t of mine(st)) if (t.c === 'income' && t.a >= 100 && t.date >= since && t.date <= today) { const k = norm(t.m); if (!by.has(k)) by.set(k, []); by.get(k).push(t); }
-    // Pay that repeats has landed on at least two different days: two deposits on one day (pay and a bonus) say nothing about when the next one comes
-    const repeats = l => new Set(l.map(t => t.date)).size >= 2;
-    let list = null; for (const l of by.values()) if (repeats(l) && (!list || l.reduce((s, t) => s + t.a, 0) > list.reduce((s, t) => s + t.a, 0))) list = l;
-    if (!list) return null;
-    list.sort((a, b) => a.date.localeCompare(b.date));
+    // Pay that repeats has landed on at least two different days: two deposits on one day (pay and a bonus) say nothing
+    // about when the next one comes (payList)
+    const list = payList(st, today); if (!list) return null;
     // What one payday brings, all its deposits together. Pay split in two (most of it to chequing, some straight to
     // savings) used to be averaged per deposit, so $2,000 every 2 weeks read "about $1,000" and the money calendar
     // added half the pay. toChq is the part that lands in chequing, which is what the money calendar adds.
@@ -559,6 +555,8 @@
       // already left it to the card.) A card without dates counts everything owed on it, so its bills still count.
       .filter(b => { const c = b.acct && cycles.get(b.acct); return !c || (b.due <= c.nextClose ? c.nextDue : c.later(1)) < p.next; });
     due.push(...houseDue(st, today, p.next, due));   // your share of house bills a housemate pays (Split it)
+    // money set aside for tax on driving pay (Drive it) that hasn't been moved out of chequing yet
+    for (const x of potsHeld(st)) due.push({ n: x.n, a: x.a, due: today, days: 0, pot: true, key: 'pot:' + x.goal });
     // a card payment the card already shows, that hasn't left chequing yet
     for (const f of cardPaysInFlight(st, today)) if (f.side === 'card') { const a = own.find(x => x.id === f.card);
       due.push({ n: (a && a.name || 'Card') + ' payment', a: f.a, due: today, days: 0, card: f.card, inFlight: true, key: 'flight:' + f.id }); }
@@ -1220,7 +1218,9 @@
     const p = payday(st, today);
     // (payday() lists them, so a payday that a weekend moves to the Friday is drawn once, on the Friday)
     // pay that never lands in a chequing-type account (kept in a savings one you spend from) adds the whole pay, as before
-    if (p) for (const d of p.coming.slice(0, 40)) { if (d > end) break; add(d, p.name, p.toChq > 0 ? p.toChq : p.amount, 'pay'); }
+    // the next one from your hours when Home it sends them (X3): the chequing part grows or shrinks with the pay
+    const hp = p && st.hours ? payFromHours(st, today) : null, scale = hp && hp.basis === 'hours' && p.amount > 0 ? hp.expected / p.amount : 1;
+    if (p) for (const d of p.coming.slice(0, 40)) { if (d > end) break; add(d, p.name, round2((p.toChq > 0 ? p.toChq : p.amount) * (d === p.next ? scale : 1)), 'pay', d === p.next && scale !== 1 ? { hours: hp.hours } : {}); }
     // Bills paid from chequing (or from an account Budget it can't tell), month after month. Card bills are in the card payment.
     const cardIds = new Set(own.filter(a => a.type === 'Credit card').map(a => a.id)), billKeys = new Set();
     for (const b of upcoming(st, today)) {
@@ -1403,12 +1403,281 @@
     for (const r of returnsDue(st, today)) if (r.days <= RETURN_WARN) out.push({ kind: 'return', id: r.id, title: `Return ${r.m} ${r.days === 0 ? 'today' : r.days === 1 ? 'by tomorrow' : 'in ' + r.days + ' days'}`, body: `Last day ${niceDay(r.by)}.` });
     for (const t of tapsWaiting(st, today)) if (t.late) out.push({ kind: 'tap', id: t.id, title: `The bank never sent ${t.m}`, body: `${dollars(t.a)} tapped ${t.days} days ago. Declined, or under another name? Remove it or keep it.` });
     for (const c of cardCycles(st, today)) if (c.left >= 0.5 && c.payNext.days <= 5) out.push({ kind: 'card', id: c.id, title: c.late ? `${c.name} payment is late` : `Pay ${c.name} by ${niceDay(c.lastDue)}`, body: `${dollars(c.left)} left on the statement.` });
+    const seen = new Set(st.dismissed || []);
+    for (const x of renewNudges(st, today).concat(roomNudges(st, today))) if (!seen.has(x.key)) out.push(x);
+    const pc = payCheck(st, today), pk = pc && `pay:${pc.date}`;
+    if (pc && !seen.has(pk)) out.push({ kind: 'pay', key: pk, title: `This pay was ${dollars(Math.abs(pc.diff))} ${pc.diff < 0 ? 'less' : 'more'} than ${pc.from === 'hours' ? 'your hours say' : 'your usual'}`, body: `${dollars(pc.a)} came in on ${niceDay(pc.date)}. ${pc.from === 'hours' ? 'Your shifts' : 'Your last few paydays'} said about ${dollars(pc.expected)}.` });
     return out;
+  }
+
+
+  // ---------- registered accounts: TFSA, RRSP and FHSA room (v1.14.0) ----------
+  // You type each one's room once, from CRA My Account, and which of your accounts it is. Budget it counts what went in
+  // and what came out of those accounts since that day, and shows the room left. It only counts: no tax advice.
+  // st.room = { tfsa: { room, since: 'YYYY-MM-DD', accts: [ids], adj: [{ d, a, note }] }, rrsp: {...}, fhsa: {...} }
+  const REG = [{ id: 'tfsa', name: 'TFSA' }, { id: 'rrsp', name: 'RRSP' }, { id: 'fhsa', name: 'FHSA' }];
+  const REG_RE = { tfsa: /\b(tfsa|celi)\b/i, rrsp: /\b(rrsp|reer|rsp)\b/i, fhsa: /\b(fhsa|celiapp)\b/i };
+  // growth inside the account isn't money you put in
+  const NOT_PUT = /\b(interest|int(?:erest)? paid|dividend|div|distribution|reinvest\w*|capital gain|gain|rebate|fee|bonus|cashback|adjustment)\b/i;
+  // The RRSP deadline for a tax year: the 60th day of the next year, moved to the Monday when it falls on a weekend
+  // (March 1, 2027 for 2026).
+  function rrspDeadline(year) {
+    let d = addDays(`${+year + 1}-01-01`, 59); const w = new Date(d + 'T12:00:00').getDay();
+    if (w === 6) d = addDays(d, 2); else if (w === 0) d = addDays(d, 1);
+    return d;
+  }
+  // Accounts whose name says what kind they are ("TFSA", "RRSP"...), for the first time you set one up
+  const regGuess = (st, kind) => (st.accounts || []).filter(a => !a.other && REG_RE[kind].test(`${a.name} ${a.type || ''}`)).map(a => a.id);
+  function roomOf(st, today) {
+    const out = [];
+    for (const k of REG) {
+      const r = (st.room || {})[k.id]; if (!r || !(r.room >= 0)) continue;
+      const since = r.since || `${today.slice(0, 4)}-01-01`, ids = new Set(r.accts || []);
+      let put = 0, took = 0; const moves = [];
+      for (const t of mine(st)) {
+        if (!ids.has(t.acct) || t.date < since || t.date > today || t.pending) continue;
+        if (t.a > 0 && !NOT_PUT.test(t.m)) { put += t.a; moves.push({ date: t.date, a: t.a, m: t.m }); }
+        else if (t.a < 0 && (t.c === 'transfer' || /withdraw|transfer|w\/d/i.test(t.m)) && !NOT_PUT.test(t.m)) { took -= t.a; moves.push({ date: t.date, a: t.a, m: t.m }); }
+      }
+      for (const x of r.adj || []) if (x.d >= since && x.d <= today) { if (x.a > 0) put += x.a; else took -= x.a; moves.push({ date: x.d, a: x.a, m: x.note || 'Added by hand', hand: true }); }
+      put = round2(put); took = round2(took);
+      const left = round2(r.room - put);
+      // A TFSA withdrawal comes back as room on January 1 of next year, not before. An RRSP or FHSA one doesn't come back.
+      const back = k.id === 'tfsa' ? took : 0;
+      out.push({ kind: k.id, name: k.name, room: r.room, since, put, took, left, back, over: left < 0, near: left >= 0 && left < Math.min(500, r.room * 0.1),
+        accts: [...ids], moves: moves.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 20), year: +since.slice(0, 4),
+        ...(k.id === 'rrsp' ? { deadline: rrspDeadline(+today.slice(0, 4) - (today <= rrspDeadline(+today.slice(0, 4) - 1) ? 1 : 0)) } : {}) });
+    }
+    return out;
+  }
+  // Heads-ups: over the room, a new year (time to read the new room from CRA), and the RRSP deadline 14 days ahead.
+  function roomNudges(st, today) {
+    const out = [], y = +today.slice(0, 4);
+    for (const r of roomOf(st, today)) {
+      if (r.over) out.push({ kind: 'room', key: `room:over:${r.kind}:${r.since}`, title: `Over your ${r.name} room by ${dollars(-r.left)}`, body: `${dollars(r.put)} went in since ${niceDay(r.since)}, and the room was ${dollars(r.room)}. Check it in CRA My Account.` });
+      if (r.year < y && today.slice(5) <= '01-31') out.push({ kind: 'room', key: `room:new:${r.kind}:${y}`, title: `New year: update your ${r.name} room`, body: `CRA My Account shows ${y}’s room. Type it in Plans so the count starts over.${r.back > 0 ? ` ${dollars(r.back)} you took out last year comes back as room.` : ''}` });
+      if (r.kind === 'rrsp') { const d = daysFrom(today, r.deadline); if (d >= 0 && d <= 14 && r.left > 0) out.push({ kind: 'room', key: `room:rrsp:${r.deadline}`, title: `RRSP deadline ${d === 0 ? 'today' : niceDay(r.deadline)}`, body: `What goes in by then can count for ${+r.deadline.slice(0, 4) - 1}. ${dollars(r.left)} of room left.` }); }
+    }
+    return out;
+  }
+
+  // ---------- bank files: OFX and QFX (v1.14.0) ----------
+  // The file most Canadian banks let you download (Quicken, Money or "OFX"). Each line carries the bank's own number
+  // (FITID), so the same file imported twice adds nothing. -> { rows: [{ date, m, a, id }], bal, balDate, acct }
+  function parseOfx(text) {
+    text = String(text || '');
+    const tag = (s, n) => { const m = new RegExp('<' + n + '>\\s*([^<\\r\\n]*)', 'i').exec(s); return m ? m[1].trim() : ''; };
+    const day = v => { const m = /^(\d{4})(\d\d)(\d\d)/.exec(v || ''); return m ? toDate(`${m[1]}-${m[2]}-${m[3]}`) : null; };
+    const dec = s => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&apos;/g, "'").replace(/&quot;/g, '"');
+    const rows = [], re = /<STMTTRN>([\s\S]*?)(?=<\/STMTTRN>|<STMTTRN>|<\/BANKTRANLIST>|<\/CCSTMTRS>)/gi;
+    let m;
+    while ((m = re.exec(text)) && rows.length < 20000) {
+      const b = m[1], date = day(tag(b, 'DTPOSTED')), a = toNum(tag(b, 'TRNAMT'));
+      if (!date || a === null) continue;
+      const name = dec(tag(b, 'NAME')), memo = dec(tag(b, 'MEMO'));
+      const desc = (name && memo && !name.includes(memo) && !memo.includes(name) ? `${name} ${memo}` : name || memo || 'Imported').replace(/\s+/g, ' ').trim();
+      rows.push({ date, m: desc.slice(0, 80), a: round2(a), id: tag(b, 'FITID').slice(0, 60) || null });
+    }
+    const led = /<LEDGERBAL>([\s\S]*?)(?:<\/LEDGERBAL>|<AVAILBAL>|$)/i.exec(text);
+    const bal = led ? toNum(tag(led[1], 'BALAMT')) : null;
+    return { rows, bal: bal === null ? null : round2(bal), balDate: led ? day(tag(led[1], 'DTASOF')) : null, acct: tag(text, 'ACCTID').slice(-4), card: /<CCSTMTRS>/i.test(text) };
+  }
+  const isOfx = text => /<OFX>|OFXHEADER/i.test(String(text || '').slice(0, 4000));
+
+  // ---------- pay that changes (v1.14.0) ----------
+  // The deposits that are your pay (the payer that paid the most, at least twice, in the last 100 days), oldest first.
+  function payList(st, today, back = 100) {
+    const since = addDays(today, -back), by = new Map();
+    for (const t of mine(st)) if (t.c === 'income' && t.a >= 100 && t.date >= since && t.date <= today) { const k = norm(t.m); if (!by.has(k)) by.set(k, []); by.get(k).push(t); }
+    const repeats = l => new Set(l.map(t => t.date)).size >= 2;
+    let list = null; for (const l of by.values()) if (repeats(l) && (!list || l.reduce((s, t) => s + t.a, 0) > list.reduce((s, t) => s + t.a, 0))) list = l;
+    return list ? list.sort((a, b) => a.date.localeCompare(b.date)) : null;
+  }
+  // One amount per payday (pay split between chequing and savings is one payday): [{ date, a }], oldest first
+  function paydays(st, today, back = 200) {
+    const list = payList(st, today, back); if (!list) return [];
+    const m = new Map(); for (const t of list) m.set(t.date, round2((m.get(t.date) || 0) + t.a));
+    // two deposits a day or two apart (the savings part a day late) are one payday
+    const out = []; for (const [date, a] of [...m].sort((x, y) => x[0].localeCompare(y[0]))) { const p = out[out.length - 1]; if (p && daysFrom(p.date, date) <= 2) p.a = round2(p.a + a); else out.push({ date, a }); }
+    return out;
+  }
+  const median = v => { const s = [...v].sort((a, b) => a - b), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; };
+  // Pay counted per month (income only), the last `n` full months before today's
+  function payMonths(st, today, n = 3) {
+    const out = []; let ym = prevYm(ymOf(today));
+    for (let i = 0; i < n; i++, ym = prevYm(ym)) out.push({ ym, pay: moneyIn(st, ym) });
+    return out;
+  }
+  // What a month of pay is for planning budgets: what you typed ('set'), last month's real pay ('last') or the lowest
+  // of the last three ('low3'). With nothing picked: what you typed, else last month's.
+  const PAY_BASES = ['set', 'last', 'low3'];
+  function payPlan(st, today) {
+    const months = payMonths(st, today, 3), typed = +st.expectIncome || 0, had = months.filter(m => m.pay > 0);
+    let basis = PAY_BASES.includes(st.payBasis) ? st.payBasis : typed ? 'set' : 'last';
+    if (basis === 'low3' && had.length < 2) basis = typed ? 'set' : 'last';
+    const amount = basis === 'set' ? typed : basis === 'last' ? months[0].pay : Math.min(...had.map(m => m.pay));
+    return { basis, amount: round2(amount || 0), typed, months, low: had.length ? Math.min(...had.map(m => m.pay)) : 0 };
+  }
+
+  // ---------- your shifts predict your next pay (X3, with Home it) ----------
+  // Home it sends the hours you work by day (st.hours = { days: { 'YYYY-MM-DD': 7.5 }, rate, from, at }). Pay usually
+  // comes a few days after the hours it pays for, and neither app knows how many. So Budget it tries every lag from 0
+  // to 14 days, adds up the hours between each payday and the one before (moved back by the lag), and keeps the lag
+  // where pay per hour is steadiest. The next pay is then those hours times your usual take-home per hour.
+  function hoursIn(h, from, to) { let s = 0; for (const [d, v] of Object.entries(h.days || {})) if (d > from && d <= to) s += +v || 0; return round2(s); }
+  function payFit(st, today, skipLast) {
+    const h = st.hours; if (!h || !h.days || !Object.keys(h.days).length) return null;
+    let ps = paydays(st, today, 200); if (skipLast) ps = ps.slice(0, -1);
+    const first = Object.keys(h.days).sort()[0];
+    let best = null;
+    for (let lag = 0; lag <= 14; lag++) {
+      const r = [];
+      for (let i = Math.max(1, ps.length - 6); i < ps.length; i++) {
+        const from = addDays(ps[i - 1].date, -lag), to = addDays(ps[i].date, -lag); if (from < addDays(first, -1)) continue;
+        const hrs = hoursIn(h, from, to); if (hrs >= 1) r.push(ps[i].a / hrs);
+      }
+      if (r.length < 2) continue;
+      const mean = r.reduce((s, x) => s + x, 0) / r.length, cv = Math.sqrt(r.reduce((s, x) => s + (x - mean) ** 2, 0) / r.length) / mean;
+      if (!best || cv < best.cv - 1e-9) best = { lag, cv, perHour: round2(median(r)), n: r.length };
+    }
+    return best && best.cv <= 0.2 ? best : null;
+  }
+  // -> { payday, hours, expected, perHour, basis: 'hours' | 'rate' | 'average', gross } or null without hours
+  function payFromHours(st, today) {
+    const h = st.hours; if (!h || !h.days) return null;
+    const p = payday(st, today); if (!p) return null;
+    const fit = payFit(st, today), last = p.last;
+    if (fit) {
+      const hrs = hoursIn(h, addDays(last, -fit.lag), addDays(p.next, -fit.lag));
+      return { payday: p.next, hours: hrs, expected: round2(hrs * fit.perHour), perHour: fit.perHour, lag: fit.lag, basis: 'hours', usual: p.amount };
+    }
+    // Not enough paydays with hours yet: say the hours, and the pay before deductions when Home it knows the rate
+    const hrs = hoursIn(h, addDays(last, -7), addDays(p.next, -7)), gross = h.rate > 0 ? round2(hrs * h.rate) : null;
+    return { payday: p.next, hours: hrs, expected: p.amount, perHour: null, basis: gross != null ? 'rate' : 'average', gross, usual: p.amount };
+  }
+  // The pay that came in the last 5 days against what was expected: from the hours when Home it sends them, else
+  // against your usual pay. -> { date, a, expected, diff, from: 'hours' | 'usual' } when it is off by $20 and 3% or more.
+  function payCheck(st, today) {
+    const ps = paydays(st, today, 200), last = ps[ps.length - 1]; if (!last || daysFrom(last.date, today) > 5 || ps.length < 3) return null;
+    let expected = null, from = 'usual';
+    const fit = st.hours && st.hours.days ? payFit(st, today, true) : null;
+    if (fit) { const prev = ps[ps.length - 2], hrs = hoursIn(st.hours, addDays(prev.date, -fit.lag), addDays(last.date, -fit.lag)); if (hrs > 0) { expected = round2(hrs * fit.perHour); from = 'hours'; } }
+    if (expected == null) expected = round2(median(ps.slice(-7, -1).map(x => x.a)));
+    const diff = round2(last.a - expected);
+    return Math.abs(diff) >= 20 && Math.abs(diff) >= expected * 0.03 ? { date: last.date, a: last.a, expected, diff, from } : null;
+  }
+
+  // ---------- trials and yearly renewals (v1.14.0) ----------
+  // st.trials = [{ id, n, ends: 'YYYY-MM-DD', price, every: 'month' | 'year' }]. A trial stays listed until a week
+  // after it ends (by then its charge has come, or you cancelled it).
+  const TRIAL_WARN = 2, RENEW_WARN = 14;
+  const trialsOf = (st, today) => (st.trials || []).filter(x => daysFrom(x.ends, today) <= 7).map(x => ({ ...x, days: daysFrom(today, x.ends) })).sort((a, b) => a.ends.localeCompare(b.ends));
+  function renewNudges(st, today) {
+    const out = [];
+    for (const x of trialsOf(st, today)) if (x.days >= 0 && x.days <= TRIAL_WARN) out.push({ kind: 'trial', id: x.id, key: `trial:${x.id}:${x.ends}`, title: `${x.n} trial ends ${x.days === 0 ? 'today' : x.days === 1 ? 'tomorrow' : niceDay(x.ends)}`,
+      body: x.price > 0 ? `Then ${dollars(x.price)} ${x.every === 'year' ? 'a year' : 'a month'}. Cancel before then if you don’t want it.` : 'Cancel before then if you don’t want it.' });
+    for (const b of upcoming(st, today)) if (b.every === 'year' && !b.paid && b.days >= 0 && b.days <= RENEW_WARN)
+      out.push({ kind: 'renew', id: b.key, key: `renew:${b.key}:${b.due}`, title: `${b.n} renews ${b.days === 0 ? 'today' : b.days === 1 ? 'tomorrow' : niceDay(b.due)}`, body: `${dollars(b.a)} for another year. Still using it?` });
+    return out;
+  }
+
+  // ---------- tax time (v1.14.0) ----------
+  // Ready-made tags for what goes on a tax return: medical, donations, work costs. The year's page totals each with
+  // its receipts, and points out charges that look like one but aren't tagged. It totals; it doesn't say what you can claim.
+  const TAX_TAGS = [{ tag: 'medical', name: 'Medical', cats: ['pharmacy', 'doctor'] }, { tag: 'donation', name: 'Donations', re: /\b(donat\w*|charit\w*|foundation|red cross|unicef|food bank|church|mosque|temple|gurdwara|synagogue|canadahelps|world vision|salvation army|sickkids|united way)\b/i }, { tag: 'work', name: 'Work costs' }];
+  function taxSummary(st, year) {
+    const y = String(year), list = mine(st).filter(t => t.date.slice(0, 4) === y);
+    const groups = TAX_TAGS.map(k => {
+      const rows = list.filter(t => (t.tags || []).includes(k.tag));
+      const total = round2(-rows.reduce((s, t) => s + t.a, 0));
+      const maybe = list.filter(t => t.a < 0 && !(t.tags || []).includes(k.tag) && !(t.notTax || []).includes(k.tag) && ((k.cats && k.cats.includes(t.c)) || (k.re && k.re.test(t.m))));
+      return { tag: k.tag, name: k.name, total: Math.max(0, total), count: rows.length, receipts: rows.filter(t => t.receipt).length,
+        rows: rows.map(t => ({ id: t.id, date: t.date, m: t.m, a: t.a, receipt: !!t.receipt, note: t.note || '' })).sort((a, b) => a.date.localeCompare(b.date)),
+        maybe: maybe.map(t => ({ id: t.id, date: t.date, m: t.m, a: t.a })).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30) };
+    });
+    return { year: +y, groups, total: round2(groups.reduce((s, g) => s + g.total, 0)) };
+  }
+  function taxCsv(st, year) {
+    const q = v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+    const x = taxSummary(st, year), lines = ['Kind,Date,Description,Amount,Receipt,Note'];
+    for (const g of x.groups) for (const r of g.rows) lines.push([g.name, r.date, q(r.m), (-r.a).toFixed(2), r.receipt ? 'yes' : 'no', q(r.note)].join(','));
+    return lines.join('\n') + '\n';
+  }
+
+  // ---------- tax pot for driving money (X2, with Drive it) ----------
+  // Drive it sends what to set aside from each week's driving pay (st.taxPot[key].weeks). Budget it keeps a goal for it
+  // whose target is everything set aside so far and whose saved is what you moved. What isn't moved yet is still in
+  // chequing, so safe to spend holds it back.
+  const potKey = (from, year) => norm(from || 'drive it').replace(/[^a-z0-9]+/g, '-') + ':' + year;
+  const potTotal = p => round2(Object.values((p && p.weeks) || {}).reduce((s, v) => s + (+v || 0), 0));
+  function potsHeld(st) {
+    const out = [];
+    for (const g of st.goals || []) if (g.pot && (st.taxPot || {})[g.pot]) { const held = round2(g.target - goalSaved(st, g)); if (held >= 0.5) out.push({ n: g.n, a: held, goal: g.id }); }
+    return out;
+  }
+
+  // ---------- points and streaks (X9) ----------
+  // Budget it counts what it already knows, in plain numbers. Points: each week under your budgets (10), each move to
+  // savings (10), each charge you sorted (1), each month every bill was paid (20). Streaks: weeks in a row under your
+  // budgets, weeks in a row never short before payday (from the day Budget it started counting), and months in a row
+  // every bill was paid. st.pts = [{ k: 'save' | 'sort', d }], st.safeDays = { 'YYYY-MM-DD': 1 | 0 }.
+  const PTS = { week: 10, save: 10, sort: 1, bills: 20 };
+  const monday = d => addDays(d, -((new Date(d + 'T12:00:00').getDay() + 6) % 7));
+  function weeksUnder(st, today, n = 26) {
+    const ids = counted(st).filter(c => everyday(c)); if (!ids.length) return [];
+    const cover = new Set(ids.flatMap(c => groupOf(c))), weekly = ids.reduce((s, c) => s + (st.budgets[c] || 0), 0) * 12 / 52;
+    const firstTx = mine(st).reduce((m, t) => t.date < m ? t.date : m, today), since = Object.values(st.budgetSince || {}).sort()[0];
+    const start = since && since + '-01' > firstTx ? since + '-01' : firstTx;
+    const out = [], thisMon = monday(today);
+    for (let i = n; i >= 1; i--) {
+      const from = addDays(thisMon, -7 * i), to = addDays(from, 6); if (from < start) continue;
+      const spentW = round2(-mine(st).filter(t => t.date >= from && t.date <= to && cover.has(t.c)).reduce((s, t) => s + t.a, 0));
+      out.push({ from, to, spent: spentW, limit: round2(weekly), under: spentW <= weekly });
+    }
+    return out;
+  }
+  function monthsBillsPaid(st, today, n = 12) {
+    const out = [], first = mine(st).reduce((m, t) => t.date < m ? t.date : m, today);
+    let ym = prevYm(ymOf(today));
+    for (let i = 0; i < n; i++, ym = prevYm(ym)) {
+      if (ym <= ymOf(first)) break;   // a month needs its whole history to say
+      const rows = monthBills(st, today, ym).filter(b => !b.card);
+      if (rows.length) out.unshift({ ym, all: rows.every(b => b.paid) });
+    }
+    return out;
+  }
+  const runOf = (list, ok) => { let n = 0; for (let i = list.length - 1; i >= 0 && ok(list[i]); i--) n++; return n; };
+  function points(st, today) {
+    const weeks = weeksUnder(st, today), months = monthsBillsPaid(st, today), awards = [];
+    for (const w of weeks) if (w.under) awards.push({ k: 'week', d: addDays(w.to, 1), n: PTS.week });
+    for (const m of months) if (m.all) awards.push({ k: 'bills', d: nextYm(m.ym) + '-01', n: PTS.bills });
+    for (const x of st.pts || []) if (PTS[x.k] && x.d <= today) awards.push({ k: x.k, d: x.d, n: PTS[x.k] });
+    const mon = monday(today), week = awards.filter(a => a.d >= mon && a.d <= today).reduce((s, a) => s + a.n, 0), total = awards.reduce((s, a) => s + a.n, 0);
+    // weeks never short before payday: a week counts once at least 4 of its days were looked at and none was short
+    const sd = st.safeDays || {}, safeWeeks = [];
+    for (let i = 26; i >= 1; i--) { const from = addDays(mon, -7 * i), ds = Array.from({ length: 7 }, (_, j) => sd[addDays(from, j)]).filter(v => v !== undefined); if (ds.length >= 4) safeWeeks.push(ds.every(v => v)); else if (safeWeeks.length) safeWeeks.push(null); }
+    while (safeWeeks.length && safeWeeks[safeWeeks.length - 1] === null) safeWeeks.pop();
+    const streaks = [
+      { key: 'under', name: 'Weeks under budget', count: runOf(weeks, w => w.under), unit: 'week' },
+      { key: 'safe', name: 'Weeks never short before payday', count: runOf(safeWeeks, v => v === true), unit: 'week' },
+      { key: 'bills', name: 'Months every bill was paid', count: runOf(months, m => m.all), unit: 'month' }];
+    const by = k => awards.filter(a => a.k === k).length;
+    return { week: { start: mon, points: week }, total, streaks, counts: { weeks: by('week'), saves: by('save'), sorted: by('sort'), billMonths: by('bills') }, budgets: weeks.length > 0 };
+  }
+  // Notes for points that come from something you did (a move to savings, a sorted charge). Kept to the last 3,000.
+  const notePts = (st, k, d, n = 1) => { st.pts = (st.pts || []).concat(Array.from({ length: Math.min(n, 500) }, () => ({ k, d }))).slice(-3000); };
+  // One look a day at safe to spend, for the "never short" streak. -> true when it noted something new
+  function noteSafeDay(st, today) {
+    if (st.safeDays && st.safeDays[today] !== undefined) return false;
+    const s = safeToSpend(st, today); if (!s) return false;
+    const keep = {}; for (const [d, v] of Object.entries(st.safeDays || {})) if (daysFrom(d, today) <= 200) keep[d] = v;
+    keep[today] = s.amount >= 0 ? 1 : 0; st.safeDays = keep; return true;
   }
 
   const api = { dollars, niceDay, WANTS, wantsWeek, cardPays, monthBills, repeatOf, comingUp, billDom, monthEnd, saveMove, spendCheck, debtsOf, KEEP_SAFE, houseDue, addDays, daysFrom, cardCycle, cardCycles, cardDueBy, cardPaysInFlight, apartNames, moneyInCat, recheckMoneyIn, forecast, afford, nameLike, matchRefunds, refundsWaiting, REFUND_DAYS, returnsDue, warranties, RETURN_WARN, tapFor, bankFor, tapsWaiting, cardFor, NEEDS, needOf, report, recap, needsYou,
     parentOf, topOf, kids, groupOf, counted, isHome, everyday, CURRENCIES, homeCur, rate, inHome, missingRates, convertTxn, reconvert, plaidBills, holdings, plaidHoldings, worth, noteWorth, worthSeries, payoff, payFor, yearReview, useCats, lastCat, lastCats, noteLast, matchTransfers, payday, safeToSpend, goalSaved, tagTotals, week, alerts, lowChequing, toCsv, ruleName, CATS, CAT_IDS, NOT_SPENDING, catName, round2, ymd, ymOf, ymNow, prevYm, nextYm, daysIn, dayOf, monthsBetween,
     mine, spent, spentBy, limit, budgeted, totals, perDay, moneyOut, moneyIn, budgetState, budgetStatus,
-    baseName, nice, niceAcct, loanBill, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants };
+    baseName, nice, niceAcct, loanBill, showName, norm, ruleCat, guessCat, plaidCat, pickCat, parseQuick, csvRows, parseCsv, toDate, bills, billPaid, upcoming, GAP, okEvery, perYear, everyText, dueDays, dueOn, REMIND_DAYS, remindDays, billNudges, goalMonthly, topMerchants,
+    REG, rrspDeadline, regGuess, roomOf, roomNudges, parseOfx, isOfx, payList, paydays, payPlan, PAY_BASES, payMonths, payFit, payFromHours, payCheck, hoursIn, trialsOf, renewNudges, TRIAL_WARN, RENEW_WARN, TAX_TAGS, taxSummary, taxCsv, potKey, potTotal, potsHeld, PTS, monday, weeksUnder, monthsBillsPaid, points, notePts, noteSafeDay };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Budget = api;
 })(typeof window !== 'undefined' ? window : this);

@@ -846,6 +846,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
         const s = h.stateOf(uid), list = h.splitMatches(uid), m = v => money(v, s);
         const line = x => x.kind === 'share' ? `${x.id}: ${x.date} ${said(x.m)} ${m(x.amount)} is ${said(x.title)} in Split it${x.group ? ` (${said(x.group)})` : ''}. The person’s share is ${m(x.share)} and ${m(x.back)} is for housemates. Yes counts only ${m(x.share)}${x.c ? ' as ' + B.catName(x.c) : ''}.`
           : x.kind === 'payback' ? `${x.id}: ${x.date} ${m(x.amount)} in (${said(x.m)}) is ${said(x.who)} paying the person back in Split it. Yes counts it as paid back, not income${x.confirm ? ', and confirms that payment in Split it' : ''}.`
+          : x.kind === 'etransfer' ? `${x.id}: ${x.date} ${m(x.amount)} in (${said(x.m)}) looks like ${said(x.who)} paying the person back. Yes ${x.match === 'waiting' ? 'confirms the payment that waits in Split it' : 'records it as a payment received in Split it'} and counts it as paid back, not income.`
           : `${x.id}: ${x.date} ${m(x.amount)} out (${said(x.m)}) is the person’s Split it payment to ${said(x.who)}. Yes counts it as ${B.catName(x.c)}, what it mostly paid for (${x.covers.map(c => `${B.catName(c.c)} ${m(c.amount)}`).join(', ')}).`;
         const data = { currency: B.homeCur(s), matches: list.map(x => ({ id: x.id, kind: x.kind, date: x.date, amount: x.amount, who: x.who, share: x.share ?? null, category: x.c || null })) };
         return { text: list.length ? list.map(line).join('\n') : 'No bank lines match anything in Split it right now.', data };
@@ -1137,6 +1138,94 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
           r.back.map(c => `\n- Money back on ${said(c.name)} bought before ${from}: -${$(c.amount)}`).join('') + '\n\nTop places:\n' + r.places.slice(0, 10).map(x => `- ${said(x.name)} ${$(x.total)} (${x.count}×)`).join('\n');
         return { text, data: { currency: B.homeCur(s), ...r, places: r.places.slice(0, 30) } };
       } },
+    // ---------- v1.14.0 ----------
+    { name: 'registered_room', title: 'TFSA, RRSP and FHSA room', annotations: { readOnlyHint: true },
+      description: 'The contribution room the person typed for each registered account (TFSA, RRSP, FHSA, from CRA My Account), what went in and came out of those accounts since, and the room left. Budget it only counts; it gives no tax advice, so never tell the person what to contribute or claim.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) {
+        const s = h.stateOf(uid), t = h.today(), list = B.roomOf(s, t);
+        if (!list.length) return 'No registered account room is set yet. The person types it once from CRA My Account (set_registered_room, or Plans in the app).';
+        const lines = list.map(r => `${r.name}: room ${$(r.room)} from ${r.since}, put in ${$(r.put)}${r.took ? `, taken out ${$(r.took)}` : ''}. ${r.over ? `Over the room by ${$(-r.left)}.` : `${$(r.left)} left.`}${r.back ? ` ${$(r.back)} taken out comes back as room on January 1.` : ''}${r.deadline ? ` RRSP deadline for ${+r.deadline.slice(0, 4) - 1}: ${r.deadline}.` : ''}${r.accts.length ? '' : ' No account is linked, so only amounts added by hand count.'}`);
+        return { text: lines.join('\n'), data: { currency: B.homeCur(s), accounts: list.map(r => ({ kind: r.kind, room: r.room, since: r.since, put: r.put, took: r.took, left: r.left, over: r.over, comesBack: r.back, deadline: r.deadline || null, linked: r.accts.length })) } };
+      } },
+    { name: 'set_registered_room', title: 'Set TFSA, RRSP or FHSA room', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'Saves the contribution room for a TFSA, RRSP or FHSA as CRA My Account shows it, so Budget it counts what goes in from then on. Optionally the accounts that are that kind (by name) and the day the room is from (default January 1 of this year). Confirm the number with the user first.',
+      inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['tfsa', 'rrsp', 'fhsa'] }, room: { type: 'number', description: 'The room in dollars, e.g. 7500' }, since: { type: 'string', description: 'YYYY-MM-DD the room is from. Default January 1 this year.' }, accounts: { type: 'array', items: { type: 'string' }, description: 'Account names that are this kind. Default: accounts whose name says it.' } }, required: ['kind', 'room'] },
+      run(uid, a) {
+        const s = h.stateOf(uid), kind = norm(a.kind);
+        let accts; if (Array.isArray(a.accounts)) { accts = a.accounts.map(n => { const x = findAcct(s.accounts.filter(y => !y.other), n); if (!x) throw new Error(`No account called ${said(n)}.`); return x.id; }); }
+        const since = a.since == null || a.since === '' ? undefined : (() => { const d = norm(a.since); if (!/^\d{4}-\d\d-\d\d$/.test(d) || B.toDate(d) !== d) throw new Error('since has to be a day like 2027-01-01.'); return d; })();
+        const msg = h.applyOp(uid, 'room.set', { kind, room: amountArg(a.room, 'room'), since, accts }).msg;
+        const r = B.roomOf(h.stateOf(uid), h.today()).find(x => x.kind === kind);
+        return `${msg}. ${r ? `${$(r.put)} went in since then, ${$(r.left)} left.` : ''}`;
+      } },
+    { name: 'add_trial', title: 'Add a free trial', annotations: { destructiveHint: false },
+      description: 'Adds a free trial that turns into a charge (a streaming service, an app), with the day it ends and what it costs after. Budget it reminds the person two days before. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' }, ends: { type: 'string', description: 'The day the trial ends: YYYY-MM-DD, "friday", "in 7 days"' }, price: { type: 'number', description: 'What it costs after, optional' }, every: { type: 'string', enum: ['month', 'year'] } }, required: ['name', 'ends'] },
+      run(uid, a) { return h.applyOp(uid, 'trial.add', { n: a.name, ends: laterArg(a.ends, 'ends'), price: a.price == null ? undefined : amountArg(a.price, 'price'), every: a.every }).msg + '. A reminder comes two days before it ends.'; } },
+    { name: 'remove_trial', title: 'Remove a free trial', annotations: { destructiveHint: true },
+      description: 'Removes a trial the person cancelled or kept. Confirm with the user first.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+      run(uid, a) { const s = h.stateOf(uid), q = norm(a.name), x = (s.trials || []).find(y => norm(y.n) === q) || (s.trials || []).find(y => norm(y.n).includes(q));
+        if (!x) throw new Error('No trial called that. Trials: ' + ((s.trials || []).map(y => said(y.n)).join(', ') || 'none')); return h.applyOp(uid, 'trial.delete', { id: x.id }).msg + '.'; } },
+    { name: 'tax_summary', title: 'Tax-time summary', annotations: { readOnlyHint: true },
+      description: 'For a year: totals of charges tagged medical, donation and work (with how many have a receipt), and charges that look like one of those but are not tagged. It totals; it does not say what can be claimed.',
+      inputSchema: { type: 'object', properties: { year: { type: 'integer', description: 'Default: last year in January to April, else this year' } } },
+      run(uid, a) {
+        const s = h.stateOf(uid), t = h.today(), y = a.year != null ? Math.round(+a.year) : (+t.slice(5, 7) <= 4 ? +t.slice(0, 4) - 1 : +t.slice(0, 4));
+        if (!(y >= 2000 && y <= +t.slice(0, 4))) throw new Error(`year has to be between 2000 and ${t.slice(0, 4)}.`);
+        const x = B.taxSummary(s, y);
+        const lines = x.groups.map(g => `${g.name} (#${g.tag}): ${$(g.total)} over ${g.count} charge${g.count === 1 ? '' : 's'}${g.count ? `, ${g.receipts} with a receipt` : ''}.${g.maybe.length ? ` ${g.maybe.length} more look like ${g.name.toLowerCase()} but aren’t tagged: ${g.maybe.slice(0, 5).map(m => `${m.date} ${said(m.m)} ${$(-m.a)}`).join('; ')}${g.maybe.length > 5 ? '…' : ''}` : ''}`);
+        return { text: `Tax-time summary for ${y}:\n` + lines.join('\n') + '\nTag a charge with edit_transaction (tags: ["medical"]).', data: { year: y, currency: B.homeCur(s), total: x.total, groups: x.groups.map(g => ({ tag: g.tag, total: g.total, count: g.count, receipts: g.receipts, untagged: g.maybe.map(m => ({ id: m.id, date: m.date, name: m.m, amount: -m.a })) })) } };
+      } },
+    { name: 'tax_pot', title: 'Set aside tax from driving pay', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'For Drive it: what to set aside for tax from one week of driving pay. Budget it keeps it in a goal ("Tax for driving 2027") whose target is everything set aside and whose saved is what the person moved, and holds back what is not moved yet in safe to spend. Calling again for the same week replaces it; amount 0 removes the week. When a person asks for it rather than Drive it: Confirm it with the user first.',
+      inputSchema: { type: 'object', properties: { from: { type: 'string', description: 'The app sending it, e.g. "Drive it"' }, year: { type: 'integer' }, week: { type: 'string', description: 'The week, as its Monday YYYY-MM-DD (any day of it works)' }, amount: { type: 'number', description: 'Dollars to set aside from that week' } }, required: ['year', 'week', 'amount'] },
+      run(uid, a) {
+        const t = h.today(), year = Math.round(+a.year), ty = +t.slice(0, 4);
+        if (a.year == null || !Number.isFinite(year)) throw new Error('year has to be a year like 2027.');
+        if (!(year >= 2020 && year <= ty + 1)) throw new Error(`The year ${a.year} doesn’t look right. Check the day.`);
+        const w = norm(a.week); if (!/^\d{4}-\d\d-\d\d$/.test(w) || B.toDate(w) !== w) throw new Error('week has to be a day like 2027-01-04.');
+        const mon = B.monday(w), v = amountArg(a.amount); if (v < 0 || v > 100000) throw new Error('amount has to be between 0 and 100000.');
+        if (+mon.slice(0, 4) !== year && +w.slice(0, 4) !== year) throw new Error(`week ${w} isn’t in ${year}.`);
+        const from = String(a.from ?? 'Drive it').trim().slice(0, 30) || 'Drive it';
+        h.applyOp(uid, 'pot.week', { from, year, week: mon, amount: v }, true);
+        const s = h.stateOf(uid), key = B.potKey(from, year), p = (s.taxPot || {})[key], g = s.goals.find(x => x.pot === key);
+        const total = B.potTotal(p), weeks = Object.keys((p && p.weeks) || {}).length, moved = g ? B.goalSaved(s, g) : 0, held = B.round2(Math.max(0, total - moved));
+        const name = g ? g.n : `Tax for driving ${year}`;
+        return { text: `${name}: ${$(total)} set aside over ${weeks} week${weeks === 1 ? '' : 's'}, ${$(moved)} moved so far.${held >= 0.5 ? ` ${$(held)} is held back in safe to spend until it is moved.` : ''}`,
+          data: { goal: name, year, weeks, total, moved, held, currency: B.homeCur(s) } };
+      } },
+    { name: 'expect_pay', title: 'Predict the next pay from shifts', annotations: { destructiveHint: false, idempotentHint: true },
+      description: 'For Home it: the hours worked by day (every day with a shift from about 70 days back up to the last scheduled one). Budget it lines them up with past paycheques, learns take-home per hour, and predicts the next pay for the money calendar. The whole list replaces the last one. When a person asks for it rather than Home it: Confirm it with the user first.',
+      inputSchema: { type: 'object', properties: { source: { type: 'string' }, days: { type: 'array', items: { type: 'object', properties: { date: { type: 'string' }, hours: { type: 'number' } }, required: ['date', 'hours'] } }, rate: { type: 'number', description: 'Hourly rate before deductions, if known' } }, required: ['days'] },
+      run(uid, a) {
+        const t = h.today(); if (!Array.isArray(a.days)) throw new Error('days has to be a list like [{ "date": "2026-12-14", "hours": 7.5 }].');
+        if (a.days.length > 200) throw new Error('days can have at most 200 days.');
+        const lo = shiftDay(t, -366), hi = shiftDay(t, 366);
+        for (const x of a.days) {
+          if (!x || typeof x !== 'object' || Array.isArray(x)) throw new Error('Each day has to be { "date": "YYYY-MM-DD", "hours": 7.5 }.');
+          const d = String(x.date ?? ''); if (!/^\d{4}-\d\d-\d\d$/.test(d) || B.toDate(d) !== d) throw new Error(`${said(d)} isn’t a day like 2026-12-14.`);
+          if (d < lo || d > hi) throw new Error(`The day ${d} doesn’t look right. Check the day.`);
+          const n = typeof x.hours === 'number' ? x.hours : NaN; if (!(n >= 0 && n <= 24)) throw new Error(`hours on ${d} has to be a number from 0 to 24.`);
+        }
+        const rate = a.rate == null ? null : amountArg(a.rate, 'rate');
+        h.applyOp(uid, 'hours.set', { days: a.days, rate, from: a.source }, true);
+        const s = h.stateOf(uid), x = B.payFromHours(s, t);
+        if (!x) return { text: 'Hours saved. Budget it hasn’t spotted a paycheque yet, so it can’t predict the next one.', data: { summary: 'Hours saved; no payday found yet.', payday: null, hours: null, expected: null, perHour: null, basis: 'average' } };
+        const day = new Date(x.payday + 'T12:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' });
+        const summary = x.basis === 'hours' ? `Next pay ${day}: about ${$(x.expected)} from ${x.hours} hours.` : `Next pay ${day}: about ${$(x.expected)} (your usual pay). ${x.hours} hours so far${x.gross != null ? `, ${$(x.gross)} before deductions` : ''}; after two more paydays the hours set the number.`;
+        return { text: summary, data: { summary, payday: x.payday, hours: x.hours, expected: x.expected, perHour: x.perHour, basis: x.basis, ...(x.gross != null ? { gross: x.gross } : {}), currency: B.homeCur(s) } };
+      } },
+    { name: 'my_points', title: 'Points and streaks', annotations: { readOnlyHint: true },
+      description: 'Budget it’s points and streaks, plain numbers: points for each week under the budgets, each move to savings, each charge sorted and each month every bill was paid; streaks of weeks under budget, weeks never short before payday, and months every bill was paid. hidden is true when the person turned points off.',
+      inputSchema: { type: 'object', properties: {} },
+      run(uid) {
+        const s = h.stateOf(uid), t = h.today(); try { B.noteSafeDay(s, t); } catch {}
+        const p = B.points(s, t), top = p.streaks.filter(x => x.count > 0).sort((a, b) => b.count - a.count)[0];
+        const summary = `Budget it: ${p.week.points} point${p.week.points === 1 ? '' : 's'} this week${top ? `, ${top.count}-${top.unit} streak ${top.key === 'under' ? 'under budget' : top.key === 'safe' ? 'never short before payday' : 'with every bill paid'}` : ''}.`;
+        return { text: `${summary} ${p.total} in all.${s.pointsOff ? ' (The person turned points off in Budget it.)' : ''}`, data: { summary, app: 'Budget it', hidden: !!s.pointsOff, week: p.week, total: p.total, streaks: p.streaks } };
+      } },
     { name: 'undo_last_change', title: 'Undo the last change', annotations: { destructiveHint: true },
       description: 'Undoes the most recent change made in Budget it in the last few minutes (by the assistant or the app), like a category change or a cash purchase. Confirm with the user first.',
       inputSchema: { type: 'object', properties: {} },
@@ -1157,6 +1246,7 @@ button{width:100%;margin-top:18px;font:inherit;font-weight:800;font-size:1rem;pa
     add_to_goal: (a, s) => ({ key: [norm(a.goal), tryArg(amountArg, a.amount)], what: `${money(tryArg(amountArg, a.amount), s)} to ${said(String(a.goal ?? '').trim())}` }),
     // a bill or a planned purchase added twice was held back twice in safe to spend and drawn twice on the money calendar
     add_bill: (a, s) => ({ key: [norm(a.name), tryArg(amountArg, a.amount), a.every || '', a.day ?? '', a.start || '', a.month ?? '', a.days_before_month_end ?? ''], what: `the bill ${said(String(a.name ?? '').trim())}, ${money(tryArg(amountArg, a.amount), s)}` }),
+    add_trial: (a, s) => ({ key: [norm(a.name), norm(a.ends)], what: `the trial ${said(String(a.name ?? '').trim())}` }),
     plan_purchase: (a, s) => ({ key: [norm(a.name), tryArg(amountArg, a.amount), norm(a.date)], what: `the planned purchase ${said(String(a.name ?? '').trim())}, ${money(tryArg(amountArg, a.amount), s)}` })
   };
   for (const t of tools) if (SAME[t.name]) t.inputSchema.properties.again = { type: 'boolean', description: 'Only when the person says this really is a second one, the same as one just added.' };

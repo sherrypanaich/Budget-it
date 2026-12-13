@@ -197,6 +197,7 @@ function viewFor(uid) {
     .sort((a, b) => b.friend - a.friend);
   B.useCats(s);
   if (B.noteWorth(s, t)) saveDb();   // one net worth number a month, for the chart on Accounts
+  try { if (B.noteSafeDay(s, t)) saveDb(); } catch {}   // one look a day at safe to spend (points and streaks)
   const ownerNotes = users.users[uid]?.owner ? { recovered: recoveryNote(), disk: diskWarning() } : undefined;
   return { me: { id: uid, name: nameFor(uid), owner: !!users.users[uid]?.owner }, today: t, version: VERSION, ownerNotes,
     plaid: { configured: plaid.configured, env: plaid.env, used: plaid.env === 'production' ? (db.plaidUsed || 0) : null, limit: plaid.env === 'production' && PLAID_LIMIT ? PLAID_LIMIT : null, back: !!plaid.redirect, ...(plaid.configured ? { calls: plaidCalls() } : {}) }, items, people, splitit: !!db.splitit?.[uid], splititUrl: SPLIT_IT_URL || undefined,
@@ -208,7 +209,7 @@ function viewFor(uid) {
 const ownSample = d => { const x = sample(d); for (const a of x.accounts) a.shared = []; return x; };
 const { OPS, num, text, bad, mergeTap } = require('./ops')(B, { today: () => today(), rid, sample: ownSample });
 function applyOp(uid, op, args = {}, inside) {
-  if ((op === 'txn.receipt' || op === 'txn.sent' || op === 'txn.share' || op === 'txn.inbox' || op === 'txn.inboxDone' || op === 'txn.inboxBack' || op === 'tap.add' || op === 'txn.splitMatch' || op === 'txn.splitNo') && !inside) bad('Unknown change: ' + op);
+  if ((op === 'txn.receipt' || op === 'txn.sent' || op === 'txn.share' || op === 'txn.inbox' || op === 'txn.inboxDone' || op === 'txn.inboxBack' || op === 'tap.add' || op === 'txn.splitMatch' || op === 'txn.splitNo' || op === 'pot.week' || op === 'hours.set') && !inside) bad('Unknown change: ' + op);
   if (op === 'undo') {
     const st = undo.get(uid) || []; const prev = st.pop();
     if (!prev) bad('Nothing to undo.');
@@ -757,7 +758,43 @@ async function checkSplitLinks(uid, force) {
     const list = HM.houseBillsFrom(result?.structuredContent, home, t), s = stateOf(uid), mine = HM.remindedThere(result?.structuredContent, home), next = { day: t, list, ...(mine.length ? { reminded: mine } : {}) };
     if (JSON.stringify(s.splitBills) !== JSON.stringify(next)) { s.splitBills = next; saveDb(); changed(householdOf(uid)); }
   } catch (e) { if (force) throw e; }
+  await askAboutEtransfers(uid).catch(e => console.error('Split it e-Transfer check:', e.message));
   return now;
+}
+// ---------- an e-Transfer in the bank confirms the payment in Split it (X6) ----------
+// Money in from a person ("e-Transfer from Jo Smith") that Split it doesn't already show as a payment: Budget it asks
+// Split it once (payment_arrived, check: true) whether Jo recorded a payment of that amount that waits for you, or
+// owes you. Then one tap confirms or records it there and counts the money as paid back here, not income.
+// The answers are kept on the person's state (etAsk), 21 days. A Split it without payment_arrived answers nothing.
+const ET_DAYS = 14;
+const etFrom = m => { const x = /^e-Transfer from (.+)$/.exec(B.nice(m)); return x ? x[1].trim() : null; };
+async function askAboutEtransfers(uid) {
+  const s = stateOf(uid), t = today(), since = B.addDays(t, -ET_DAYS), ask = s.etAsk = s.etAsk || {};
+  let changedAny = false;
+  for (const [id, x] of Object.entries(ask)) if (B.daysFrom(x.date || t, t) > 21) { delete ask[id]; changedAny = true; }
+  const taken = new Set(splitMatches(uid).map(m => m.txn));
+  const cands = s.txns.filter(x => !x.other && !x.hidden && !x.pending && x.a > 0 && x.date >= since && !x.splitMatch && !x.split && !x.splitOf && !ask[x.id] && !taken.has(x.id) && etFrom(x.m)).slice(0, 5);
+  for (const x of cands) {
+    let r; try { ({ result: r } = await splitItCall(uid, 'payment_arrived', { from: etFrom(x.m), amount: x.a, date: x.date, ref: x.id, check: true })); }
+    catch (e) { if (/unknown tool/i.test(e.message)) break; continue; }   // an older Split it: nothing to ask
+    const sc = r?.structuredContent || {};
+    ask[x.id] = { date: x.date, match: ['waiting', 'owes'].includes(sc.match) ? sc.match : 'none', person: String(sc.person || '').slice(0, 60), owes: +sc.owes || 0, group: sc.group ? String(sc.group).slice(0, 60) : null, already: !!sc.already };
+    changedAny = true;
+  }
+  if (changedAny) { saveDb(); changed([uid]); }
+}
+// The e-Transfers worth a tap, as Split it matches: { id: 'etransfer:<txn>', kind: 'etransfer', ... }
+function etMatches(uid) {
+  const s = stateOf(uid), ask = s.etAsk || {}, out = [];
+  for (const [id, x] of Object.entries(ask)) {
+    if (x.match === 'none' || x.already) continue;
+    const t = s.txns.find(y => y.id === id && !y.other); if (!t || t.splitMatch || t.split || t.splitOf || t.hidden || (t.splitNo || []).includes('et:' + id)) continue;
+    const who = x.person || etFrom(t.m) || 'A housemate';
+    out.push({ id: 'etransfer:' + id, kind: 'etransfer', txn: id, ref: 'et:' + id, date: t.date, m: t.m, amount: B.round2(t.a), who, group: x.group, match: x.match,
+      says: x.match === 'waiting' ? `${B.dollars(t.a)} in on ${t.date} is ${who}’s payment that waits for you in Split it: confirm it there and count it as paid back, not income.`
+        : `${B.dollars(t.a)} in on ${t.date} looks like ${who} paying you back (${who} owes you ${B.dollars(x.owes)} in Split it): record it there and count it as paid back, not income.` });
+  }
+  return out.sort((a, b) => b.date.localeCompare(a.date));
 }
 // A charge sent to Split it with "count only my share" follows the expense there, the same as one divided from To split:
 // deleted there, all of it counts again; its split changed there, the part owed back is worked out again. (It used to
@@ -787,10 +824,19 @@ function followSent(uid, entries, since) {
   return n;
 }
 // The suggestions as they stand now (the bank lines may have changed since Split it was asked)
-const splitMatches = uid => HM.matches(stateOf(uid), splitSeen.get(uid)?.entries || [], today(), B.homeCur(stateOf(uid)));
+const splitMatches = (uid, noEt) => { const m = HM.matches(stateOf(uid), splitSeen.get(uid)?.entries || [], today(), B.homeCur(stateOf(uid)));
+  if (noEt) return m; const have = new Set(m.map(x => x.txn)); return m.concat(etMatches(uid).filter(x => !have.has(x.txn))); };
 // Yes to one: the bank line changes here, and a payback that Split it still waits on is confirmed there too
 async function acceptSplitMatch(uid, id) {
   const x = splitMatches(uid).find(m => m.id === id); if (!x) bad('That suggestion isn’t there any more. Ask for the list again.');
+  if (x.kind === 'etransfer') {
+    const { result } = await splitItCall(uid, 'payment_arrived', { from: x.who, amount: x.amount, date: x.date, ref: x.txn, check: false });
+    const done = result?.structuredContent?.done;
+    if (done === 'none') { const s = stateOf(uid); if (s.etAsk?.[x.txn]) s.etAsk[x.txn].match = 'none'; saveDb(); bad('Split it has nothing from ' + x.who + ' for that amount any more.'); }
+    const r = applyOp(uid, 'txn.splitMatch', { id: x.txn, kind: 'payback', ref: x.ref, who: x.who }, true);
+    undo.delete(uid); changed(householdOf(uid));
+    return { msg: `${r.msg}, and ${done === 'recorded' ? 'recorded' : 'confirmed'} in Split it`, match: x };
+  }
   const r = applyOp(uid, 'txn.splitMatch', { id: x.txn, kind: x.kind, ref: x.ref, who: x.who, back: x.back, c: x.c }, true);
   let msg = r.msg;
   if (x.kind === 'payback' && x.confirm) {
@@ -1458,6 +1504,10 @@ async function moneyReminders(uid, s, t) {
     fresh.push({ key: `card:${c.id}:${c.lastDue}:${c.payNext.days}`, title: `Pay ${c.name} ${when(c.payNext.days)}`, body: `${B.dollars(c.left)} left on the statement, due ${B.niceDay(c.lastDue)}. Pay it in full to skip the interest.`, tag: 'card-' + c.id });
   for (const r of B.returnsDue(s, t)) if (r.days === B.RETURN_WARN || r.days === 0)
     fresh.push({ key: `return:${r.id}:${r.days}`, title: r.days ? `Last day to return ${r.m} is ${new Date(r.by + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long' })}` : `Last day to return ${r.m}`, body: `${B.dollars(r.a)}${r.receipt ? ', receipt in Budget it' : ''}.`, tag: 'return-' + r.id });
+  // trials ending, yearly renewals two weeks ahead (and the day before), TFSA/RRSP/FHSA room (v1.14.0)
+  for (const x of B.renewNudges(s, t)) if (x.kind === 'trial' || (x.kind === 'renew' && [B.RENEW_WARN, 1].includes(B.daysFrom(t, x.key.split(':').pop()))))
+    fresh.push({ key: x.key + (x.kind === 'renew' ? ':' + B.daysFrom(t, x.key.split(':').pop()) : ''), title: x.title, body: x.body, tag: x.kind + '-' + x.id });
+  for (const x of B.roomNudges(s, t)) fresh.push({ key: x.key, title: x.title, body: x.body, tag: 'room' });
   for (const r of B.refundsWaiting(s, t)) if (r.late)
     fresh.push({ key: `refund:${r.id}`, title: `No money back yet from ${r.m}`, body: `${B.dollars(r.a)} was coming back. It’s been ${r.days} days.`, tag: 'refund-' + r.id });
   const todo = fresh.filter(x => !sent.has(x.key)); if (!todo.length) return;
@@ -1802,6 +1852,11 @@ async function handle(req, res) {
       const household = Object.keys(users.users); removeUser(id); flushDb(); changed(household); return send(res, 200, { ok: true });
     }
     return send(res, 404, { error: 'not found' });
+  }
+  if (p === '/api/tax.csv' && m === 'GET') {
+    const y = +url.searchParams.get('year') || +today().slice(0, 4); if (!(y >= 2000 && y <= 2200)) return send(res, 400, { error: 'Pick a year.' });
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="budget-it-tax-${y}.csv"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(B.taxCsv(stateOf(uid), y));
   }
   if (p === '/api/export.csv' && m === 'GET') {
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="budget-it-${today()}.csv"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -2184,6 +2239,8 @@ if (require.main === module) {
     setInterval(() => { for (const uid of Object.keys(db.splitit || {})) checkSplitInbox(uid).catch(e => console.error('Split it to-split check:', e.message)); }, 10 * 60e3);
     setInterval(() => { for (const uid of Object.keys(db.splitit || {})) checkSplitLinks(uid, false).catch(e => console.error('Split it check:', e.message)); }, 10 * 60e3);
     setInterval(() => billReminders().catch(e => console.error('Bill reminders:', e.message)), 15 * 60e3);
+    // one look a day at safe to spend for everyone, for the "never short before payday" streak (points and streaks)
+    setInterval(safely('Safe to spend look', () => { const t = today(); let n = 0; for (const st of Object.values(db.people)) { try { B.useCats(st); if (B.noteSafeDay(st, t)) n++; } catch {} } if (n) saveDb(); }), 60 * 60e3);
     setInterval(() => weeklyCheckIn().catch(e => console.error('Weekly check-in:', e.message)), 15 * 60e3);
     setInterval(() => morningNews().catch(e => console.error('Morning heads-ups:', e.message)), 15 * 60e3);
     setInterval(() => monthlyRecap().catch(e => console.error('Monthly recap:', e.message)), 15 * 60e3);
